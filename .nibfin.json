@@ -1,5 +1,5 @@
 {
   "models": {
-    "claude": { "scope": "sonnet" }
+    "claude": { "deliver": "sonnet" }
   }
 }
