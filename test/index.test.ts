@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import worker from '../src/index.ts';
+
+function send(path: string, method = 'GET'): Promise<Response> {
+  return worker.fetch(new Request(`https://nibfin-plus.example${path}`, { method }));
+}
+
+test('GET /health returns 200 with a fixed body', async () => {
+  const response = await send('/health');
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'ok');
+});
+
+test('a query string does not change the health route', async () => {
+  const response = await send('/health?probe=1');
+  assert.equal(response.status, 200);
+});
+
+test('an unknown path returns 404', async () => {
+  const response = await send('/unknown');
+  assert.equal(response.status, 404);
+});
+
+test('another method on /health returns 404', async () => {
+  const response = await send('/health', 'POST');
+  assert.equal(response.status, 404);
+});
