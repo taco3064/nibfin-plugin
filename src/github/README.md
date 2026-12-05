@@ -1,3 +1,8 @@
 # GitHub
 
 This directory is for the code that talks to GitHub. Route handlers belong in `src/routes/`.
+
+- `webhook.ts` checks a webhook's `X-Hub-Signature-256` against the webhook secret.
+- `app.ts` is the GitHub App client: it mints the App JWT, gets an installation token limited to one repository, and sends `repository_dispatch`. Each REST call is attempted up to four times (three retries), each attempt with a time limit. A call that still fails is returned as a fixed reason with the step and last status, without any response body.
+
+Signing and signature checks come from `universal-github-app-jwt` and `@octokit/webhooks-methods`.
