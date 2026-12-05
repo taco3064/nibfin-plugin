@@ -8,6 +8,7 @@ export interface FakeIssue {
   labels: string[];
   assignees: string[];
   pull_request?: boolean;
+  created_at: string;
   updated_at: string;
   comments: { body: string; updated_at: string }[];
 }
@@ -44,6 +45,7 @@ export class FakeGate implements FilingClient {
 
   addIssue(repo: string, issue: Partial<FakeIssue> & { title: string }): FakeIssue {
     const list = this.repo(repo);
+    const at = this.now();
     const full: FakeIssue = {
       number: list.length + 1,
       state: 'open',
@@ -51,7 +53,8 @@ export class FakeGate implements FilingClient {
       labels: [],
       assignees: [],
       comments: [],
-      updated_at: this.now(),
+      created_at: at,
+      updated_at: at,
       ...issue,
     };
     list.push(full);
@@ -72,6 +75,7 @@ export class FakeGate implements FilingClient {
       html_url: `https://github.com/${repo}/issues/${i.number}`,
       labels: i.labels.map((name) => ({ name })),
       assignees: i.assignees.map((login) => ({ login })),
+      created_at: i.created_at,
       updated_at: i.updated_at,
       ...(i.pull_request ? { pull_request: {} } : {}),
     };

@@ -1,6 +1,7 @@
 import { github } from './routes/github.ts';
 import { health } from './routes/health.ts';
 import { notion } from './routes/notion.ts';
+import { sentry } from './routes/sentry.ts';
 
 /** The Worker's variables and secrets. Each one may be missing from a deployment. */
 export type Env = {
@@ -19,6 +20,14 @@ export type Env = {
   PROPOSAL_REPOSITORY?: string;
   /** The login assigned to a new "Proposal updated" request. */
   PROPOSAL_ASSIGNEE?: string;
+  /** The Sentry internal integration's client secret, which signs its webhooks. */
+  SENTRY_CLIENT_SECRET?: string;
+  /** Reads an error's latest event to verify it; without it every request is unverified. */
+  SENTRY_API_TOKEN?: string;
+  /** The Sentry project whose new errors are filed. */
+  SENTRY_PROJECT_SLUG?: string;
+  /** The `owner/repo` the "Website error" requests are filed in. */
+  SENTRY_TARGET?: string;
 };
 
 /** The part of the Workers execution context that the handlers use. */
@@ -33,6 +42,7 @@ const routes = new Map<string, Handler>([
   ['GET /health', health],
   ['POST /github', github],
   ['POST /notion', notion],
+  ['POST /sentry', sentry],
 ]);
 
 export default {

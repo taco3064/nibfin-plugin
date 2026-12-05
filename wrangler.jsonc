@@ -5,14 +5,16 @@
   // Persisted Workers Logs stay off, so that the line that shows Notion's verification token
   // during setup is only seen live, with `wrangler tail`.
   "observability": { "enabled": false },
-  // Not secrets. The GitHub webhook secret, App ID, App private key and Notion verification
-  // token are set with `wrangler secret put` and must not be listed here, or a deploy would
-  // replace them.
+  // Not secrets. The GitHub webhook secret, App ID, App private key, Notion verification token,
+  // SENTRY_CLIENT_SECRET and SENTRY_API_TOKEN are set with `wrangler secret put` and must not be
+  // listed here, or a deploy would replace them.
   "vars": {
     "RETEST_SOURCES": "taco3064/nibfin-core,taco3064/gh-nibfin",
     "RETEST_TARGET": "taco3064/nibfin-e2e",
     "NOTION_PAGE_ID": "40006b64-4a20-80da-b1a8-c2e562f95373",
     "PROPOSAL_REPOSITORY": "taco3064/nibfin-e2e",
-    "PROPOSAL_ASSIGNEE": "taco3064"
+    "PROPOSAL_ASSIGNEE": "taco3064",
+    "SENTRY_PROJECT_SLUG": "nibfin-website",
+    "SENTRY_TARGET": "taco3064/gh-nibfin"
   }
 }
