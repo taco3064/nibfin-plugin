@@ -72,6 +72,8 @@ export interface Subject {
   body: string;
   /** Comment on an open request with the same title; defaults to the body. */
   comment?: string;
+  /** Labels a new request gets besides `request`; an Issue that is reused keeps its own. */
+  labels?: string[];
   /**
    * For a failure built from per-platform results. Filing then writes only the legs this run has
    * not yet marked on an Issue with this title, in any state.
@@ -284,14 +286,19 @@ async function createdBySend(
 
 async function create(
   ctx: FilingContext,
-  title: string,
+  { title, labels = [] }: Subject,
   text: string,
   legMarkers: readonly string[] = [],
 ): Promise<RequestIssue> {
   const { data } = await ctx.gh.rest<RequestIssue>(
     'POST',
     issuesPath(ctx.repository),
-    { title, body: withMarker(ctx.run, text, legMarkers), labels: [REQUEST_LABEL], assignees: [ctx.assignee] },
+    {
+      title,
+      body: withMarker(ctx.run, text, legMarkers),
+      labels: [REQUEST_LABEL, ...labels],
+      assignees: [ctx.assignee],
+    },
     () => createdBySend(ctx, title, [ctx.run.marker, ...legMarkers]),
   );
   remember(ctx.known, title, data.number);
@@ -308,6 +315,9 @@ function result(
   reason: string,
 ): Filed {
   const problems = readBackProblems(issue, subject.title, assignee);
+  // Only a request this call created is expected to carry the subject's extra labels.
+  const extra = decision === 'created' ? (subject.labels ?? []) : [];
+  problems.push(...extra.filter((l) => !labelNames(issue).includes(l)).map((l) => `label ${l} is missing`));
   if (problems.length) {
     return {
       title: subject.title,
@@ -641,7 +651,7 @@ async function fileOrCover(
       }
     }
   }
-  const created = await create(ctx, subject.title, legText(legs, file), markersOf(legs, file));
+  const created = await create(ctx, subject, legText(legs, file), markersOf(legs, file));
   return result(created, subject, ctx.assignee, 'created', `${before}${why}filed ${file.join(', ')}`);
 }
 
@@ -702,7 +712,7 @@ export async function fileSubject(ctx: FilingContext, subject: Subject): Promise
         return result(done.issue, subject, ctx.assignee, done.decision, `reused open request #${open.number}`);
       }
       ctx.open.delete(subject.title);
-      const issue = await create(ctx, subject.title, subject.body);
+      const issue = await create(ctx, subject, subject.body);
       return result(
         issue,
         subject,
@@ -711,7 +721,7 @@ export async function fileSubject(ctx: FilingContext, subject: Subject): Promise
         `#${open.number} was closed while this run commented; filed a new request`,
       );
     }
-    const issue = await create(ctx, subject.title, subject.body);
+    const issue = await create(ctx, subject, subject.body);
     return result(issue, subject, ctx.assignee, 'created', 'no open request with this title');
   } catch (error) {
     return { title: subject.title, decision: 'failed', reason: error instanceof Error ? error.message : String(error) };
