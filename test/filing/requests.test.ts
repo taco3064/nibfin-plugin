@@ -402,3 +402,59 @@ test('a thrown value that is not an Error is still reported', async () => {
   const context = await file({ ...client, list: client.rest as never }, '42', subject);
   assert.equal(context.reason, 'refused');
 });
+
+test('extra labels go on a new request and are read back; without them the create is unchanged', async () => {
+  const sent: unknown[] = [];
+  const spy = (gh: FakeGate): FilingClient => ({
+    rest: (method, path, body) => {
+      if (method === 'POST') sent.push((body as { labels?: unknown }).labels);
+      return gh.rest(method, path, body);
+    },
+    list: (path) => gh.list(path),
+  });
+  const gh = new FakeGate();
+  assert.equal((await file(spy(gh), '42', subject)).decision, 'created');
+  const labelled = new FakeGate();
+  assert.equal((await file(spy(labelled), '42', { ...subject, labels: ['pause', 'help wanted'] })).decision, 'created');
+  assert.deepEqual(sent, [['request'], ['request', 'pause', 'help wanted']]);
+
+  const dropping = new FakeGate();
+  dropping.dropOnCreate = { labels: true };
+  const f = await file(dropping, '42', { ...subject, labels: ['pause'] });
+  assert.equal(f.decision, 'failed');
+  assert.equal(f.reason, 'read-back after "created": label request is missing; label pause is missing');
+});
+
+test('a reused request needs no extra label', async () => {
+  const gh = new FakeGate();
+  gh.addIssue(E2E, request);
+  const labelled = { ...subject, labels: ['pause'] };
+  assert.equal((await file(gh, '42', labelled)).decision, 'commented');
+  assert.equal((await file(gh, '42', labelled)).decision, 'already commented');
+  const filed = new FakeGate();
+  filed.addIssue(E2E, { ...request, body: `${runMarker('42')}\nbody` });
+  assert.equal((await file(filed, '42', labelled)).decision, 'already filed');
+  assert.deepEqual(issueAt(filed, 0).labels, ['request']);
+});
+
+test('extra labels also go on a request filed for legs', async () => {
+  const gh = new FakeGate();
+  const drafted = (id: string): Subject => ({ ...legSubject('Job failed: a')(id), labels: ['pause'] });
+  assert.equal((await file(gh, '42', drafted)).decision, 'created');
+  assert.deepEqual(issueAt(gh, 0).labels, ['request', 'pause']);
+});
+
+test('an unusable extra label fails every subject without a call', async () => {
+  for (const label of ['', 'request', 'a,b', 'x'.repeat(51), 'line\nbreak']) {
+    const gh = new FakeGate();
+    const out = await fileRequests({
+      client: gh,
+      repository: E2E,
+      assignee: 'taco3064',
+      run: { marker: runMarker('42'), since: SINCE },
+      subjects: [subject, { ...subject, title: 'other', labels: ['pause', label] }],
+    });
+    assert.deepEqual(out.map((f) => f.reason), Array(2).fill('invalid filing input: an extra label is unusable'));
+    assert.deepEqual([gh.reads, gh.writes], [[], []]);
+  }
+});
