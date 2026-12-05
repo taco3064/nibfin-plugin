@@ -1,7 +1,7 @@
 import type { FilingClient } from './client.ts';
 import { fileSubject, filingContext, REQUEST_LABEL, type Filed, type Run, type Subject } from './file.ts';
 
-export { filingClient, type FilingClient } from './client.ts';
+export { CallFailed, filingClient, type FilingClient } from './client.ts';
 export { cap, fence, openRequests, MAX_REASON, type Filed, type Legs, type LegText, type Run, type Subject } from './file.ts';
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;

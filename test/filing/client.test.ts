@@ -108,3 +108,13 @@ test('a write is given up when applied throws, with the last status', async () =
   assert.deepEqual(result, { ok: false, reason: 'github-api-failed', step: 'filing', status: 502 });
   assert.equal(sent.length, 1);
 });
+
+test('a list wrapped in an object is read from the named field, page by page', async () => {
+  const full = Array.from({ length: 100 }, (_, i) => i);
+  answers = [json(200, { jobs: full }), json(200, { jobs: [1] })];
+  assert.equal((await filingClient(TOKEN).list('/repos/o/r/jobs', 'jobs')).length, 101);
+  for (const data of [null, [], { other: [] }]) {
+    answers = [json(200, data)];
+    await assert.rejects(filingClient(TOKEN).list('/repos/o/r/jobs', 'jobs'), /expected a list/);
+  }
+});
