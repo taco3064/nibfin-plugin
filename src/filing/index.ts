@@ -1,8 +1,8 @@
 import type { FilingClient } from './client.ts';
-import { fileSubject, filingContext, REQUEST_LABEL, type Filed, type Run, type Subject } from './file.ts';
+import { fileSubject, filingContext, REQUEST_LABEL, type Carry, type Filed, type Run, type Subject } from './file.ts';
 
 export { CallFailed, filingClient, type FilingClient } from './client.ts';
-export { cap, fence, openRequests, MAX_REASON, type Filed, type Legs, type LegText, type Run, type Subject } from './file.ts';
+export { cap, fence, openRequests, MAX_REASON, type Carry, type Filed, type Legs, type LegText, type Run, type Subject } from './file.ts';
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /** A one-line HTML comment, so a marker stays hidden where it is written. */
@@ -18,6 +18,11 @@ export type Filing = {
   assignee: string;
   run: Run;
   subjects: readonly Subject[];
+  /**
+   * Shared by successive filings of one run, so that each counts what the earlier ones wrote. It
+   * starts as `{ records: [] }`; this filing adds its own writes to it.
+   */
+  carry?: Carry;
 };
 
 /** What makes the input unusable, or undefined. The answer never quotes the input. */
@@ -44,12 +49,12 @@ const failAll = (subjects: readonly Subject[], reason: string): Filed[] =>
  * every subject without a call, and so does a failure to read what filing needs.
  */
 export async function fileRequests(filing: Filing): Promise<Filed[]> {
-  const { client, repository, assignee, run, subjects } = filing;
+  const { client, repository, assignee, run, subjects, carry } = filing;
   const problem = inputProblem(filing);
   if (problem) return failAll(subjects, `invalid filing input: ${problem}`);
   let context;
   try {
-    context = await filingContext({ gh: client, repository, assignee, run }, subjects);
+    context = await filingContext({ gh: client, repository, assignee, run }, subjects, carry);
   } catch (error) {
     return failAll(subjects, error instanceof Error ? error.message : String(error));
   }

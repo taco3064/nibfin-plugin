@@ -19,7 +19,7 @@ This directory files `request` Issues for subjects someone else has decided on (
 | `run.since` | When the run started. Comments and this run's Issues are read from then on. |
 | `subjects` | `title`, `body`, an optional `comment`, optional extra `labels` for a new request (each of 1 to 50 letters, digits, spaces or `_.:-`, and not `request`), and optional `legs`: `platforms`, a hidden marker per platform in `markers`, and in `texts` the text for every non-empty subset of the platforms, in platform order. |
 
-The result is one decision per subject, in input order: `created`, `commented`, `already filed`, `already commented` or `failed`, with the Issue's number and URL where there is one, and a reason. Invalid input, or a failed first read, gives `failed` for every subject. Nothing is logged.
+An optional `carry` (`{ records: [] }` at first) can be handed to successive calls for one run; see "Batches" below. The result is one decision per subject, in input order: `created`, `commented`, `already filed`, `already commented` or `failed`, with the Issue's number and URL where there is one, and a reason. Invalid input, or a failed first read, gives `failed` for every subject. Nothing is logged.
 
 ## Rules (Proposal R8.20)
 
@@ -39,6 +39,10 @@ Each GitHub call is attempted up to four times. A write that creates an Issue or
 ### Artifacts
 
 `requests` belongs to the job `report`, and `requests-<suffix>` to the job `run (<suffix>)`. Of several uploads with one name the latest `created_at` counts, then the highest id. Each is `usable`, `missing` (only an owed `requests`), `stale` (its job was skipped, or it was created before the job's latest start) or `unusable` (no such job, expired, download failed, bad zip or an invalid file). `requests` is owed when `report` was not skipped. A download is limited to 16 MiB and the `requests.json` entry to 8 MiB.
+
+### Batches
+
+The leg files are filed in name order, then `requests`, then the requests for jobs without a usable file, each as its own `fileRequests` call. In `write` mode the calls of one `fileE2eRun` share an in-memory record of their successful writes (`carry`). A later batch counts what earlier ones created or commented on, on the target repository's Issues and on covering Issues, even when GitHub's issue or comment lists do not show it yet. It reads each such Issue of the target repository again, so one closed meanwhile counts as closed. The record is not kept: a redo reads GitHub and recognizes its writes by the markers.
 
 ### Validation
 

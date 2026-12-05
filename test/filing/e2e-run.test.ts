@@ -13,7 +13,7 @@ import {
 } from '../../src/filing/e2e-run.ts';
 import { filingClient } from '../../src/filing/client.ts';
 import { FakeGate } from './fake.ts';
-import { E2E, legMarker, legSubject, runMarker } from './helpers.ts';
+import { E2E, legMarker, legSubject, origin, runMarker } from './helpers.ts';
 import { zipOf } from './zip-build.ts';
 
 const RUN = 500;
@@ -59,6 +59,7 @@ let archives: Map<number, Uint8Array>;
 let artifacts: Artifact[];
 let jobs: Job[];
 let nextId: number;
+let onLine: ((line: E2eLine) => void) | undefined;
 
 beforeEach(() => {
   gh = new FakeActions();
@@ -67,6 +68,7 @@ beforeEach(() => {
   archives = new Map();
   artifacts = [];
   nextId = 1;
+  onLine = undefined;
   jobs = [job('report'), job('run (windows-2025)'), job('run (ubuntu-24.04)')];
 });
 
@@ -122,7 +124,10 @@ async function run(mode: FilingMode = 'write', over: Partial<E2eRun> = {}): Prom
     artifacts,
     jobs,
     mode,
-    log: (line) => lines.push(line),
+    log: (line) => {
+      lines.push(line);
+      onLine?.(line);
+    },
     download: async (id) => {
       downloads.push(id);
       const data = archives.get(id);
@@ -236,6 +241,164 @@ test('leg files are filed in name order, then the final file, which converges on
   await run();
   assert.equal(gh.writes.length, writes);
   assert.ok(decisions().every((d) => d.endsWith('already filed') || d.endsWith('already commented')));
+});
+
+/** Runs `then` once, when the first batch has filed its first subject. */
+function afterFirstBatch(then: () => void): void {
+  onLine = (line) => {
+    if (line.reason !== 'filing-decision') return;
+    onLine = undefined;
+    then();
+  };
+}
+
+/** From here on, no issue or comment list shows the Issue or its comments. */
+function lag(number: number): void {
+  gh.unlisted.add(`${E2E}#${number}`);
+  gh.unlistedComments.add(`${E2E}#${number}`);
+}
+
+const marked = (platform: string) => legMarker(String(RUN), platform);
+const commentsOf = (number: number) => issues()[number - 1]?.comments.map((c) => c.body) ?? [];
+
+test('a request a leg batch created counts in the final batch before any list shows it', async () => {
+  upload(UBUNTU, legDoc([scenario(['linux'])]));
+  upload('requests', doc([scenario(['linux', 'windows'])]));
+  afterFirstBatch(() => lag(1));
+  await run();
+  assert.deepEqual(decisions(), ['Scenario failed: a: created', 'Scenario failed: a: commented']);
+  assert.equal(issues().length, 1);
+  assert.equal(commentsOf(1).length, 1);
+  assert.ok(commentsOf(1)[0]?.includes(marked('windows')));
+  assert.ok(!commentsOf(1)[0]?.includes(marked('linux')));
+});
+
+test('legs and plain subjects every batch shares are written once while lists lag', async () => {
+  upload(UBUNTU, legDoc([scenario(['linux']), plain('Coverage gap: R1.1')]));
+  upload(WINDOWS, legDoc([scenario(['windows'])]));
+  upload('requests', doc([scenario(['linux', 'windows']), plain('Coverage gap: R1.1')]));
+  gh.afterWrite = (method, path) => {
+    if (method === 'POST' && path === `/repos/${E2E}/issues`) lag(issues().length);
+  };
+  await run();
+  assert.deepEqual(decisions(), [
+    'Scenario failed: a: created',
+    'Coverage gap: R1.1: created',
+    'Scenario failed: a: commented',
+    'Scenario failed: a: already filed',
+    'Coverage gap: R1.1: already filed',
+  ]);
+  assert.deepEqual(titles(), ['Scenario failed: a', 'Coverage gap: R1.1']);
+  assert.equal(commentsOf(1).length, 1);
+  assert.deepEqual(commentsOf(2), []);
+});
+
+test('a leg batch\'s comment on an open request is not repeated while its comment list lags', async () => {
+  for (const title of ['Scenario failed: a', 'Coverage gap: R1.1']) {
+    gh.addIssue(E2E, { title, labels: ['request'], assignees: ['taco3064'] });
+  }
+  upload(UBUNTU, legDoc([scenario(['linux']), plain('Coverage gap: R1.1')]));
+  upload('requests', doc([scenario(['linux']), plain('Coverage gap: R1.1'), scenario(['linux', 'windows'])]));
+  gh.unlistedComments.add(`${E2E}#1`).add(`${E2E}#2`);
+  await run();
+  assert.deepEqual(decisions(), [
+    'Scenario failed: a: commented',
+    'Coverage gap: R1.1: commented',
+    'Scenario failed: a: already filed',
+    'Coverage gap: R1.1: already commented',
+    'Scenario failed: a: commented',
+  ]);
+  assert.equal(issues().length, 2);
+  assert.equal(commentsOf(1).length, 2);
+  assert.ok(!commentsOf(1)[1]?.includes(marked('linux')));
+  assert.equal(commentsOf(2).length, 1);
+});
+
+test('a request closed between batches stays the filing, and only new legs get a new request', async () => {
+  upload(UBUNTU, legDoc([scenario(['linux']), plain('Coverage gap: R1.1')]));
+  upload('requests', doc([scenario(['linux']), plain('Coverage gap: R1.1'), scenario(['linux', 'windows'])]));
+  onLine = (line) => {
+    if (line.reason !== 'filing-decision' || line.title !== 'Coverage gap: R1.1') return;
+    onLine = undefined;
+    for (const issue of issues()) issue.state = 'closed';
+    lag(1);
+    lag(2);
+  };
+  await run();
+  assert.deepEqual(decisions(), [
+    'Scenario failed: a: created',
+    'Coverage gap: R1.1: created',
+    'Scenario failed: a: already filed',
+    'Coverage gap: R1.1: already filed',
+    'Scenario failed: a: created',
+  ]);
+  assert.equal(issues().length, 3);
+  assert.ok(issues()[2]?.body.includes(marked('windows')));
+  assert.ok(!issues()[2]?.body.includes(marked('linux')));
+});
+
+test('a request closed after the final batch listed it as open is not commented again', async () => {
+  gh.addIssue(E2E, { title: 'Scenario failed: a', labels: ['request'], assignees: ['taco3064'] });
+  upload(UBUNTU, legDoc([scenario(['linux'])]));
+  upload('requests', doc([scenario(['linux', 'windows'])]));
+  afterFirstBatch(() => {
+    gh.afterRead = (path) => {
+      if (path.includes('state=open')) (issues()[0] as { state: string }).state = 'closed';
+    };
+  });
+  await run();
+  assert.deepEqual(decisions(), ['Scenario failed: a: commented', 'Scenario failed: a: created']);
+  assert.equal(commentsOf(1).length, 1);
+  assert.ok(issues()[1]?.body.includes(marked('windows')));
+  assert.ok(!issues()[1]?.body.includes(marked('linux')));
+});
+
+/** An earlier closed request #1 and the open \`scope\` Issue #2 that came from it. */
+function covered(): void {
+  gh.addIssue(E2E, { title: 'Scenario failed: a', labels: ['request'], state: 'closed', updated_at: BEFORE });
+  gh.addIssue(E2E, { title: 'Scoped work', labels: ['scope'], body: origin(E2E, 1) });
+}
+
+test('a leg batch\'s comment on a covering Issue is not repeated while its comment list lags', async () => {
+  covered();
+  upload(UBUNTU, legDoc([scenario(['linux'])]));
+  upload('requests', doc([scenario(['linux']), scenario(['linux', 'windows'])]));
+  afterFirstBatch(() => gh.unlistedComments.add(`${E2E}#2`));
+  // The read-back of the final batch's own comment is a live read, so the list has caught up by then.
+  gh.afterWrite = () => gh.unlistedComments.clear();
+  await run();
+  assert.deepEqual(decisions(), [
+    'Scenario failed: a: commented',
+    'Scenario failed: a: already commented',
+    'Scenario failed: a: commented',
+  ]);
+  assert.equal(issues().length, 2);
+  assert.equal(commentsOf(2).length, 2);
+  assert.ok(commentsOf(2)[1]?.includes(marked('windows')));
+  assert.ok(!commentsOf(2)[1]?.includes(marked('linux')));
+});
+
+test('a request a leg batch created leads to its covering Issue before any list shows it', async () => {
+  upload(UBUNTU, legDoc([scenario(['linux'])]));
+  upload('requests', doc([scenario(['linux', 'windows'])]));
+  afterFirstBatch(() => {
+    (issues()[0] as { state: string }).state = 'closed';
+    gh.addIssue(E2E, { title: 'Scoped work', labels: ['scope'], body: origin(E2E, 1) });
+    lag(1);
+  });
+  await run();
+  assert.deepEqual(decisions(), ['Scenario failed: a: created', 'Scenario failed: a: commented']);
+  assert.equal(issues().length, 2);
+  assert.ok(commentsOf(2)[0]?.includes(marked('windows')));
+});
+
+test('a failed re-read of an earlier batch\'s request fails the later batch without a write', async () => {
+  upload(UBUNTU, legDoc([plain('shared')]));
+  upload('requests', doc([plain('shared')]));
+  afterFirstBatch(() => gh.deny.set(`GET /repos/${E2E}/issues/1`, 502));
+  await run();
+  assert.deepEqual(decisions(), ['shared: created', 'shared: failed']);
+  assert.equal(gh.writes.length, 1);
 });
 
 test('a file without requests makes no filing call', async () => {

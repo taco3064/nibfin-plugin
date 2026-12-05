@@ -31,6 +31,10 @@ export class FakeGate implements FilingClient {
   deny = new Map<string, number>();
   /** Repositories the timeline reports as private. */
   privateRepos = new Set<string>();
+  /** Issues ("owner/repo#number") that issue lists do not show yet; reading one by number does. */
+  unlisted = new Set<string>();
+  /** Issues ("owner/repo#number") whose comment list does not show their comments yet. */
+  unlistedComments = new Set<string>();
   /** Runs after a matching write succeeds, for example to close an Issue meanwhile. */
   afterWrite?: (method: string, path: string) => void;
   /** Runs after a read succeeds, with its path and query. */
@@ -134,7 +138,8 @@ export class FakeGate implements FilingClient {
       const found = list
         .filter(
           (i) =>
-            (state === 'all' || i.state === state)
+            !this.unlisted.has(`${repo}#${i.number}`)
+            && (state === 'all' || i.state === state)
             && labels.every((l) => i.labels.includes(l))
             && (!since || i.updated_at >= since),
         )
@@ -147,6 +152,7 @@ export class FakeGate implements FilingClient {
     }
     if (method === 'GET' && issue && !m[3]) return this.view(repo, issue);
     if (method === 'GET' && issue) {
+      if (this.unlistedComments.has(`${repo}#${issue.number}`)) return [];
       const since = q.get('since');
       return issue.comments.filter((c) => !since || c.updated_at >= since).map((c) => ({ ...c }));
     }

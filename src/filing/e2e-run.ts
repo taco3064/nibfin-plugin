@@ -8,7 +8,7 @@
  */
 import type { Result } from '../github/app.ts';
 import type { FilingClient } from './client.ts';
-import { cap, fence, fileRequests, type LegText, type Subject } from './index.ts';
+import { cap, fence, fileRequests, type Carry, type LegText, type Subject } from './index.ts';
 import { readZipEntry } from './zip.ts';
 
 export const E2E_WORKFLOW_PATH = '.github/workflows/e2e.yml';
@@ -305,7 +305,7 @@ function jobFailed(run: E2eRun, artifact: string, job: Job | undefined, problem:
 /** Subjects filed together under one run marker, each with the artifact it came from. */
 type Batch = { marker: string; entries: { artifact: string; subject: Subject }[] };
 
-async function fileBatch(filing: E2eFiling, { marker, entries }: Batch): Promise<void> {
+async function fileBatch(filing: E2eFiling, { marker, entries }: Batch, carry: Carry): Promise<void> {
   const { client, repository, assignee, run, mode, log } = filing;
   if (!entries.length) return;
   if (mode === 'log') {
@@ -320,6 +320,7 @@ async function fileBatch(filing: E2eFiling, { marker, entries }: Batch): Promise
     assignee,
     run: { marker, since: run.since },
     subjects: entries.map((e) => e.subject),
+    carry,
   });
   for (const [i, { title, decision, number }] of filed.entries()) {
     const artifact = entries[i]?.artifact as string;
@@ -332,6 +333,7 @@ async function fileBatch(filing: E2eFiling, { marker, entries }: Batch): Promise
  * then the final file, then a request for each job whose file could not be used. A leg without a
  * file is not reported, because the final report files a leg that left no usable result itself.
  * A redo makes the same decisions from what GitHub holds, and filing recognizes its own writes.
+ * Within one call, a later batch also counts what earlier ones wrote before GitHub lists it.
  */
 export async function fileE2eRun(filing: E2eFiling): Promise<void> {
   const { run, jobs, log } = filing;
@@ -370,5 +372,6 @@ export async function fileE2eRun(filing: E2eFiling): Promise<void> {
     if (check.missing) log({ reason: 'filing-cancelled', artifact: name, job: jobLabel, missing: check.missing });
     failures.entries.push({ artifact: name, subject: jobFailed(run, name, job, read.problem, check.missing) });
   }
-  for (const batch of [...batches, failures]) await fileBatch(filing, batch);
+  const carry: Carry = { records: [] };
+  for (const batch of [...batches, failures]) await fileBatch(filing, batch, carry);
 }
