@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
 import type { FilingClient } from '../../src/filing/client.ts';
-import { fileRequests, filingClient, type Filing } from '../../src/filing/index.ts';
+import { fileRequests, filingClient, type Carry, type Filing } from '../../src/filing/index.ts';
 import {
   cap,
   readBackProblems,
@@ -457,4 +457,57 @@ test('an unusable extra label fails every subject without a call', async () => {
     assert.deepEqual(out.map((f) => f.reason), Array(2).fill('invalid filing input: an extra label is unusable'));
     assert.deepEqual([gh.reads, gh.writes], [[], []]);
   }
+});
+
+/** Files successive batches of run `id` that share one carry. */
+function batches(gh: FakeGate) {
+  const carry: Carry = { records: [] };
+  return async (id: string, draft: (id: string) => Subject) =>
+    (await fileRequests({
+      client: gh,
+      repository: E2E,
+      assignee: 'taco3064',
+      run: { marker: runMarker(id), since: SINCE },
+      subjects: [draft(id)],
+      carry,
+    }))[0] as Filed;
+}
+
+test('a carry brings every Issue earlier batches wrote to into a later one that lists none of them', async () => {
+  const gh = new FakeGate();
+  const send = batches(gh);
+  await send('42', legSubject(TITLE, ['linux']));
+  issueAt(gh, 0).state = 'closed';
+  gh.unlisted.add(`${E2E}#1`);
+  const second = await send('42', legSubject(TITLE, ['linux', 'windows']));
+  assert.match(second.reason, /^this run's #1 is closed; no open request with this title; filed windows$/);
+  gh.unlisted.add(`${E2E}#2`);
+  const third = await send('42', legSubject(TITLE, ['linux', 'windows', 'macos']));
+  assert.deepEqual([third.decision, third.number, third.reason], ['commented', 2, 'reused open request #2 for macos']);
+  const fourth = await send('42', legSubject(TITLE, ['linux', 'windows', 'macos']));
+  assert.deepEqual([fourth.decision, fourth.number], ['already filed', 2]);
+  assert.equal(gh.repo(E2E).length, 2);
+});
+
+test('a request an earlier batch created joins the listed earlier requests of a covering lookup', async () => {
+  const gh = new FakeGate();
+  gh.addIssue(E2E, { ...request, state: 'closed', updated_at: '2026-11-26T09:00:00Z' });
+  const send = batches(gh);
+  await send('42', legSubject(TITLE, ['linux']));
+  issueAt(gh, 1).state = 'closed';
+  gh.unlisted.add(`${E2E}#2`);
+  gh.addIssue(E2E, { title: 'Scoped work', labels: ['scope'], body: origin(E2E, 2) });
+  const out = await send('42', legSubject(TITLE, ['windows']));
+  assert.deepEqual([out.decision, out.number], ['commented', 3]);
+  assert.match(out.reason, /earlier request #2/);
+});
+
+test('a carry counts only under the run marker its writes carry', async () => {
+  const gh = new FakeGate();
+  const send = batches(gh);
+  await send('42', () => subject);
+  gh.unlisted.add(`${E2E}#1`);
+  const reads = gh.reads.length;
+  assert.equal((await send('43', () => subject)).decision, 'created');
+  assert.ok(!gh.reads.slice(reads).includes(`${ISSUES}/1`));
 });

@@ -81,6 +81,39 @@ export interface Subject {
   legs?: Legs;
 }
 
+/** One write filing made. */
+export interface Write {
+  /** The run marker it was written under. */
+  marker: string;
+  /** The title of the subject it was written for. */
+  title: string;
+  number: number;
+  /** The repository of a covering Issue; absent for an Issue with the title in the target repository. */
+  cover?: string;
+  /** Whether the write created the Issue rather than commented on it. */
+  created: boolean;
+  /** The platforms whose leg markers the write carried; empty for a subject without legs. */
+  legs: string[];
+}
+
+/**
+ * The successful writes of earlier filings, kept in memory and handed to later ones so that they
+ * count even while GitHub's issue and comment lists do not show them yet. Start with no records.
+ */
+export interface Carry {
+  records: Write[];
+}
+
+/** What earlier filings of the carry wrote under this run's marker for the titles of the subjects. */
+interface Carried {
+  /** Issues of the target repository this run commented on. */
+  commented: Set<number>;
+  /** Issues this run created, as re-read, by title. */
+  created: Map<string, RequestIssue[]>;
+  /** Comments on covering Issues. */
+  covers: Write[];
+}
+
 /** Where and for which run filing writes. */
 export interface Target {
   gh: FilingClient;
@@ -111,6 +144,10 @@ export interface FilingContext extends Target {
    * when a covering lookup needs it (see `coveringIssues`).
    */
   requests?: Promise<Map<string, RequestIssue[]>>;
+  /** Where this filing records its successful writes for later ones. */
+  carry?: Carry;
+  /** What the carry held when this context was built; this filing's own writes are not in it. */
+  carried?: Carried;
 }
 
 export interface RunIssue {
@@ -178,11 +215,60 @@ function remember(known: FilingContext['known'], title: string, number: number):
   known.set(title, (known.get(title) ?? new Set<number>()).add(number));
 }
 
+function wrote(ctx: FilingContext, write: Omit<Write, 'marker'>): void {
+  ctx.carry?.records.push({ marker: ctx.run.marker, ...write });
+}
+
+/**
+ * Adds to `ctx` what earlier filings wrote for the titles of `subjects`, giving the view that
+ * up-to-date list reads would give. Each Issue of the target repository is read again on its own,
+ * so one closed meanwhile is seen as closed.
+ */
+async function seed(ctx: FilingContext, subjects: readonly Subject[], carry: Carry): Promise<void> {
+  const titles = new Set(subjects.map((s) => s.title));
+  const records = carry.records.filter((r) => r.marker === ctx.run.marker && titles.has(r.title));
+  const carried: Carried = { commented: new Set(), created: new Map(), covers: records.filter((r) => r.cover) };
+  const own = new Map<number, Write[]>();
+  for (const record of records) {
+    if (!record.cover) own.set(record.number, [...(own.get(record.number) ?? []), record]);
+  }
+  const reread: { title: string; issue: RequestIssue }[] = [];
+  for (const [number, writes] of [...own].sort(([a], [b]) => a - b)) {
+    const { title } = writes[0] as Write;
+    const issue = await readIssue(ctx, number);
+    reread.push({ title, issue });
+    const listed = ctx.runIssues.get(title) ?? [];
+    const seen = listed.find((r) => r.issue.number === number);
+    const legs = new Set([...(seen?.legs ?? []), ...writes.flatMap((w) => w.legs)]);
+    // Highest number first, the order GitHub lists Issues in.
+    const merged = [...listed.filter((r) => r !== seen), { issue, legs }];
+    ctx.runIssues.set(title, merged.sort((a, b) => b.issue.number - a.issue.number));
+    remember(ctx.known, title, number);
+    if (writes.some((w) => !w.created)) carried.commented.add(number);
+    if (writes.some((w) => w.created)) carried.created.set(title, [...(carried.created.get(title) ?? []), issue]);
+  }
+  // Closed ones leave the open requests first, so that an open one can take their place.
+  for (const { title, issue } of reread) {
+    if (issue.state !== 'open' && ctx.open.get(title)?.number === issue.number) ctx.open.delete(title);
+  }
+  for (const { title, issue } of reread) {
+    if (issue.state === 'open' && labelNames(issue).includes(REQUEST_LABEL) && !ctx.open.has(title)) {
+      ctx.open.set(title, issue);
+    }
+  }
+  ctx.carried = carried;
+}
+
 /**
  * Reads what filing needs once: the open requests, and this run's Issues with the title of one of
- * `subjects` in every state (see `runIssues`).
+ * `subjects` in every state (see `runIssues`). With a `carry`, what earlier filings recorded in it
+ * counts too (see `seed`), and this filing records its writes there.
  */
-export async function filingContext(target: Target, subjects: readonly Subject[]): Promise<FilingContext> {
+export async function filingContext(
+  target: Target,
+  subjects: readonly Subject[],
+  carry?: Carry,
+): Promise<FilingContext> {
   const open = await openRequests(target.gh, target.repository);
   const own = await runIssues(target, subjects);
   const known: FilingContext['known'] = new Map();
@@ -191,7 +277,9 @@ export async function filingContext(target: Target, subjects: readonly Subject[]
     if (request) remember(known, title, request.number);
     for (const { issue } of own.get(title) ?? []) remember(known, title, issue.number);
   }
-  return { ...target, open, runIssues: own, known };
+  const ctx: FilingContext = { ...target, open, runIssues: own, known, carry };
+  if (carry) await seed(ctx, subjects, carry);
+  return ctx;
 }
 
 const labelNames = (issue: RequestIssue) =>
@@ -263,6 +351,7 @@ export async function commentOnce(
   let decision: 'commented' | 'already commented' = 'already commented';
   if (!comments.some((c) => (c.body ?? '').includes(ctx.run.marker))) {
     await postComment(ctx, ctx.repository, issue.number, comment);
+    wrote(ctx, { title: issue.title, number: issue.number, created: false, legs: [] });
     decision = 'commented';
   }
   return { decision, issue: await readIssue(ctx, issue.number) };
@@ -286,10 +375,11 @@ async function createdBySend(
 
 async function create(
   ctx: FilingContext,
-  { title, labels = [] }: Subject,
+  subject: Subject,
   text: string,
   legMarkers: readonly string[] = [],
 ): Promise<RequestIssue> {
+  const { title, labels = [] } = subject;
   const { data } = await ctx.gh.rest<RequestIssue>(
     'POST',
     issuesPath(ctx.repository),
@@ -302,6 +392,7 @@ async function create(
     () => createdBySend(ctx, title, [ctx.run.marker, ...legMarkers]),
   );
   remember(ctx.known, title, data.number);
+  wrote(ctx, { title, number: data.number, created: true, legs: [...legsMarked(legMarkers, [subject])] });
   const issue = await readIssue(ctx, data.number);
   ctx.open.set(title, issue);
   return issue;
@@ -447,7 +538,10 @@ function originChild(
 async function coveringIssues(ctx: FilingContext, title: string): Promise<CoverLookup> {
   let roots: RequestIssue[];
   try {
-    roots = (await earlierRequests(ctx)).get(title) ?? [];
+    const listed = (await earlierRequests(ctx)).get(title) ?? [];
+    // A request an earlier filing created counts even if this list does not show it yet.
+    const unlisted = (ctx.carried?.created.get(title) ?? []).filter((c) => !listed.some((l) => l.number === c.number));
+    roots = [...listed, ...unlisted].sort((a, b) => b.number - a.number);
   } catch (error) {
     return { unreadable: `earlier requests: ${errorText(error)}` };
   }
@@ -539,6 +633,13 @@ async function coverLegsMarked(
   return { ours, legs: legsMarked(ours, [subject]) };
 }
 
+/** The legs earlier filings commented on a covering Issue for a title. */
+function carriedCoverLegs(ctx: FilingContext, title: string, cover: Cover): string[] {
+  return (ctx.carried?.covers ?? [])
+    .filter((w) => w.title === title && w.cover === cover.repo && w.number === cover.issue.number)
+    .flatMap((w) => w.legs);
+}
+
 /**
  * Comments the legs of `missing` that no covering Issue carries yet on the first covering
  * Issue, then reads it back. Returns the decision, or the legs to file as a new request and why:
@@ -556,7 +657,8 @@ async function coverLegs(
   const marked: { cover: Cover; legs: Set<string> }[] = [];
   for (const cover of covers) {
     try {
-      marked.push({ cover, legs: (await coverLegsMarked(ctx, subject, cover)).legs });
+      const { legs: listed } = await coverLegsMarked(ctx, subject, cover);
+      marked.push({ cover, legs: new Set([...listed, ...carriedCoverLegs(ctx, subject.title, cover)]) });
     } catch (error) {
       return {
         file: [...missing],
@@ -594,6 +696,7 @@ async function coverLegs(
   const text = coverIntro(cover.root.html_url, cover.chain, subject.title) + legText(legs, stillMissing);
   try {
     await postComment(ctx, cover.repo, cover.issue.number, text, markersOf(legs, stillMissing));
+    wrote(ctx, { title: subject.title, number: cover.issue.number, cover: cover.repo, created: false, legs: stillMissing });
   } catch (error) {
     return {
       file: stillMissing,
@@ -668,6 +771,7 @@ async function fileLegs(ctx: FilingContext, subject: Subject, legs: Legs): Promi
   const open = ctx.open.get(subject.title);
   if (open) {
     await postComment(ctx, ctx.repository, open.number, text, markersOf(legs, missing));
+    wrote(ctx, { title: subject.title, number: open.number, created: false, legs: missing });
     const issue = await readIssue(ctx, open.number);
     if (issue.state === 'open')
       return result(
@@ -707,7 +811,10 @@ export async function fileSubject(ctx: FilingContext, subject: Subject): Promise
     const closed = (ctx.runIssues.get(subject.title) ?? []).find((r) => r.issue.state !== 'open');
     if (closed) return await alreadyFiled(ctx, subject, closed.issue.number, 'this subject');
     if (open) {
-      const done = await commentOnce(ctx, open, subject.comment ?? subject.body);
+      // A comment an earlier filing made counts without a comment list, which may not show it yet.
+      const done = ctx.carried?.commented.has(open.number)
+        ? { decision: 'already commented' as const, issue: await readIssue(ctx, open.number) }
+        : await commentOnce(ctx, open, subject.comment ?? subject.body);
       if (done.issue.state === 'open') {
         return result(done.issue, subject, ctx.assignee, done.decision, `reused open request #${open.number}`);
       }
