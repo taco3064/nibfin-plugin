@@ -6,6 +6,7 @@ import { sign } from '@octokit/webhooks-methods';
 
 import { verifySignature } from '../src/github/webhook.ts';
 import worker, { type Env } from '../src/index.ts';
+import { zipOf } from './filing/zip-build.ts';
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -122,6 +123,7 @@ const dropped = (reason: string, step: string | null, status: number | null) => 
   delivery: 'delivery-1',
   repository: 'taco3064/nibfin-core',
   issue: 7,
+  run: null,
 });
 
 test('a missing, malformed or wrong signature gets 401 and no effect', async () => {
@@ -333,3 +335,270 @@ test('GET /github returns 404', async () => {
   const response = await worker.fetch(new Request('https://nibfin-plus.example/github'), env, { waitUntil: () => {} });
   assert.equal(response.status, 404);
 });
+
+const E2E_RUN = 'GET /repos/taco3064/nibfin-e2e/actions/runs/500';
+const ARTIFACTS = `${E2E_RUN}/artifacts`;
+const JOBS = `${E2E_RUN}/jobs`;
+const ARCHIVE = 'GET /repos/taco3064/nibfin-e2e/actions/artifacts/9/zip';
+const STORAGE = 'GET /signed/9';
+const LOCATION = 'https://storage.example/signed/9?signature=abc';
+const ISSUES = 'GET /repos/taco3064/nibfin-e2e/issues';
+const CREATE = 'POST /repos/taco3064/nibfin-e2e/issues';
+const ISSUE = 'GET /repos/taco3064/nibfin-e2e/issues/1';
+
+const filingEnv: Env = { ...env, FILING_REPOSITORY: 'taco3064/nibfin-e2e', PLUS_FILING: 'write' };
+
+function completed(over: { action?: string; repository?: string; owner?: unknown; run?: Record<string, unknown> } = {}) {
+  return JSON.stringify({
+    action: over.action ?? 'completed',
+    repository: {
+      full_name: over.repository ?? 'taco3064/nibfin-e2e',
+      owner: 'owner' in over ? over.owner : { login: 'taco3064' },
+    },
+    workflow_run: {
+      id: 500,
+      run_attempt: 1,
+      path: '.github/workflows/e2e.yml',
+      conclusion: 'cancelled',
+      run_started_at: '2026-11-27T09:00:00Z',
+      created_at: '2026-11-27T08:00:00Z',
+      display_title: 'e2e · manual',
+      html_url: 'https://github.com/taco3064/nibfin-e2e/actions/runs/500',
+      ...over.run,
+    },
+  });
+}
+
+const runEvent = (options: Options = {}) =>
+  deliver({ event: 'workflow_run', body: completed(), env: filingEnv, ...options });
+
+const requestsZip = () => zipOf([{
+  name: 'requests.json',
+  deflate: true,
+  data: JSON.stringify({
+    version: 1,
+    run: { id: '500', attempt: 1, url: BODY_MARKER, marker: '<!-- nibfin-e2e:run 500 -->' },
+    leg: null,
+    requests: [{ title: 'Coverage gap: R1.1', body: BODY_MARKER }],
+  }),
+}]);
+
+/** Answers for a run whose report uploaded a requests file with one request. */
+function e2eRun(job: Record<string, unknown> = {}): void {
+  const issue = {
+    number: 1,
+    title: 'Coverage gap: R1.1',
+    state: 'open',
+    html_url: 'https://github.com/taco3064/nibfin-e2e/issues/1',
+    labels: [{ name: 'request' }],
+    assignees: [{ login: 'taco3064' }],
+  };
+  Object.assign(answers, {
+    [ARTIFACTS]: [json(200, {
+      total_count: 1,
+      artifacts: [{ id: 9, name: 'requests', expired: false, created_at: '2026-11-27T09:20:00Z' }],
+    })],
+    [JOBS]: [json(200, {
+      jobs: [{ name: 'report', conclusion: 'success', started_at: '2026-11-27T09:10:00Z', run_attempt: 1, ...job }],
+    })],
+    [ARCHIVE]: [() => new Response(null, { status: 302, headers: { Location: LOCATION } })],
+    [STORAGE]: [() => new Response(requestsZip())],
+    [ISSUES]: [json(200, [])],
+    [CREATE]: [json(201, issue)],
+    [ISSUE]: [json(200, issue)],
+  });
+}
+
+const filingLine = (reason: string, step: string | null = null, status: number | null = null) => ({
+  reason,
+  step,
+  status,
+  delivery: 'delivery-1',
+  repository: 'taco3064/nibfin-e2e',
+  issue: null,
+  run: 500,
+});
+
+const ids = { delivery: 'delivery-1', repository: 'taco3064/nibfin-e2e', run: 500 };
+const usable = { reason: 'filing-artifact', artifact: 'requests', state: 'usable', problem: null, requests: 1, ...ids };
+
+test('a completed e2e run is answered with 202 and its requests are filed', async () => {
+  e2eRun();
+  const { response } = await runEvent();
+  assert.equal(response.status, 202);
+  assert.deepEqual(sent.map((call) => call.route), [
+    INSTALLATION,
+    ACCESS,
+    ARTIFACTS,
+    JOBS,
+    ARCHIVE,
+    STORAGE,
+    ISSUES,
+    ISSUES,
+    CREATE,
+    ISSUE,
+  ]);
+  assert.deepEqual(JSON.parse(sent[1]?.body as string), { permissions: { issues: 'write', actions: 'read' } });
+  assert.equal(new URL(sent[3]?.url as string).search, '?filter=latest&per_page=100&page=1');
+  const [archive, storage] = [sent[4] as Sent, sent[5] as Sent];
+  assert.equal(archive.headers.get('Authorization'), `Bearer ${TOKEN}`);
+  assert.equal(storage.url, LOCATION);
+  assert.deepEqual([...storage.headers], [['user-agent', 'nibfin-plus']]);
+  const created = JSON.parse(sent[8]?.body as string);
+  assert.deepEqual(created.assignees, ['taco3064']);
+  assert.ok(created.body.startsWith('<!-- nibfin-e2e:run 500 -->'));
+  assert.deepEqual(logs(), [
+    filingLine('filing-started'),
+    usable,
+    { reason: 'filing-decision', artifact: 'requests', title: 'Coverage gap: R1.1', decision: 'created', number: 1, ...ids },
+    filingLine('filing-finished'),
+  ]);
+  assertNothingSensitiveLogged();
+});
+
+test('the archive is fetched without following the redirect', async () => {
+  e2eRun();
+  const redirects: (string | undefined)[] = [];
+  const fake = globalThis.fetch;
+  mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    if (url.endsWith('/zip')) redirects.push(init.redirect);
+    return fake(url, init);
+  });
+  await runEvent();
+  assert.deepEqual(redirects, ['manual']);
+});
+
+test('log mode reads and downloads, and writes nothing', async () => {
+  e2eRun();
+  await runEvent({ env: { ...filingEnv, PLUS_FILING: 'log' } });
+  assert.deepEqual(sent.map((call) => call.route), [INSTALLATION, ACCESS, ARTIFACTS, JOBS, ARCHIVE, STORAGE]);
+  assert.deepEqual(logs().map((line) => line.reason), [
+    'filing-started',
+    'filing-artifact',
+    'filing-would-file',
+    'filing-finished',
+  ]);
+  assertNothingSensitiveLogged();
+});
+
+test('the repository is matched without regard to case, and optional run fields may be absent', async () => {
+  e2eRun({ conclusion: 'failure', run_attempt: undefined });
+  answers[ARTIFACTS] = [json(200, { artifacts: [] })];
+  const body = completed({
+    repository: 'Taco3064/NibFin-E2E',
+    run: { run_started_at: 'soon', display_title: undefined, html_url: undefined },
+  });
+  const { response } = await runEvent({ body });
+  assert.equal(response.status, 202);
+  const created = JSON.parse(sent.find((call) => call.route === CREATE)?.body as string);
+  assert.ok(created.body.includes('https://github.com/taco3064/nibfin-e2e/actions/runs/500 (attempt 1)'));
+  // Without a start of the attempt, the run's creation bounds the filing reads.
+  assert.ok(sent.some((call) => call.url.includes(`since=${encodeURIComponent('2026-11-27T08:00:00Z')}`)));
+});
+
+test('workflow_run events that are not a completed e2e run to file are ignored', async () => {
+  const cases: Options[] = [
+    { body: 'null' },
+    { body: completed({ action: 'requested' }) },
+    { body: completed({ action: 'in_progress' }) },
+    { body: completed({ repository: 'taco3064/other' }) },
+    { body: JSON.stringify({ action: 'completed' }) },
+    { body: JSON.stringify({ action: 'completed', repository: { full_name: 'taco3064/nibfin-e2e' } }) },
+    { body: completed({ run: { path: '.github/workflows/ci.yml' } }) },
+    { body: completed({ run: { id: 0 } }) },
+    { body: completed({ run: { id: '500' } }) },
+    { body: completed({ run: { run_attempt: undefined } }) },
+    { env: { ...filingEnv, FILING_REPOSITORY: undefined } },
+    { env: { ...filingEnv, PLUS_FILING: undefined } },
+    { env: { ...filingEnv, PLUS_FILING: 'Write' } },
+    { event: 'issues' },
+  ];
+  for (const options of cases) {
+    const { response, pending } = await runEvent(options);
+    assert.equal(response.status, 200, JSON.stringify(options));
+    assert.equal(await response.text(), 'ignored');
+    assert.equal(pending.length, 0);
+  }
+  assert.equal(sent.length, 0);
+  assert.equal(output.mock.callCount(), 0);
+});
+
+test('a completed run without a start time or an owner is logged and dropped', async () => {
+  const cases = [
+    completed({ run: { run_started_at: undefined, created_at: 'never' } }),
+    completed({ owner: undefined }),
+    completed({ owner: { login: '' } }),
+  ];
+  for (const body of cases) {
+    const { response, pending } = await runEvent({ body });
+    assert.equal(response.status, 200);
+    assert.equal(pending.length, 0);
+  }
+  assert.equal(sent.length, 0);
+  assert.deepEqual(logs(), cases.map(() => ({ ...filingLine('filing-event-unusable'), run: null })));
+});
+
+test('missing App configuration drops a completed run with a log line', async () => {
+  for (const incomplete of [{ GITHUB_APP_ID: undefined }, { GITHUB_APP_PRIVATE_KEY: undefined }]) {
+    const { response, pending } = await runEvent({ env: { ...filingEnv, ...incomplete } });
+    assert.equal(response.status, 200);
+    assert.equal(pending.length, 0);
+  }
+  assert.equal(sent.length, 0);
+  assert.deepEqual(logs(), [filingLine('app-config-missing'), filingLine('app-config-missing')]);
+});
+
+test('an attempt that a newer one replaced files nothing', async () => {
+  e2eRun({ run_attempt: 2 });
+  await runEvent();
+  assert.deepEqual(sent.map((call) => call.route), [INSTALLATION, ACCESS, ARTIFACTS, JOBS]);
+  assert.deepEqual(logs().map((line) => line.reason), ['filing-started', 'filing-superseded', 'filing-finished']);
+});
+
+for (const [name, route, answer, step, status] of [
+  ['token', ACCESS, failure, 'token', 502],
+  ['artifacts list', ARTIFACTS, failure, 'filing', 502],
+  ['jobs read', JOBS, unreachable, 'filing', null],
+  ['artifacts answer without a list', ARTIFACTS, json(200, null), 'filing', null],
+] as const) {
+  test(`a failing ${name} is logged and the run dropped`, async () => {
+    e2eRun();
+    answers[route] = [answer];
+    await runEvent();
+    assert.equal(sent.at(-1)?.route, route);
+    assert.deepEqual(logs(), [
+      filingLine('filing-started'),
+      filingLine('github-api-failed', step, status),
+      filingLine('filing-finished'),
+    ]);
+    assertNothingSensitiveLogged();
+  });
+}
+
+const tooLarge = 16 * 1024 * 1024 + 1;
+const endless = () => new Response(new ReadableStream({
+  pull: (controller) => controller.enqueue(new Uint8Array(1024 * 1024)),
+}));
+
+for (const [name, route, answer, tries, status] of [
+  ['the artifact answers without a redirect', ARCHIVE, json(410, {}), 4, 410],
+  ['the redirect has no Location', ARCHIVE, () => new Response(null, { status: 302 }), 4, 302],
+  ['the storage refuses', STORAGE, failure, 4, 502],
+  ['the storage cannot be reached', STORAGE, unreachable, 4, null],
+  ['the declared size is over the cap', STORAGE, () => new Response('x', { headers: { 'Content-Length': `${tooLarge}` } }), 1, 200],
+  ['the body is over the cap', STORAGE, endless, 1, 200],
+  ['the answer has no body', STORAGE, () => new Response(null), 0, null],
+] as const) {
+  test(`when ${name}, the artifact is unusable and its job is filed`, async () => {
+    e2eRun();
+    answers[route] = [answer];
+    await runEvent({ env: { ...filingEnv, PLUS_FILING: 'log' } });
+    if (tries) assert.equal(sent.filter((call) => call.route === route).length, tries);
+    const lines = logs();
+    if (tries) assert.deepEqual(lines[1], filingLine('github-api-failed', 'artifact', status));
+    const artifact = lines.find((line) => line.reason === 'filing-artifact');
+    assert.equal(artifact?.problem, tries ? 'download failed' : 'bad zip');
+    assert.equal(lines.find((line) => line.reason === 'filing-would-file')?.title, 'Job failed: report');
+    assertNothingSensitiveLogged();
+  });
+}

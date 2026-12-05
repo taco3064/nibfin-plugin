@@ -28,6 +28,10 @@ export type Env = {
   SENTRY_PROJECT_SLUG?: string;
   /** The `owner/repo` the "Website error" requests are filed in. */
   SENTRY_TARGET?: string;
+  /** The `owner/repo` whose `e2e.yml` runs have their requests filed. */
+  FILING_REPOSITORY?: string;
+  /** `log` only logs what would be filed; `write` files it. Anything else turns filing off. */
+  PLUS_FILING?: string;
 };
 
 /** The part of the Workers execution context that the handlers use. */

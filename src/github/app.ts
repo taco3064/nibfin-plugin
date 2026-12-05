@@ -1,6 +1,7 @@
 import githubAppJwt from 'universal-github-app-jwt';
 
 const API = 'https://api.github.com';
+const USER_AGENT = 'nibfin-plus';
 /** One first attempt and three retries. */
 const ATTEMPTS = 4;
 /**
@@ -16,7 +17,7 @@ export type AppCredentials = {
   GITHUB_APP_PRIVATE_KEY: string;
 };
 
-export type Step = 'installation' | 'token' | 'dispatch' | 'filing';
+export type Step = 'installation' | 'token' | 'dispatch' | 'filing' | 'artifact';
 
 /** Why a call was given up. It carries no response body or library message, so it is safe to log. */
 export type Failure = {
@@ -43,6 +44,13 @@ type Call = {
   applied?: () => Promise<unknown>;
 };
 
+const apiHeaders = (bearer: string) => ({
+  'Accept': 'application/vnd.github+json',
+  'X-GitHub-Api-Version': '2022-11-28',
+  'User-Agent': USER_AGENT,
+  'Authorization': `Bearer ${bearer}`,
+});
+
 /** Mints the short-lived JWT that authenticates as the App itself. Throws on an unusable key. */
 export async function appJwt(env: AppCredentials): Promise<string> {
   const { token } = await githubAppJwt({ id: env.GITHUB_APP_ID, privateKey: env.GITHUB_APP_PRIVATE_KEY });
@@ -64,12 +72,7 @@ export async function githubRequest({ step, method, path, bearer, body, applied 
     try {
       const response = await fetch(`${API}${path}`, {
         method,
-        headers: {
-          'Accept': 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': 'nibfin-plus',
-          'Authorization': `Bearer ${bearer}`,
-        },
+        headers: apiHeaders(bearer),
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS),
       });
@@ -84,8 +87,16 @@ export async function githubRequest({ step, method, path, bearer, body, applied 
   return { ok: false, reason: 'github-api-failed', step, status };
 }
 
-/** Gets an installation token that reaches only `repository` (`owner/repo`). */
-export async function installationToken(env: AppCredentials, repository: string): Promise<Result<string>> {
+/**
+ * Gets a token of the App's installation on `repository` (`owner/repo`). Without `access` the
+ * token reaches only that repository, with every permission the App was granted. With `access` it
+ * reaches every repository of the installation, with no more than the permissions named.
+ */
+export async function installationToken(
+  env: AppCredentials,
+  repository: string,
+  access?: { permissions: Record<string, 'read' | 'write'> },
+): Promise<Result<string>> {
   let jwt: string;
   try {
     jwt = await appJwt(env);
@@ -105,19 +116,83 @@ export async function installationToken(env: AppCredentials, repository: string)
     return { ok: false, reason: 'github-api-failed', step: 'installation', status: installation.status };
   }
 
-  const access = await githubRequest({
+  const granted = await githubRequest({
     step: 'token',
     method: 'POST',
     path: `/app/installations/${id}/access_tokens`,
     bearer: jwt,
-    body: { repositories: [repository.slice(repository.indexOf('/') + 1)] },
+    body: access
+      ? { permissions: access.permissions }
+      : { repositories: [repository.slice(repository.indexOf('/') + 1)] },
   });
-  if (!access.ok) return access;
-  const token = (access.data as { token?: unknown } | null)?.token;
+  if (!granted.ok) return granted;
+  const token = (granted.data as { token?: unknown } | null)?.token;
   if (typeof token !== 'string') {
-    return { ok: false, reason: 'github-api-failed', step: 'token', status: access.status };
+    return { ok: false, reason: 'github-api-failed', step: 'token', status: granted.status };
   }
-  return { ok: true, data: token, status: access.status };
+  return { ok: true, data: token, status: granted.status };
+}
+
+/** The whole body, or null when it is, or says it is, longer than `max` bytes. */
+async function readCapped(response: Response, max: number): Promise<Uint8Array | null> {
+  if (Number(response.headers.get('Content-Length')) > max) {
+    await response.body?.cancel();
+    return null;
+  }
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  const reader = (response.body ?? new Blob([]).stream()).getReader();
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    length += read.value.byteLength;
+    if (length > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(new Uint8Array(read.value));
+  }
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+
+/**
+ * Downloads the zip archive of an Actions artifact of `repository`. GitHub answers with a
+ * redirect to a short-lived storage URL, which is fetched without the token: the redirect is
+ * never followed by `fetch` itself. Each attempt covers both requests, under one time limit, and
+ * is retried like a REST call; an archive larger than `maxBytes` is given up at once.
+ */
+export async function downloadArtifact(
+  token: string,
+  repository: string,
+  id: number,
+  maxBytes: number,
+): Promise<Result<Uint8Array>> {
+  let status: number | null = null;
+  for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+    try {
+      const signal = AbortSignal.timeout(ATTEMPT_TIMEOUT_MS);
+      const redirect = await fetch(`${API}/repos/${repository}/actions/artifacts/${id}/zip`, {
+        method: 'GET',
+        headers: apiHeaders(token),
+        redirect: 'manual',
+        signal,
+      });
+      status = redirect.status;
+      await redirect.body?.cancel();
+      const location = redirect.headers.get('Location');
+      if (status < 300 || status >= 400 || !location) continue;
+      const response = await fetch(location, { method: 'GET', headers: { 'User-Agent': USER_AGENT }, signal });
+      status = response.status;
+      if (!response.ok) {
+        await response.body?.cancel();
+        continue;
+      }
+      const bytes = await readCapped(response, maxBytes);
+      if (!bytes) break;
+      return { ok: true, data: bytes, status };
+    } catch {
+      status = null;
+    }
+  }
+  return { ok: false, reason: 'github-api-failed', step: 'artifact', status };
 }
 
 /** Sends a `repository_dispatch` event to `repository` (`owner/repo`). */

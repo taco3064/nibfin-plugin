@@ -15,6 +15,9 @@
     "PROPOSAL_REPOSITORY": "taco3064/nibfin-e2e",
     "PROPOSAL_ASSIGNEE": "taco3064",
     "SENTRY_PROJECT_SLUG": "nibfin-website",
-    "SENTRY_TARGET": "taco3064/gh-nibfin"
+    "SENTRY_TARGET": "taco3064/gh-nibfin",
+    "FILING_REPOSITORY": "taco3064/nibfin-e2e",
+    // "log" files nothing and logs what it would file; "write" files.
+    "PLUS_FILING": "log"
   }
 }

@@ -1,9 +1,11 @@
 # Filing
 
-This directory files `request` Issues for subjects someone else has decided on (Proposal R13.4). It has no route and decides nothing about what to file. The rules are those of `src/gate/file.ts` in taco3064/nibfin-e2e at commit `39f3cdde49963f1ac0fcad879abe02b66c21686f`.
+This directory files `request` Issues for subjects someone else has decided on (Proposal R13.4). It has no route. The filing rules are those of `src/gate/file.ts` in taco3064/nibfin-e2e at commit `39f3cdde49963f1ac0fcad879abe02b66c21686f`.
 
 - `index.ts` has the entry point, `fileRequests`.
 - `file.ts` holds the filing rules.
+- `e2e-run.ts` files what a completed nibfin-e2e run decided on (`fileE2eRun`).
+- `zip.ts` reads one entry of an artifact's zip archive in memory.
 - `client.ts` is the GitHub client built on an installation token (`filingClient`). It writes as whatever identity the token has.
 
 ## Inputs
@@ -29,3 +31,29 @@ The result is one decision per subject, in input order: `created`, `commented`, 
 - Every write is read back. A wrong title or state, or a missing label or assignee, is `failed`. Extra labels are checked only on a request the call created.
 
 Each GitHub call is attempted up to four times. A write that creates an Issue or a comment is resent only after a read shows that the earlier send had no effect; if that read fails, the subject is `failed`.
+
+## A completed e2e run
+
+`fileE2eRun` takes the run, its artifacts, the jobs of its latest attempt, a download function, the mode (`log` or `write`) and a log function. The only request it adds to what the run decided is the one for a job whose requests file cannot be used. The format and the treatment of such a job follow nibfin-e2e at the commit above (`src/gate/requests.ts`, `report.ts`, `delivery-retest.ts`, `zip.ts`).
+
+### Artifacts
+
+`requests` belongs to the job `report`, and `requests-<suffix>` to the job `run (<suffix>)`. Of several uploads with one name the latest `created_at` counts, then the highest id. Each is `usable`, `missing` (only an owed `requests`), `stale` (its job was skipped, or it was created before the job's latest start) or `unusable` (no such job, expired, download failed, bad zip or an invalid file). `requests` is owed when `report` was not skipped. A download is limited to 16 MiB and the `requests.json` entry to 8 MiB.
+
+### Validation
+
+A file is used whole or not at all:
+
+- valid JSON with `version` 1;
+- `run.id` and `run.marker` are this run's, and `run.attempt` is a positive integer no greater than the event's attempt;
+- `leg` names a runner in a leg artifact and is `null` in `requests`;
+- each request has a non-empty one-line `title`, a string `body`, and optionally a string `comment` and `legs`;
+- `legs.platforms` are distinct, `legs.markers` are this run's leg markers, and `legs.texts` has one text for every non-empty subset of the platforms, each in platform order.
+
+Unknown fields are ignored.
+
+### Jobs without a usable file
+
+An unusable artifact, or an owed `requests` that is missing or stale, gives the request `Job failed: <job name>` (the artifact name when there is no job), under the run's marker, with the run, the problem, the job, its runner and the steps that did not succeed.
+
+It is not filed when all of these hold (Proposal R8.28): the job's conclusion is `cancelled`; the run name starts with `e2e · retest ` (read from GitHub when the event has none); and another retest run of `e2e.yml` was created after this attempt started. A cancelled job that is filed anyway names the missing condition, including a failed read. The later retests are read at most once, and only when a cancelled job needs them.
