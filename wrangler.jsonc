@@ -1,5 +1,11 @@
 {
   "name": "nibfin-plus",
   "main": "src/index.ts",
-  "compatibility_date": "2026-12-01"
+  "compatibility_date": "2026-12-01",
+  // Not secrets. The webhook secret, App ID and App private key are set with
+  // `wrangler secret put` and must not be listed here, or a deploy would replace them.
+  "vars": {
+    "RETEST_SOURCES": "taco3064/nibfin-core,taco3064/gh-nibfin",
+    "RETEST_TARGET": "taco3064/nibfin-e2e"
+  }
 }

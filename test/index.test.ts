@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import worker from '../src/index.ts';
 
 function send(path: string, method = 'GET'): Promise<Response> {
-  return worker.fetch(new Request(`https://nibfin-plus.example${path}`, { method }));
+  const request = new Request(`https://nibfin-plus.example${path}`, { method });
+  return worker.fetch(request, {}, { waitUntil: () => {} });
 }
 
 test('GET /health returns 200 with a fixed body', async () => {
