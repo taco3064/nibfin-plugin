@@ -9,7 +9,7 @@ export type FilingClient = {
    * read before a resend and returns what the earlier send created, or undefined.
    */
   rest<T = unknown>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PATCH',
     path: string,
     body?: unknown,
     applied?: () => Promise<unknown>,
@@ -23,7 +23,7 @@ export type FilingClient = {
  * GitHub API; error messages name the call and status, never a response body.
  */
 export function filingClient(token: string): FilingClient {
-  async function rest<T>(method: 'GET' | 'POST', path: string, body?: unknown, applied?: () => Promise<unknown>) {
+  async function rest<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown, applied?: () => Promise<unknown>) {
     const result = await githubRequest({ step: 'filing', method, path, bearer: token, body, applied });
     if (!result.ok) {
       const outcome = result.status === null ? 'got no response' : `returned ${result.status}`;

@@ -4,8 +4,9 @@ const API = 'https://api.github.com';
 /** One first attempt and three retries. */
 const ATTEMPTS = 4;
 /**
- * Bounds each attempt, so that the twelve attempts of three calls still end within
- * the 30 seconds that background work gets after the Worker has answered.
+ * Bounds each attempt. The twelve attempts of the three calls behind a retest
+ * dispatch then still end within the 30 seconds that background work gets after
+ * the Worker has answered; work that makes more calls has no such guarantee.
  */
 const ATTEMPT_TIMEOUT_MS = 2000;
 
@@ -30,7 +31,7 @@ export type Result<T> = { ok: true; data: T; status: number } | Failure;
 
 type Call = {
   step: Step;
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'PATCH';
   path: string;
   bearer: string;
   body?: unknown;

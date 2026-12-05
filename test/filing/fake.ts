@@ -126,15 +126,20 @@ export class FakeGate implements FilingClient {
       const state = q.get('state') ?? 'open';
       const labels = (q.get('labels') ?? '').split(',').filter(Boolean);
       const since = q.get('since');
-      return list
+      const byUpdate = q.get('sort') === 'updated' && q.get('direction') === 'desc';
+      const found = list
         .filter(
           (i) =>
             (state === 'all' || i.state === state)
             && labels.every((l) => i.labels.includes(l))
             && (!since || i.updated_at >= since),
         )
-        .sort((a, b) => b.number - a.number)
+        .sort((a, b) => (byUpdate ? Date.parse(b.updated_at) - Date.parse(a.updated_at) : b.number - a.number))
         .map((i) => this.view(repo, i));
+      const page = Number(q.get('page'));
+      if (!page) return found;
+      const size = Number(q.get('per_page'));
+      return found.slice((page - 1) * size, page * size);
     }
     if (method === 'GET' && issue && !m[3]) return this.view(repo, issue);
     if (method === 'GET' && issue) {
@@ -155,6 +160,11 @@ export class FakeGate implements FilingClient {
       issue.comments.push(comment);
       issue.updated_at = comment.updated_at;
       return comment;
+    }
+    if (method === 'PATCH' && issue && !m[3]) {
+      issue.body = body?.body as string;
+      issue.updated_at = this.now();
+      return this.view(repo, issue);
     }
     throw fail(404);
   }
