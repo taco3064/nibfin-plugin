@@ -15,7 +15,7 @@ export type AppCredentials = {
   GITHUB_APP_PRIVATE_KEY: string;
 };
 
-export type Step = 'installation' | 'token' | 'dispatch';
+export type Step = 'installation' | 'token' | 'dispatch' | 'filing';
 
 /** Why a call was given up. It carries no response body or library message, so it is safe to log. */
 export type Failure = {
@@ -34,6 +34,12 @@ type Call = {
   path: string;
   bearer: string;
   body?: unknown;
+  /**
+   * For a write that creates something: reads GitHub before each resend and returns what the
+   * earlier send created, or undefined when it had no effect. A throw gives the call up, since
+   * resending without knowing could create a duplicate.
+   */
+  applied?: () => Promise<unknown>;
 };
 
 /** Mints the short-lived JWT that authenticates as the App itself. Throws on an unusable key. */
@@ -43,9 +49,17 @@ export async function appJwt(env: AppCredentials): Promise<string> {
 }
 
 /** Sends one REST call, retrying on a network error, a timeout or a non-2xx answer. */
-export async function githubRequest({ step, method, path, bearer, body }: Call): Promise<Result<unknown>> {
+export async function githubRequest({ step, method, path, bearer, body, applied }: Call): Promise<Result<unknown>> {
   let status: number | null = null;
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+    if (attempt > 0 && applied) {
+      try {
+        const done = await applied();
+        if (done !== undefined) return { ok: true, data: done, status: status ?? 200 };
+      } catch {
+        break;
+      }
+    }
     try {
       const response = await fetch(`${API}${path}`, {
         method,
