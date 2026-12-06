@@ -4,7 +4,8 @@ This directory files `request` Issues for subjects someone else has decided on (
 
 - `index.ts` has the entry point, `fileRequests`.
 - `file.ts` holds the filing rules.
-- `e2e-run.ts` files what a completed nibfin-e2e run decided on (`fileE2eRun`).
+- `e2e-run.ts` files what a completed nibfin-e2e run decided on: the pieces a step runs (`planRun`, `readRunArtifact`, `failedJobs`, `fileBatch`) and `fileE2eRun`, which composes them in one pass.
+- `job.ts` is the `FilingJob` Durable Object that runs those pieces as persisted steps, one per alarm.
 - `zip.ts` reads one entry of an artifact's zip archive in memory.
 - `client.ts` is the GitHub client built on an installation token (`filingClient`). It writes as whatever identity the token has.
 
@@ -34,7 +35,7 @@ Each GitHub call is attempted up to four times. A write that creates an Issue or
 
 ## A completed e2e run
 
-`fileE2eRun` takes the run, its artifacts, the jobs of its latest attempt, a download function, the mode (`log` or `write`) and a log function. The only request it adds to what the run decided is the one for a job whose requests file cannot be used. The format and the treatment of such a job follow nibfin-e2e at the commit above (`src/gate/requests.ts`, `report.ts`, `delivery-retest.ts`, `zip.ts`).
+`fileE2eRun` (and the filing job, step by step) takes the run, its artifacts, the jobs of its latest attempt, a download function, the mode (`log` or `write`) and a log function. The only request it adds to what the run decided is the one for a job whose requests file cannot be used. The format and the treatment of such a job follow nibfin-e2e at the commit above (`src/gate/requests.ts`, `report.ts`, `delivery-retest.ts`, `zip.ts`).
 
 ### Artifacts
 
@@ -42,7 +43,7 @@ Each GitHub call is attempted up to four times. A write that creates an Issue or
 
 ### Batches
 
-The leg files are filed in name order, then `requests`, then the requests for jobs without a usable file, each as its own `fileRequests` call. In `write` mode the calls of one `fileE2eRun` share an in-memory record of their successful writes (`carry`). A later batch counts what earlier ones created or commented on, on the target repository's Issues and on covering Issues, even when GitHub's issue or comment lists do not show it yet. It reads each such Issue of the target repository again, so one closed meanwhile counts as closed. The record is not kept: a redo reads GitHub and recognizes its writes by the markers.
+The leg files are filed in name order, then `requests`, then the requests for jobs without a usable file, each as its own `fileRequests` call. In `write` mode the calls for one run share a record of their successful writes (`carry`). A later batch counts what earlier ones created or commented on, on the target repository's Issues and on covering Issues, even when GitHub's issue or comment lists do not show it yet. It reads each such Issue of the target repository again, so one closed meanwhile counts as closed. The filing job persists the record after each batch, so that a later batch in another invocation still counts it; if it is lost, a redo reads GitHub and recognizes its writes by the markers.
 
 ### Validation
 

@@ -1,7 +1,14 @@
+export { FilingJob } from './filing/job.ts';
 import { github } from './routes/github.ts';
 import { health } from './routes/health.ts';
 import { notion } from './routes/notion.ts';
 import { sentry } from './routes/sentry.ts';
+
+/** The Durable Object namespace of the filing jobs, as far as the handlers use it. */
+export type JobNamespace = {
+  idFromName(name: string): object;
+  get(id: object): { fetch(request: Request): Promise<Response> };
+};
 
 /** The Worker's variables and secrets. Each one may be missing from a deployment. */
 export type Env = {
@@ -32,6 +39,8 @@ export type Env = {
   FILING_REPOSITORY?: string;
   /** `log` only logs what would be filed; `write` files it. Anything else turns filing off. */
   PLUS_FILING?: string;
+  /** The Durable Object binding of the job that files a run attempt's requests. */
+  FILING_JOB?: JobNamespace;
 };
 
 /** The part of the Workers execution context that the handlers use. */

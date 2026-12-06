@@ -85,7 +85,7 @@ const isObject = (value: unknown): value is Fields =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isOneLine = (value: unknown): value is string => typeof value === 'string' && value !== '' && !/[\r\n]/.test(value);
 
-const runMarker = (runId: number) => `<!-- nibfin-e2e:run ${runId} -->`;
+export const runMarker = (runId: number) => `<!-- nibfin-e2e:run ${runId} -->`;
 const legMarker = (runId: number, platform: string) => `<!-- nibfin-e2e:run ${runId} leg ${platform} -->`;
 
 /** Whether `texts` holds one text for every non-empty subset of `platforms`, each in their order. */
@@ -180,15 +180,41 @@ function newestByName(artifacts: readonly Artifact[]): Map<string, Artifact> {
 const jobName = (artifact: string) =>
   artifact === FINAL_ARTIFACT ? FINAL_JOB : `run (${artifact.slice(FINAL_ARTIFACT.length + 1)})`;
 
-type Read =
+/** One requests artifact a run is read for: its newest upload, if any, and the job that made it. */
+export type PlanItem = { name: string; artifact?: Artifact; job?: Job };
+
+/** What a run's reading and filing cover: the artifacts in filing order, and whether `requests` is owed. */
+export type Plan = { owed: boolean; items: PlanItem[] };
+
+/**
+ * The requests artifacts to read, in filing order: the leg files by name, then the final file
+ * when the report ran or left one. A run that skipped its final report decided on nothing, so it
+ * owes no final file.
+ */
+export function planRun(allArtifacts: readonly Artifact[], jobs: readonly Job[]): Plan {
+  const artifacts = newestByName(allArtifacts);
+  const jobOf = (artifact: string) => jobs.find((j) => j.name === jobName(artifact));
+  const finalJob = jobOf(FINAL_ARTIFACT);
+  const owed = finalJob !== undefined && finalJob.conclusion !== 'skipped';
+  const names = [...artifacts.keys()].filter((name) => name !== FINAL_ARTIFACT).sort();
+  if (owed || artifacts.has(FINAL_ARTIFACT)) names.push(FINAL_ARTIFACT);
+  return { owed, items: names.map((name) => ({ name, artifact: artifacts.get(name), job: jobOf(name) })) };
+}
+
+export type Read =
   | { state: 'usable'; file: RequestsFile }
   | { state: 'missing' | 'stale' | 'unusable'; problem: string };
 
 /**
- * Reads an artifact if its job's last execution uploaded it. A job that a re-run did not run
+ * Reads an artifact (none is a missing one) if its job's last execution uploaded it. A job that a re-run did not run
  * again keeps its original start, so its earlier upload still counts.
  */
-async function readArtifact(filing: E2eFiling, artifact: Artifact, job: Job | undefined): Promise<Read> {
+export async function readRunArtifact(
+  filing: Pick<E2eFiling, 'run' | 'download'>,
+  artifact: Artifact | undefined,
+  job: Job | undefined,
+): Promise<Read> {
+  if (!artifact) return { state: 'missing', problem: 'missing' };
   const unusable = (problem: string): Read => ({ state: 'unusable', problem });
   if (!job) return unusable('no job of this run has this name');
   if (job.conclusion === 'skipped' || !(time(artifact.created_at) >= time(job.started_at))) {
@@ -249,15 +275,17 @@ type Interruption = { interrupted: true; laterRun: number } | { interrupted: fal
  * after this attempt started. A cancelled job that is filed anyway names the missing condition.
  * The run and the later retests are read only for a cancelled job, and at most once.
  */
-function interruptionCheck({ client, repository, run }: E2eFiling) {
+function interruptionCheck({ client: clientOf, repository, run }: Pick<FailedJobs, 'client' | 'repository' | 'run'>) {
   let title: Promise<string | undefined> | undefined;
   let later: Promise<number | null> | undefined;
-  const readTitle = async () =>
+  const readTitle = async (client: FilingClient) =>
     (await client.rest<WorkflowRun | null>('GET', `/repos/${repository}/actions/runs/${run.id}`)).data?.display_title;
   return async (job: Job | undefined): Promise<Interruption> => {
     if (job?.conclusion !== 'cancelled') return { interrupted: false };
+    // A client that cannot be had is not an answer about retests: it fails the caller.
+    const client = await clientOf();
     try {
-      title ??= run.title === undefined ? readTitle() : Promise.resolve(run.title);
+      title ??= run.title === undefined ? readTitle(client) : Promise.resolve(run.title);
       if (!isRetest(await title)) {
         const missing = `not a retest run (its run name does not start with \`${RETEST_TITLE_PREFIX}\`)`;
         return { interrupted: false, missing };
@@ -303,17 +331,71 @@ function jobFailed(run: E2eRun, artifact: string, job: Job | undefined, problem:
 }
 
 /** Subjects filed together under one run marker, each with the artifact it came from. */
-type Batch = { marker: string; entries: { artifact: string; subject: Subject }[] };
+export type Batch = { marker: string; entries: { artifact: string; subject: Subject }[] };
 
-async function fileBatch(filing: E2eFiling, { marker, entries }: Batch, carry: Carry): Promise<void> {
-  const { client, repository, assignee, run, mode, log } = filing;
-  if (!entries.length) return;
-  if (mode === 'log') {
-    for (const { artifact, subject } of entries) {
-      log({ reason: 'filing-would-file', artifact, title: subject.title, platforms: subject.legs?.platforms ?? [] });
+/** The log line of an artifact's read. */
+export function artifactLine(artifact: string, read: Read): E2eLine {
+  const usable = read.state === 'usable';
+  return {
+    reason: 'filing-artifact',
+    artifact,
+    state: read.state,
+    problem: usable ? null : read.problem,
+    requests: usable ? read.file.requests.length : 0,
+  };
+}
+
+/** What `failedJobs` needs of an artifact's read. */
+export type ReadSummary = { name: string; job?: Job; state: Read['state']; problem: string | null };
+
+export type FailedJobs = {
+  /** Gives the client for the reads about retests; asked only for a cancelled job. */
+  client: () => Promise<FilingClient>;
+  repository: string;
+  run: E2eRun;
+  /** Whether the run owes a final `requests` file. */
+  owed: boolean;
+  log: (line: E2eLine) => void;
+};
+
+/**
+ * The `Job failed` requests of the jobs whose requests file could not be used, in the order of
+ * `reads`. A leg without a file is not reported, because the final report files a leg that left
+ * no usable result itself. A job a later delivery interrupted is not filed (Proposal R8.28).
+ */
+export async function failedJobs(filing: FailedJobs, reads: readonly ReadSummary[]): Promise<Batch> {
+  const { run, owed, log } = filing;
+  const interruption = interruptionCheck(filing);
+  const failures: Batch = { marker: runMarker(run.id), entries: [] };
+  for (const { name, job, state, problem } of reads) {
+    if (state === 'usable' || (state !== 'unusable' && !(name === FINAL_ARTIFACT && owed))) continue;
+    const check = await interruption(job);
+    const jobLabel = oneLine(job?.name ?? name);
+    if (check.interrupted) {
+      const note = 'not filed: interrupted by a delivery';
+      log({ reason: 'filing-not-filed', note, artifact: name, job: jobLabel, laterRun: check.laterRun });
+      continue;
     }
-    return;
+    if (check.missing) log({ reason: 'filing-cancelled', artifact: name, job: jobLabel, missing: check.missing });
+    failures.entries.push({ artifact: name, subject: jobFailed(run, name, job, problem as string, check.missing) });
   }
+  return failures;
+}
+
+/** Logs what a batch would file, and writes nothing. */
+export function logBatch({ entries }: Batch, log: (line: E2eLine) => void): void {
+  for (const { artifact, subject } of entries) {
+    log({ reason: 'filing-would-file', artifact, title: subject.title, platforms: subject.legs?.platforms ?? [] });
+  }
+}
+
+/** Files a batch, adding what it writes to `carry`, and logs each decision. */
+export async function fileBatch(
+  filing: Pick<E2eFiling, 'client' | 'repository' | 'assignee' | 'run' | 'log'>,
+  { marker, entries }: Batch,
+  carry: Carry,
+): Promise<void> {
+  const { client, repository, assignee, run, log } = filing;
   const filed = await fileRequests({
     client,
     repository,
@@ -329,49 +411,30 @@ async function fileBatch(filing: E2eFiling, { marker, entries }: Batch, carry: C
 }
 
 /**
- * Files, or in `log` mode only logs, what a completed run decided: the leg files in name order,
- * then the final file, then a request for each job whose file could not be used. A leg without a
- * file is not reported, because the final report files a leg that left no usable result itself.
- * A redo makes the same decisions from what GitHub holds, and filing recognizes its own writes.
- * Within one call, a later batch also counts what earlier ones wrote before GitHub lists it.
+ * Files, or in `log` mode only logs, what a completed run decided, in one pass: the leg files in
+ * name order, then the final file, then a request for each job whose file could not be used. The
+ * filing job runs the same pieces as separate steps. A redo makes the same decisions from what
+ * GitHub holds, and filing recognizes its own writes. Within one call, a later batch also counts
+ * what earlier ones wrote before GitHub lists it.
  */
 export async function fileE2eRun(filing: E2eFiling): Promise<void> {
-  const { run, jobs, log } = filing;
-  const artifacts = newestByName(filing.artifacts);
-  const jobOf = (artifact: string) => jobs.find((j) => j.name === jobName(artifact));
-  const finalJob = jobOf(FINAL_ARTIFACT);
-  // A run that skipped its final report decided on nothing, so it owes no final file.
-  const expected = finalJob !== undefined && finalJob.conclusion !== 'skipped';
-  const names = [...artifacts.keys()].filter((name) => name !== FINAL_ARTIFACT).sort();
-  if (expected || artifacts.has(FINAL_ARTIFACT)) names.push(FINAL_ARTIFACT);
-
-  const interruption = interruptionCheck(filing);
+  const { client, repository, run, jobs, mode, log } = filing;
+  const plan = planRun(filing.artifacts, jobs);
   const batches: Batch[] = [];
-  const failures: Batch = { marker: runMarker(run.id), entries: [] };
-  for (const name of names) {
-    const artifact = artifacts.get(name);
-    const job = jobOf(name);
-    const read: Read = artifact
-      ? await readArtifact(filing, artifact, job)
-      : { state: 'missing', problem: 'missing' };
-    const requests = read.state === 'usable' ? read.file.requests : [];
-    const problem = read.state === 'usable' ? null : read.problem;
-    log({ reason: 'filing-artifact', artifact: name, state: read.state, problem, requests: requests.length });
+  const reads: ReadSummary[] = [];
+  for (const { name, artifact, job } of plan.items) {
+    const read = await readRunArtifact(filing, artifact, job);
+    log(artifactLine(name, read));
     if (read.state === 'usable') {
-      batches.push({ marker: read.file.marker, entries: requests.map((subject) => ({ artifact: name, subject })) });
-      continue;
+      batches.push({ marker: read.file.marker, entries: read.file.requests.map((subject) => ({ artifact: name, subject })) });
     }
-    if (read.state !== 'unusable' && !(name === FINAL_ARTIFACT && expected)) continue;
-    const check = await interruption(job);
-    const jobLabel = oneLine(job?.name ?? name);
-    if (check.interrupted) {
-      const note = 'not filed: interrupted by a delivery';
-      log({ reason: 'filing-not-filed', note, artifact: name, job: jobLabel, laterRun: check.laterRun });
-      continue;
-    }
-    if (check.missing) log({ reason: 'filing-cancelled', artifact: name, job: jobLabel, missing: check.missing });
-    failures.entries.push({ artifact: name, subject: jobFailed(run, name, job, read.problem, check.missing) });
+    reads.push({ name, job, state: read.state, problem: read.state === 'usable' ? null : read.problem });
   }
+  batches.push(await failedJobs({ client: async () => client, repository, run, owed: plan.owed, log }, reads));
   const carry: Carry = { records: [] };
-  for (const batch of [...batches, failures]) await fileBatch(filing, batch, carry);
+  for (const batch of batches) {
+    if (!batch.entries.length) continue;
+    if (mode === 'log') logBatch(batch, log);
+    else await fileBatch(filing, batch, carry);
+  }
 }
