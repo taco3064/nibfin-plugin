@@ -3,13 +3,15 @@
  * hands the run over; the job then advances one persisted step per alarm, so that no single
  * invocation has to read the whole run and file every batch within one invocation's limits. The
  * steps are those of `fileE2eRun`: read the run, read each artifact, decide the `Job failed`
- * requests, file each batch, finish.
+ * requests, file each batch, finish. A batch is filed in steps too: what its subjects share is read
+ * once for the run, and each subject is filed by its own steps, each making a bounded number of
+ * GitHub calls however many subjects and earlier requests the run has.
  */
 import {
   artifactLine,
   failedJobs,
-  fileBatch,
   logBatch,
+  logDecision,
   MAX_ARTIFACT_BYTES,
   planRun,
   readRunArtifact,
@@ -23,7 +25,9 @@ import {
   type Read,
   type ReadSummary,
 } from './e2e-run.ts';
-import { CallFailed, filingClient, type Carry, type Subject } from './index.ts';
+import { fileSubject, loadContext, readShared, saveContext, type SavedContext, type SharedReads } from './file.ts';
+import { CallFailed, filingClient, filingProblem, startFiling, type Carry, type Filed, type Subject } from './index.ts';
+import { journaledClient, type Halt, type JournalEntry } from './journal.ts';
 import { downloadArtifact, installationToken, type AppCredentials, type Failure } from '../github/app.ts';
 
 /** How many invocations of one step may start before the job gives up on it. */
@@ -32,6 +36,19 @@ export const MAX_TRIES = 5;
 export const CHUNK = 1024 * 1024;
 /** The most keys one storage call takes. */
 const MAX_KEYS = 128;
+/**
+ * The most live GitHub calls one filing step starts, each counted at its worst case of four
+ * fetches. With the token's own two calls (eight fetches at worst) a step then makes at most
+ * 8 + 8 × 4 = 40 subrequests, under the 50 a Workers Free invocation may make.
+ */
+export const MAX_STEP_CALLS = 8;
+/**
+ * The format of the state a filing step stores between invocations (the shared reads, the saved
+ * context and the journal). Raise it by one in any change that can alter the order of the calls
+ * that `file.ts`, `client.ts` or `journal.ts` make, what `project` keeps of an answer, or the shape
+ * of that stored state: a step that finds another format starts the batch over, which is safe.
+ */
+export const STATE_FORMAT = 1;
 
 /** What the webhook hands over. It holds no credential. */
 export type JobInput = {
@@ -46,7 +63,8 @@ type Cursor =
   | { step: 'read-run' }
   | { step: 'read-artifact'; index: number }
   | { step: 'failed-jobs' }
-  | { step: 'file-batch'; index: number }
+  /** `at` is the subject being filed, or `start` before the first; a cursor without it is at `start`. */
+  | { step: 'file-batch'; index: number; at?: 'start' | number }
   | { step: 'finish' };
 
 type JobRecord = {
@@ -55,6 +73,11 @@ type JobRecord = {
   cursor: Cursor;
   /** How many invocations of the current step have started. */
   tries: number;
+  /**
+   * How many times the current batch was restarted because a journal did not fit the rules. Such a
+   * step fails, but the steps between those failures succeed, so `tries` alone would never end it.
+   */
+  restarts?: number;
 };
 
 /** The part of a Durable Object's storage the job uses. */
@@ -80,9 +103,44 @@ const FAILURES = 'failures';
 const CARRY = 'carry';
 const meta = (index: number) => `read:${index}`;
 const chunk = (index: number, k: number) => `subjects:${index}:${k}`;
-const BULKY_PREFIXES = ['read:', 'subjects:'];
+const SHARED = 'shared';
+const CTX = 'ctx';
+const JOURNAL = 'journal';
+/** What a batch in progress keeps; a restart of the batch drops it all. */
+const STATE_PREFIXES = [`${SHARED}:`, `${CTX}:`, `${JOURNAL}:`];
+const BULKY_PREFIXES = ['read:', 'subjects:', ...STATE_PREFIXES];
 
-type StepResult = { put?: Record<string, unknown>; next: Cursor } | { done: true };
+type StepResult =
+  | {
+    put?: Record<string, unknown>;
+    /** Keys deleted in the same commit. */
+    del?: string[];
+    /** Runs once the step's result is stored. */
+    after?: () => void;
+    next: Cursor;
+  }
+  | { done: true };
+
+type BlobMeta = { format: number; chunks: number };
+
+/** A value stored as JSON text in pieces under `<prefix>:<k>`, with its format and piece count in `<prefix>:meta`. */
+async function readBlob<T>(storage: JobStorage, prefix: string): Promise<{ value: T; chunks: number } | undefined> {
+  const stored = await storage.get<BlobMeta>(`${prefix}:meta`);
+  if (!stored) return undefined;
+  let text = '';
+  for (let k = 0; k < stored.chunks; k += 1) text += await storage.get<string>(`${prefix}:${k}`);
+  return { value: JSON.parse(text) as T, chunks: stored.chunks };
+}
+
+/** The writes that store `value` as a blob, and the keys of the pieces of the `previous` version that it no longer needs. */
+function blobWrites(prefix: string, value: unknown, previous: number): { values: Record<string, unknown>; keys: string[]; chunks: number } {
+  const parts = slices(JSON.stringify(value));
+  const values: Record<string, unknown> = { [`${prefix}:meta`]: { format: STATE_FORMAT, chunks: parts.length } satisfies BlobMeta };
+  for (const [k, text] of parts.entries()) values[`${prefix}:${k}`] = text;
+  const keys: string[] = [];
+  for (let k = parts.length; k < previous; k += 1) keys.push(`${prefix}:${k}`);
+  return { values, keys, chunks: parts.length };
+}
 
 /** Writes `values` and deletes `keys` in calls that are issued together, so that storage commits them atomically. */
 async function commit(storage: JobStorage, values: Record<string, unknown>, keys: string[] = []): Promise<void> {
@@ -153,7 +211,7 @@ export class FilingJob {
         await commit(storage, { [JOB]: { input, status: 'running', cursor: { step: 'read-run' }, tries: 0 } satisfies JobRecord }, keys);
         await storage.setAlarm(Date.now());
       } else {
-        await commit(storage, { [JOB]: { ...stored, input: { ...stored.input, delivery: input.delivery }, status: 'running', tries: 0 } satisfies JobRecord });
+        await commit(storage, { [JOB]: { ...stored, input: { ...stored.input, delivery: input.delivery }, status: 'running', tries: 0, restarts: 0 } satisfies JobRecord });
         if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now());
       }
     }
@@ -168,7 +226,7 @@ export class FilingJob {
     if (!job || job.status !== 'running') return;
     const { input, cursor } = job;
     // The invocations that started this step all ended without a result: the last one was cut off.
-    if (job.tries >= MAX_TRIES) return this.giveUp(job, null);
+    if (job.tries >= MAX_TRIES || (job.restarts ?? 0) >= MAX_TRIES) return this.giveUp(job, null);
     const tries = job.tries + 1;
     await commit(storage, { [JOB]: { ...job, tries } });
     this.busy = true;
@@ -179,8 +237,11 @@ export class FilingJob {
         await commit(storage, { [JOB]: { ...job, status: 'finished', tries: 0 } }, keys);
         return;
       }
-      await commit(storage, { ...result.put, [JOB]: { ...job, cursor: result.next, tries: 0 } });
+      const sameBatch = cursor.step === 'file-batch' && result.next.step === 'file-batch' && result.next.index === cursor.index;
+      const next = { ...job, cursor: result.next, tries: 0, ...(sameBatch ? {} : { restarts: 0 }) };
+      await commit(storage, { ...result.put, [JOB]: next }, result.del);
       await storage.setAlarm(Date.now());
+      result.after?.();
       this.log('filing-step-done', input, { step: cursor.step });
     } catch (error) {
       const failure = failureOf(error);
@@ -193,14 +254,16 @@ export class FilingJob {
   }
 
   private async giveUp(job: JobRecord, failure: Failure | null): Promise<void> {
-    await commit(this.state.storage, { [JOB]: { ...job, status: 'given-up' } });
+    // The step may have moved the cursor before it failed, so the stored record is the one to keep.
+    const current = await this.state.storage.get<JobRecord>(JOB) as JobRecord;
+    await commit(this.state.storage, { [JOB]: { ...current, status: 'given-up' } });
     const { step } = job.cursor;
     this.log('filing-given-up', job.input, { step, status: failure?.status ?? null, failed: failure?.step ?? null });
   }
 
-  private async keysWithPrefixes(): Promise<string[]> {
+  private async keysWithPrefixes(prefixes = BULKY_PREFIXES): Promise<string[]> {
     const keys: string[] = [];
-    for (const prefix of BULKY_PREFIXES) keys.push(...(await this.state.storage.list({ prefix })).keys());
+    for (const prefix of prefixes) keys.push(...(await this.state.storage.list({ prefix })).keys());
     return keys;
   }
 
@@ -300,14 +363,148 @@ export class FilingJob {
           logBatch(batch, log);
           return { next: await this.nextBatch(items.length, index + 1) };
         }
-        const carry = await storage.get<Carry>(CARRY) as Carry;
-        await fileBatch({ client: await client(), repository, assignee: input.assignee, run, log }, batch, carry);
-        return { put: { [CARRY]: carry }, next: await this.nextBatch(items.length, index + 1) };
+        return this.fileStep(input, items, cursor, batch, token, log);
       }
       case 'finish':
         this.log('filing-finished', input);
         return { done: true };
     }
+  }
+
+  /**
+   * One step of filing a write-mode batch. The batch is filed as units of work: its start (what the
+   * run and the batch share, then the context) and then each subject. A unit runs through a
+   * journaled client, so it can span several steps, each making at most `MAX_STEP_CALLS` live calls.
+   */
+  private async fileStep(
+    input: JobInput,
+    items: Plan['items'],
+    cursor: Extract<Cursor, { step: 'file-batch' }>,
+    batch: Batch,
+    token: () => Promise<string>,
+    log: (line: E2eLine) => void,
+  ): Promise<StepResult> {
+    const { storage } = this.state;
+    const { index } = cursor;
+    const at = cursor.at ?? 'start';
+    if (await this.staleFormat(at !== 'start')) return this.restartBatch(input, index, 'format');
+
+    const subjects = batch.entries.map((e) => e.subject);
+    const target = { repository: input.repository, assignee: input.assignee, run: { marker: batch.marker, since: input.run.since } };
+    const journalKeys = () => this.keysWithPrefixes([`${JOURNAL}:`]);
+    /** The batch is over with these decisions: the next batch is next. */
+    const ended = async (filed: Filed[], extra: { put?: Record<string, unknown>; del?: string[] } = {}): Promise<StepResult> => ({
+      put: extra.put,
+      del: [...(extra.del ?? []), ...(await journalKeys())],
+      next: await this.nextBatch(items.length, index + 1),
+      after: () => filed.forEach((decision, i) => logDecision(batch.entries[i] as Batch['entries'][number], decision, log)),
+    });
+
+    if (at === 'start') {
+      const problem = filingProblem({ ...target, subjects });
+      if (problem) return ended(problem);
+    }
+
+    const carry = await storage.get<Carry>(CARRY) as Carry;
+    const shared = await readBlob<SharedReads>(storage, SHARED);
+    const savedContext = await readBlob<SavedContext>(storage, CTX);
+    const stored = await readBlob<JournalEntry[]>(storage, JOURNAL);
+    const journal = stored?.value ?? [];
+    let saved = stored?.chunks ?? 0;
+    const persist = async () => {
+      const { values, keys, chunks } = blobWrites(JOURNAL, journal, saved);
+      saved = chunks;
+      await commit(storage, values, keys);
+    };
+    const { client, halted } = journaledClient({ token, journal, budget: MAX_STEP_CALLS, persist });
+
+    /** Runs a unit of work until it ends or the journaled client halts it. */
+    const attempt = async <T>(unit: () => Promise<T>): Promise<{ result: T } | Halt> =>
+      Promise.race([unit().then((result) => ({ result })), halted]);
+    const stopped = async (halt: Halt): Promise<StepResult> => {
+      if (halt.halt === 'error') throw halt.error;
+      if (halt.halt === 'mismatch') {
+        // The rules did not make the calls the journal recorded. Start the batch from fresh state, and fail the step.
+        const restart = await this.restartBatch(input, index, 'mismatch');
+        const record = await storage.get<JobRecord>(JOB) as JobRecord;
+        await commit(storage, { [JOB]: { ...record, cursor: restart.next, restarts: (record.restarts ?? 0) + 1 } }, restart.del);
+        throw new Error('the journal does not fit the filing rules');
+      }
+      const { values, keys } = blobWrites(JOURNAL, journal, saved);
+      return { put: values, del: keys, next: { step: 'file-batch', index, at } };
+    };
+
+    if (at === 'start') {
+      let read = shared?.value;
+      const titles = read ? [] : await this.runTitles(input, items);
+      const gh = client;
+      const outcome = await attempt(() => startFiling(
+        { client: gh, ...target, subjects, carry },
+        read ?? (async () => (read = await readShared({ gh, ...target }, titles))),
+      ));
+      if ('halt' in outcome) return stopped(outcome);
+      if ('failed' in outcome.result) return ended(outcome.result.failed);
+      const { context } = outcome.result;
+      const written = blobWrites(CTX, saveContext(context), 0);
+      const fresh = shared ? undefined : blobWrites(SHARED, read, 0);
+      return { put: { ...written.values, ...fresh?.values }, del: await journalKeys(), next: { step: 'file-batch', index, at: 0 } };
+    }
+
+    // A subject's step has both, or the batch was restarted above.
+    const { value: sharedReads, chunks: sharedChunks } = shared as NonNullable<typeof shared>;
+    const { value: contextValue, chunks: contextChunks } = savedContext as NonNullable<typeof savedContext>;
+    const entry = batch.entries[at] as Batch['entries'][number];
+    const outcome = await attempt(async () => {
+      const ctx = loadContext(contextValue, { gh: client, ...target }, carry);
+      return { ctx, filed: await fileSubject(ctx, entry.subject) };
+    });
+    if ('halt' in outcome) return stopped(outcome);
+    const { ctx, filed } = outcome.result;
+    const put: Record<string, unknown> = { [CARRY]: carry };
+    const del = await journalKeys();
+    // The earlier requests this subject read are shared with the rest of the run.
+    if (ctx.settled && 'ok' in ctx.settled && !sharedReads.earlier) {
+      const writes = blobWrites(SHARED, { ...sharedReads, earlier: [...ctx.settled.map] }, sharedChunks);
+      Object.assign(put, writes.values);
+      del.push(...writes.keys);
+    }
+    const last = at + 1 >= subjects.length;
+    if (last) del.push(...await this.keysWithPrefixes([`${CTX}:`]));
+    else {
+      const writes = blobWrites(CTX, saveContext(ctx), contextChunks);
+      Object.assign(put, writes.values);
+      del.push(...writes.keys);
+    }
+    return {
+      put,
+      del,
+      next: last ? await this.nextBatch(items.length, index + 1) : { step: 'file-batch', index, at: at + 1 },
+      after: () => logDecision(entry, filed, log),
+    };
+  }
+
+  /** Whether stored state of a batch in progress is of another format, or lacks what a subject's step needs. */
+  private async staleFormat(needsContext: boolean): Promise<boolean> {
+    const { storage } = this.state;
+    const formats = await Promise.all([SHARED, CTX, JOURNAL].map((prefix) => storage.get<BlobMeta>(`${prefix}:meta`)));
+    return formats.some((stored) => stored && stored.format !== STATE_FORMAT) || (needsContext && (!formats[0] || !formats[1]));
+  }
+
+  /** The batch starts over from fresh reads: what it kept goes, and the persisted `carry` stays. */
+  private async restartBatch(input: JobInput, index: number, cause: 'format' | 'mismatch'): Promise<Extract<StepResult, { next: Cursor }>> {
+    this.log('filing-batch-restarted', input, { step: 'file-batch', cause });
+    return { del: await this.keysWithPrefixes(STATE_PREFIXES), next: { step: 'file-batch', index, at: 'start' } };
+  }
+
+  /** Every title that the run's batches file. */
+  private async runTitles(input: JobInput, items: Plan['items']): Promise<string[]> {
+    const { storage } = this.state;
+    const titles = new Set<string>();
+    for (let index = 0; index <= items.length; index += 1) {
+      if (index < items.length && !(await storage.get<ReadMeta>(meta(index)) as ReadMeta).count) continue;
+      for (const { subject } of (await this.loadBatch(input, items, index)).entries) titles.add(subject.title);
+    }
+    return [...titles];
   }
 
   /** The batch at `index`: a usable file's requests for an artifact, and the `Job failed` requests after the last. */

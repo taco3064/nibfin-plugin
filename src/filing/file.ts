@@ -148,6 +148,10 @@ export interface FilingContext extends Target {
   carry?: Carry;
   /** What the carry held when this context was built; this filing's own writes are not in it. */
   carried?: Carried;
+  /** When set, the earlier requests are kept only for these titles (the titles of the whole run). */
+  keep?: ReadonlySet<string>;
+  /** How the read of the earlier requests ended, once it has; `requests` is unset until it is read. */
+  settled?: { ok: true; map: Map<string, RequestIssue[]> } | { failed: string };
 }
 
 export interface RunIssue {
@@ -189,26 +193,72 @@ function legsMarked(texts: readonly string[], subjects: readonly Subject[]): Set
   return out;
 }
 
+/** An Issue of this run, with the texts (its body and comments since the run started) that carry the run marker. */
+export interface RunIssueTexts {
+  issue: RequestIssue;
+  texts: string[];
+}
+
+/**
+ * What the filing of a whole run reads once, so that its batches need not read it again. The
+ * Issues here are the target repository's, as they were when the snapshot was read.
+ */
+export interface SharedReads {
+  /** Every title the run files, in all its batches. */
+  titles: string[];
+  /** The lowest open `request` for each of those titles that has one. */
+  open: RequestIssue[];
+  /** This run's Issues with one of those titles, in the order GitHub lists them. */
+  issues: RunIssueTexts[];
+  /** The `request` Issues of every state for those titles, as `earlierRequests` reads them; set once a lookup read them. */
+  earlier?: [string, RequestIssue[]][];
+}
+
+/**
+ * The Issues updated since the run started (pull requests skipped) with one of `wanted` as title
+ * whose body, or a comment since the run started, carries the run marker.
+ */
+async function runIssueTexts({ gh, repository, run }: Target, wanted: ReadonlySet<string>): Promise<RunIssueTexts[]> {
+  const out: RunIssueTexts[] = [];
+  for (const issue of await gh.list<RequestIssue>(`${issuesPath(repository)}?state=all&${sinceQuery(run)}`)) {
+    if (issue.pull_request || !wanted.has(issue.title)) continue;
+    const comments = await gh.list<Comment>(`${commentsPath(repository, issue.number)}?${sinceQuery(run)}`);
+    const texts = [issue.body ?? '', ...comments.map((c) => c.body ?? '')].filter((t) => t.includes(run.marker));
+    if (texts.length) out.push({ issue, texts });
+  }
+  return out;
+}
+
+/** The run's Issues for the titles of `subjects`, with the legs of those subjects marked on them. */
+function runIssuesOf(issues: readonly RunIssueTexts[], subjects: readonly Subject[]): Map<string, RunIssue[]> {
+  const out = new Map<string, RunIssue[]>();
+  const wanted = new Set(subjects.map((s) => s.title));
+  for (const { issue, texts } of issues) {
+    if (!wanted.has(issue.title)) continue;
+    const legs = legsMarked(texts, subjects.filter((s) => s.title === issue.title));
+    out.set(issue.title, [...(out.get(issue.title) ?? []), { issue, legs }]);
+  }
+  return out;
+}
+
 /**
  * This run's Issues with the title of one of `subjects`: every Issue updated since the run started
  * (pull requests skipped) whose body, or a comment since the run started, carries the run marker.
  */
-export async function runIssues(
-  { gh, repository, run }: Target,
-  subjects: readonly Subject[],
-): Promise<Map<string, RunIssue[]>> {
-  const out = new Map<string, RunIssue[]>();
-  if (!subjects.length) return out;
-  const wanted = new Set(subjects.map((s) => s.title));
-  for (const issue of await gh.list<RequestIssue>(`${issuesPath(repository)}?state=all&${sinceQuery(run)}`)) {
-    if (issue.pull_request || !wanted.has(issue.title)) continue;
-    const comments = await gh.list<Comment>(`${commentsPath(repository, issue.number)}?${sinceQuery(run)}`);
-    const ours = [issue.body ?? '', ...comments.map((c) => c.body ?? '')].filter((t) => t.includes(run.marker));
-    if (!ours.length) continue;
-    const legs = legsMarked(ours, subjects.filter((s) => s.title === issue.title));
-    out.set(issue.title, [...(out.get(issue.title) ?? []), { issue, legs }]);
-  }
-  return out;
+export async function runIssues(target: Target, subjects: readonly Subject[]): Promise<Map<string, RunIssue[]>> {
+  if (!subjects.length) return new Map();
+  return runIssuesOf(await runIssueTexts(target, new Set(subjects.map((s) => s.title))), subjects);
+}
+
+/** Reads what the filing of the whole run shares: the open requests and the run's Issues for `titles`. */
+export async function readShared(target: Target, titles: readonly string[]): Promise<SharedReads> {
+  const wanted = new Set(titles);
+  const open = await openRequests(target.gh, target.repository);
+  return {
+    titles: [...wanted],
+    open: [...open.values()].filter((issue) => wanted.has(issue.title)),
+    issues: await runIssueTexts(target, wanted),
+  };
 }
 
 function remember(known: FilingContext['known'], title: string, number: number): void {
@@ -262,15 +312,17 @@ async function seed(ctx: FilingContext, subjects: readonly Subject[], carry: Car
 /**
  * Reads what filing needs once: the open requests, and this run's Issues with the title of one of
  * `subjects` in every state (see `runIssues`). With a `carry`, what earlier filings recorded in it
- * counts too (see `seed`), and this filing records its writes there.
+ * counts too (see `seed`), and this filing records its writes there. With `shared`, the lists come
+ * from that snapshot, read earlier for the whole run, instead of being listed again.
  */
 export async function filingContext(
   target: Target,
   subjects: readonly Subject[],
   carry?: Carry,
+  shared?: SharedReads,
 ): Promise<FilingContext> {
-  const open = await openRequests(target.gh, target.repository);
-  const own = await runIssues(target, subjects);
+  const open = shared ? new Map(shared.open.map((issue) => [issue.title, issue])) : await openRequests(target.gh, target.repository);
+  const own = shared ? runIssuesOf(shared.issues, subjects) : await runIssues(target, subjects);
   const known: FilingContext['known'] = new Map();
   for (const { title } of subjects) {
     const request = open.get(title);
@@ -278,7 +330,65 @@ export async function filingContext(
     for (const { issue } of own.get(title) ?? []) remember(known, title, issue.number);
   }
   const ctx: FilingContext = { ...target, open, runIssues: own, known, carry };
+  if (shared) {
+    ctx.keep = new Set(shared.titles);
+    if (shared.earlier) {
+      const map = new Map(shared.earlier);
+      ctx.requests = Promise.resolve(map);
+      ctx.settled = { ok: true, map };
+    }
+  }
   if (carry) await seed(ctx, subjects, carry);
+  return ctx;
+}
+
+/** A `FilingContext` as plain JSON, without the client, the carry and the pending read. */
+export interface SavedContext {
+  open: [string, RequestIssue][];
+  runIssues: [string, { issue: RequestIssue; legs: string[] }[]][];
+  known: [string, number[]][];
+  carried?: { commented: number[]; created: [string, RequestIssue[]][]; covers: Write[] };
+  keep?: string[];
+  requests?: { ok: true; map: [string, RequestIssue[]][] } | { failed: string };
+}
+
+/** The part of `ctx` that later subjects of the same filing depend on, as plain JSON. */
+export function saveContext(ctx: FilingContext): SavedContext {
+  const { carried, settled, keep } = ctx;
+  return {
+    open: [...ctx.open],
+    runIssues: [...ctx.runIssues].map(([title, list]) => [title, list.map((r) => ({ issue: r.issue, legs: [...r.legs] }))]),
+    known: [...ctx.known].map(([title, numbers]) => [title, [...numbers]]),
+    ...(carried
+      ? { carried: { commented: [...carried.commented], created: [...carried.created], covers: carried.covers } }
+      : {}),
+    ...(keep ? { keep: [...keep] } : {}),
+    ...(settled ? { requests: 'ok' in settled ? { ok: true as const, map: [...settled.map] } : settled } : {}),
+  };
+}
+
+/** The context `saveContext` saved, for `target`, writing to `carry`. */
+export function loadContext(saved: SavedContext, target: Target, carry?: Carry): FilingContext {
+  const ctx: FilingContext = {
+    ...target,
+    open: new Map(saved.open),
+    runIssues: new Map(saved.runIssues.map(([title, list]) => [title, list.map((r) => ({ issue: r.issue, legs: new Set(r.legs) }))])),
+    known: new Map(saved.known.map(([title, numbers]) => [title, new Set(numbers)])),
+    carry,
+  };
+  const { carried, keep, requests } = saved;
+  if (carried) ctx.carried = { commented: new Set(carried.commented), created: new Map(carried.created), covers: carried.covers };
+  if (keep) ctx.keep = new Set(keep);
+  if (requests && 'ok' in requests) {
+    const map = new Map(requests.map);
+    ctx.requests = Promise.resolve(map);
+    ctx.settled = { ok: true, map };
+  } else if (requests) {
+    // A read that failed stays failed for the rest of the filing, as the cached rejection does in one pass.
+    ctx.requests = Promise.reject(new Error(requests.failed));
+    ctx.requests.catch(() => {});
+    ctx.settled = requests;
+  }
   return ctx;
 }
 
@@ -491,17 +601,22 @@ type CoverLookup = { covers: Cover[]; bounded?: string } | { unreadable: string 
 
 /** `request` Issues of every state by title, read on first use and kept on the context. */
 function earlierRequests(ctx: FilingContext): Promise<Map<string, RequestIssue[]>> {
-  ctx.requests ??= ctx.gh
-    .list<RequestIssue>(`${issuesPath(ctx.repository)}?state=all&labels=${REQUEST_LABEL}`)
-    .then((list) => {
+  ctx.requests ??= (async () => {
+    try {
+      const list = await ctx.gh.list<RequestIssue>(`${issuesPath(ctx.repository)}?state=all&labels=${REQUEST_LABEL}`);
       const out = new Map<string, RequestIssue[]>();
       for (const issue of list) {
-        if (issue.pull_request) continue;
+        if (issue.pull_request || (ctx.keep && !ctx.keep.has(issue.title))) continue;
         out.set(issue.title, [...(out.get(issue.title) ?? []), issue]);
       }
       for (const issues of out.values()) issues.sort((a, b) => b.number - a.number);
+      ctx.settled = { ok: true, map: out };
       return out;
-    });
+    } catch (error) {
+      ctx.settled = { failed: errorText(error) };
+      throw error;
+    }
+  })();
   return ctx.requests;
 }
 

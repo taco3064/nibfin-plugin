@@ -5,7 +5,8 @@ This directory files `request` Issues for subjects someone else has decided on (
 - `index.ts` has the entry point, `fileRequests`.
 - `file.ts` holds the filing rules.
 - `e2e-run.ts` files what a completed nibfin-e2e run decided on: the pieces a step runs (`planRun`, `readRunArtifact`, `failedJobs`, `fileBatch`) and `fileE2eRun`, which composes them in one pass.
-- `job.ts` is the `FilingJob` Durable Object that runs those pieces as persisted steps, one per alarm.
+- `job.ts` is the `FilingJob` Durable Object that runs those pieces as persisted steps, one per alarm. A write-mode batch is filed over many steps (see "Batches").
+- `journal.ts` is the client the job files through: it records each GitHub call, replays recorded ones, and stops a step after its budget of live calls.
 - `zip.ts` reads one entry of an artifact's zip archive in memory.
 - `client.ts` is the GitHub client built on an installation token (`filingClient`). It writes as whatever identity the token has.
 
@@ -43,7 +44,11 @@ Each GitHub call is attempted up to four times. A write that creates an Issue or
 
 ### Batches
 
-The leg files are filed in name order, then `requests`, then the requests for jobs without a usable file, each as its own `fileRequests` call. In `write` mode the calls for one run share a record of their successful writes (`carry`). A later batch counts what earlier ones created or commented on, on the target repository's Issues and on covering Issues, even when GitHub's issue or comment lists do not show it yet. It reads each such Issue of the target repository again, so one closed meanwhile counts as closed. The filing job persists the record after each batch, so that a later batch in another invocation still counts it; if it is lost, a redo reads GitHub and recognizes its writes by the markers.
+The leg files are filed in name order, then `requests`, then the requests for jobs without a usable file, each as its own `fileRequests` call. In `write` mode the calls for one run share a record of their successful writes (`carry`). A later batch counts what earlier ones created or commented on, on the target repository's Issues and on covering Issues, even when GitHub's issue or comment lists do not show it yet. It reads each such Issue of the target repository again, so one closed meanwhile counts as closed. The filing job persists the record after each subject, so that a later batch in another invocation still counts it; if it is lost, a redo reads GitHub and recognizes its writes by the markers.
+
+The job reads the open requests and this run's Issues (with their comments since the run started) once for the whole run, for the titles of all its batches, and keeps that snapshot (`readShared`). Each batch's context is built from the snapshot and the `carry` (`filingContext` with `shared`, then `seed`), which gives the view that a fresh list would give for this run's own writes; an Issue someone else closes meanwhile is seen by the read-backs, as within one batch. The earlier requests that a covering lookup needs are read at the first lookup and added to the snapshot, and a failed read of them fails only that batch's lookups.
+
+The job files a subject over bounded steps. Its calls go through a journal (`journal.ts`): each answer, reduced to the fields the rules read, is recorded in order, and a later step runs the same rules again, answering from the journal until it reaches the first call not yet made. A step makes at most `MAX_STEP_CALLS` live calls and then continues in the next step. A write is saved as pending before it is sent; if the step is cut off, the replay reads first (as for a resend) and sends again only when that read shows no effect. When the stored state has another `STATE_FORMAT`, or the journal does not fit the code, the batch starts over: its stored state is dropped and `carry` stays, so every earlier write is found again by its markers and nothing is filed twice.
 
 ### Validation
 
