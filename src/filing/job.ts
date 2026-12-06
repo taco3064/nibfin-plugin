@@ -146,8 +146,14 @@ export class FilingJob {
     } else if (stored && found !== 'finished') {
       // A running step is left alone; otherwise the job goes on from its persisted step.
       if (this.busy) found = 'busy';
-      else {
-        await commit(storage, { [JOB]: { ...stored, input, status: 'running', tries: 0 } satisfies JobRecord });
+      else if (input.mode !== stored.input.mode) {
+        // A job goes on only in the mode it started in; another mode starts over with the earlier state cleared.
+        found = 'restarted';
+        const keys = [PLAN, FAILURES, CARRY, ...(await this.keysWithPrefixes())];
+        await commit(storage, { [JOB]: { input, status: 'running', cursor: { step: 'read-run' }, tries: 0 } satisfies JobRecord }, keys);
+        await storage.setAlarm(Date.now());
+      } else {
+        await commit(storage, { [JOB]: { ...stored, input: { ...stored.input, delivery: input.delivery }, status: 'running', tries: 0 } satisfies JobRecord });
         if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now());
       }
     }
