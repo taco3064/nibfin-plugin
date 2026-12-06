@@ -1,15 +1,6 @@
+import { E2E_WORKFLOW_PATH, type E2eRun } from '../filing/e2e-run.ts';
+import type { JobInput } from '../filing/job.ts';
 import {
-  E2E_WORKFLOW_PATH,
-  fileE2eRun,
-  MAX_ARTIFACT_BYTES,
-  type Artifact,
-  type E2eRun,
-  type FilingMode,
-  type Job,
-} from '../filing/e2e-run.ts';
-import { CallFailed, filingClient } from '../filing/index.ts';
-import {
-  downloadArtifact,
   installationToken,
   repositoryDispatch,
   type AppCredentials,
@@ -40,13 +31,6 @@ type Payload = {
   };
 };
 
-/** The identifiers of a completed run's event, as every log line about it carries them. */
-type Completed = {
-  delivery: string | null;
-  repository: string;
-  run: number;
-};
-
 /**
  * Writes one JSON log line. Callers pass only fixed strings, statuses and event
  * identifiers: never secrets, tokens, signatures, bodies or error messages.
@@ -57,9 +41,7 @@ function log(
     | 'app-config-missing'
     | 'retest-dispatched'
     | 'filing-event-unusable'
-    | 'filing-started'
-    | 'filing-superseded'
-    | 'filing-finished'
+    | 'filing-job-unreachable'
     | Failure['reason'],
   event: { delivery: string | null; repository?: string; issue?: number; run?: number },
   failure?: Failure,
@@ -126,65 +108,25 @@ function completedRun(
   return { assignee, run: { id, attempt, since, url, title } };
 }
 
-type RunFiling = {
-  credentials: AppCredentials;
-  mode: FilingMode;
-  assignee: string;
-  run: E2eRun;
-  event: Completed;
-};
-
-/** Reads the run's artifacts and jobs and files its requests. A failed read drops the event. */
-async function fileRun({ credentials, mode, assignee, run, event }: RunFiling): Promise<void> {
-  const { repository } = event;
-  // Issues in the owner's other repositories may cover requests, so the token is not limited to
-  // this repository; its permissions are limited to what downloading and filing need.
-  const token = await installationToken(credentials, repository, { permissions: { issues: 'write', actions: 'read' } });
-  if (!token.ok) return log(token.reason, event, token);
-  const client = filingClient(token.data);
-  const path = `/repos/${repository}/actions/runs/${run.id}`;
-  let artifacts: Artifact[];
-  let jobs: Job[];
+/**
+ * Hands the run to its filing job, one per repository, run and attempt, and makes no GitHub call.
+ * A handoff that fails is logged; the run's `workflow_run` event, redelivered, hands it over again.
+ */
+async function handOff(jobs: NonNullable<Env['FILING_JOB']>, input: JobInput): Promise<void> {
+  const { repository, run } = input;
+  const event = { delivery: input.delivery, repository, run: run.id };
   try {
-    artifacts = await client.list<Artifact>(`${path}/artifacts`, 'artifacts');
-    jobs = await client.list<Job>(`${path}/jobs?filter=latest`, 'jobs');
-  } catch (error) {
-    // Anything but a given-up call is an answer that arrived without the expected list.
-    const failure: Failure = error instanceof CallFailed
-      ? error.failure
-      : { ok: false, reason: 'github-api-failed', step: 'filing', status: null };
-    return log(failure.reason, event, failure);
+    const stub = jobs.get(jobs.idFromName(`${repository.toLowerCase()}#${run.id}#${run.attempt}`));
+    const answer = await stub.fetch(new Request('https://filing-job/', { method: 'POST', body: JSON.stringify(input) }));
+    if (!answer.ok) log('filing-job-unreachable', event);
+  } catch {
+    log('filing-job-unreachable', event);
   }
-  // Every job listed as latest reports the run's newest attempt, even one that attempt did not
-  // run again. So a higher number means a newer attempt, which files the run when it completes.
-  if (jobs.some((job) => (job.run_attempt ?? 0) > run.attempt)) return log('filing-superseded', event);
-  await fileE2eRun({
-    client,
-    repository,
-    assignee,
-    run,
-    artifacts,
-    jobs,
-    mode,
-    download: async (id) => {
-      const archive = await downloadArtifact(token.data, repository, id, MAX_ARTIFACT_BYTES);
-      if (!archive.ok) log(archive.reason, event, archive);
-      return archive;
-    },
-    log: (line) => console.log(JSON.stringify({ ...line, ...event })),
-  });
 }
 
-/** Files a completed run's requests between two log lines, so that a run cut off shows as unfinished. */
-async function filing(work: RunFiling): Promise<void> {
-  log('filing-started', work.event);
-  await fileRun(work);
-  log('filing-finished', work.event);
-}
-
-/** Answers a `workflow_run` event; the requests of a completed e2e run are filed in the background. */
+/** Answers a `workflow_run` event; a completed e2e run's requests are filed by its durable job. */
 function workflowRun(payload: Payload | null, delivery: string | null, env: Env, ctx: Context): Response {
-  const { PLUS_FILING: mode, FILING_REPOSITORY: repository = '' } = env;
+  const { PLUS_FILING: mode, FILING_REPOSITORY: repository = '', FILING_JOB: jobs } = env;
   if (mode !== 'log' && mode !== 'write') return new Response('ignored');
   const completed = completedRun(payload, repository);
   if (!completed) return new Response('ignored');
@@ -194,13 +136,11 @@ function workflowRun(payload: Payload | null, delivery: string | null, env: Env,
   }
   const { run, assignee } = completed;
   const event = { delivery, repository, run: run.id };
-  const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY } = env;
-  if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY) {
+  if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY || !jobs) {
     log('app-config-missing', event);
     return new Response('dropped');
   }
-  const credentials = { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY };
-  ctx.waitUntil(filing({ credentials, mode, assignee, run, event }));
+  ctx.waitUntil(handOff(jobs, { repository, delivery, run, assignee, mode }));
   return new Response('accepted', { status: 202 });
 }
 

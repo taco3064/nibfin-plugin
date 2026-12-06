@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
 import {
+  failedJobs,
   fileE2eRun,
   laterRetest,
   parseRequestsFile,
@@ -676,4 +677,14 @@ test('every page of later runs is read', async () => {
   assert.equal(await laterRetest(filingClient('token'), E2E, RUN, SINCE), 2000);
   assert.deepEqual(urls.map((url) => new URL(url).searchParams.get('page')), ['1', '2']);
   mock.restoreAll();
+});
+
+test('a client that cannot be had fails the reads about a cancelled job instead of being filed as missing', async () => {
+  const failing = () => Promise.reject(new Error('no token'));
+  const reads = [{ name: 'requests', job: job('report', { conclusion: 'cancelled' }), state: 'unusable' as const, problem: 'bad zip' }];
+  const filing = { client: failing, repository: E2E, run: { id: RUN, attempt: 1, since: SINCE, url: 'u' }, owed: true, log: () => {} };
+  await assert.rejects(failedJobs(filing, reads), /no token/);
+  // A job that was not cancelled needs no client.
+  const batch = await failedJobs(filing, [{ ...reads[0] as (typeof reads)[0], job: job('report') }]);
+  assert.equal(batch.entries.length, 1);
 });
