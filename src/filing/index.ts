@@ -1,5 +1,15 @@
 import type { FilingClient } from './client.ts';
-import { fileSubject, filingContext, REQUEST_LABEL, type Carry, type Filed, type Run, type Subject } from './file.ts';
+import {
+  fileSubject,
+  filingContext,
+  REQUEST_LABEL,
+  type Carry,
+  type Filed,
+  type FilingContext,
+  type Run,
+  type SharedReads,
+  type Subject,
+} from './file.ts';
 
 export { CallFailed, filingClient, type FilingClient } from './client.ts';
 export { cap, fence, openRequests, MAX_REASON, type Carry, type Filed, type Legs, type LegText, type Run, type Subject } from './file.ts';
@@ -26,7 +36,7 @@ export type Filing = {
 };
 
 /** What makes the input unusable, or undefined. The answer never quotes the input. */
-function inputProblem({ repository, assignee, run, subjects }: Filing): string | undefined {
+function inputProblem({ repository, assignee, run, subjects }: Omit<Filing, 'client'>): string | undefined {
   if (!REPOSITORY.test(repository)) return 'repository is not an owner/repo name';
   if (!assignee) return 'assignee is empty';
   if (!MARKER.test(run.marker)) return 'run marker is not a one-line HTML comment';
@@ -43,22 +53,40 @@ function inputProblem({ repository, assignee, run, subjects }: Filing): string |
 const failAll = (subjects: readonly Subject[], reason: string): Filed[] =>
   subjects.map(({ title }) => ({ title, decision: 'failed', reason }));
 
+/** Every subject failed with the reason, when the input is unusable; undefined when it is usable. */
+export function filingProblem(filing: Omit<Filing, 'client'>): Filed[] | undefined {
+  const problem = inputProblem(filing);
+  return problem ? failAll(filing.subjects, `invalid filing input: ${problem}`) : undefined;
+}
+
+/**
+ * Reads what filing needs (see `filingContext`); `shared` is the run's snapshot, or what reads it. A
+ * failed read fails every subject, with the message of the error.
+ */
+export async function startFiling(
+  filing: Filing,
+  shared?: SharedReads | (() => Promise<SharedReads>),
+): Promise<{ context: FilingContext } | { failed: Filed[] }> {
+  const { client, repository, assignee, run, subjects, carry } = filing;
+  try {
+    const snapshot = typeof shared === 'function' ? await shared() : shared;
+    return { context: await filingContext({ gh: client, repository, assignee, run }, subjects, carry, snapshot) };
+  } catch (error) {
+    return { failed: failAll(subjects, error instanceof Error ? error.message : String(error)) };
+  }
+}
+
 /**
  * Files each subject as a `request` Issue, or on an Issue that already stands for it, and returns
  * one decision per subject in input order. It does not decide what to file. Invalid input fails
  * every subject without a call, and so does a failure to read what filing needs.
  */
 export async function fileRequests(filing: Filing): Promise<Filed[]> {
-  const { client, repository, assignee, run, subjects, carry } = filing;
-  const problem = inputProblem(filing);
-  if (problem) return failAll(subjects, `invalid filing input: ${problem}`);
-  let context;
-  try {
-    context = await filingContext({ gh: client, repository, assignee, run }, subjects, carry);
-  } catch (error) {
-    return failAll(subjects, error instanceof Error ? error.message : String(error));
-  }
+  const problem = filingProblem(filing);
+  if (problem) return problem;
+  const started = await startFiling(filing);
+  if ('failed' in started) return started.failed;
   const out: Filed[] = [];
-  for (const subject of subjects) out.push(await fileSubject(context, subject));
+  for (const subject of filing.subjects) out.push(await fileSubject(started.context, subject));
   return out;
 }

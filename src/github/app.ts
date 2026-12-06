@@ -42,6 +42,8 @@ type Call = {
    * resending without knowing could create a duplicate.
    */
   applied?: () => Promise<unknown>;
+  /** How many times the call is sent at most; a caller that drives its own resends passes 1. */
+  attempts?: number;
 };
 
 const apiHeaders = (bearer: string) => ({
@@ -58,9 +60,9 @@ export async function appJwt(env: AppCredentials): Promise<string> {
 }
 
 /** Sends one REST call, retrying on a network error, a timeout or a non-2xx answer. */
-export async function githubRequest({ step, method, path, bearer, body, applied }: Call): Promise<Result<unknown>> {
+export async function githubRequest({ step, method, path, bearer, body, applied, attempts = ATTEMPTS }: Call): Promise<Result<unknown>> {
   let status: number | null = null;
-  for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (attempt > 0 && applied) {
       try {
         const done = await applied();

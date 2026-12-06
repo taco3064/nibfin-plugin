@@ -8,7 +8,7 @@
  */
 import type { Result } from '../github/app.ts';
 import type { FilingClient } from './client.ts';
-import { cap, fence, fileRequests, type Carry, type LegText, type Subject } from './index.ts';
+import { cap, fence, fileRequests, type Carry, type Filed, type LegText, type Subject } from './index.ts';
 import { readZipEntry } from './zip.ts';
 
 export const E2E_WORKFLOW_PATH = '.github/workflows/e2e.yml';
@@ -389,6 +389,15 @@ export function logBatch({ entries }: Batch, log: (line: E2eLine) => void): void
   }
 }
 
+/** The log line of the decision for one entry of a batch. */
+export function logDecision(
+  { artifact }: Batch['entries'][number],
+  { title, decision, number }: Filed,
+  log: (line: E2eLine) => void,
+): void {
+  log({ reason: 'filing-decision', artifact, title, decision, number: number ?? null });
+}
+
 /** Files a batch, adding what it writes to `carry`, and logs each decision. */
 export async function fileBatch(
   filing: Pick<E2eFiling, 'client' | 'repository' | 'assignee' | 'run' | 'log'>,
@@ -404,10 +413,7 @@ export async function fileBatch(
     subjects: entries.map((e) => e.subject),
     carry,
   });
-  for (const [i, { title, decision, number }] of filed.entries()) {
-    const artifact = entries[i]?.artifact as string;
-    log({ reason: 'filing-decision', artifact, title, decision, number: number ?? null });
-  }
+  for (const [i, decision] of filed.entries()) logDecision(entries[i] as Batch['entries'][number], decision, log);
 }
 
 /**

@@ -2,11 +2,12 @@
  * The cases of `test/gate/file.test.ts` of taco3064/nibfin-e2e at commit
  * 39f3cdde49963f1ac0fcad879abe02b66c21686f, run through `fileRequests`.
  */
-import { deepEqual, equal, match } from 'node:assert/strict';
+import { deepEqual, equal, match, ok } from 'node:assert/strict';
 import { test } from 'node:test';
+import { fileSubject, filingContext, loadContext, readShared, saveContext, type SavedContext, type SharedReads, type Subject } from '../../src/filing/file.ts';
 import { fence } from '../../src/filing/index.ts';
 import { FakeGate } from './fake.ts';
-import { E2E, file, GH_NIBFIN, legSubject, origin } from './helpers.ts';
+import { E2E, file, GH_NIBFIN, legMarker, legSubject, origin, runMarker, SINCE } from './helpers.ts';
 
 const subject = { title: 'Scenario failed: a', body: 'body text', comment: 'comment text' };
 
@@ -260,4 +261,86 @@ test('an open same-title request is still commented on, and other subjects read 
   equal(g.decision, 'created');
   deepEqual(timelineReads(other), []);
   deepEqual(other.reads.filter((r) => r.includes('state=all&labels')), []);
+});
+
+const target = (gh: FakeGate, runId = '42') => ({ gh, repository: E2E, assignee: 'taco3064', run: { marker: runMarker(runId), since: SINCE } });
+
+/** A repository with an open request, a closed one this run filed a leg on, and a pull request. */
+function seeded(): FakeGate {
+  const gh = new FakeGate();
+  gh.addIssue(E2E, { title: 'Scenario failed: a', labels: ['request'], assignees: ['taco3064'], body: 'older' });
+  gh.addIssue(E2E, { title: 'Scenario failed: b', labels: ['request'], assignees: ['taco3064'], body: `${runMarker('42')}\n${legMarker('42', 'linux')}`, state: 'closed' });
+  gh.addIssue(E2E, { title: 'Scenario failed: b', labels: ['request'], pull_request: true });
+  gh.addIssue(E2E, { title: 'unrelated', labels: ['request'] });
+  gh.repo(E2E)[0]?.comments.push({ body: `${runMarker('42')}\n${legMarker('42', 'windows')}`, updated_at: gh.now() });
+  return gh;
+}
+
+test('the shared reads give the context that listing gives, also after a round trip through JSON', async () => {
+  const subjects = [legSubject('Scenario failed: a', ['linux', 'windows'])('42'), legSubject('Scenario failed: b')('42'), { title: 'plain', body: 'x' }];
+  const carry = { records: [] };
+  const listed = await filingContext(target(seeded()), subjects, carry);
+  const gh = seeded();
+  const shared = JSON.parse(JSON.stringify(await readShared(target(gh), [...subjects.map((s) => s.title), 'Scenario failed: c']))) as SharedReads;
+  equal(shared.titles.length, 4);
+  deepEqual(shared.open.map((i) => i.number), [1]);
+  deepEqual(shared.issues.map((i) => i.issue.number), [2, 1]);
+  const snapshot = await filingContext(target(gh), subjects, carry, shared);
+  // Listing reads every open request; the snapshot keeps those of the run's titles, which are all the subjects use.
+  const used = (ctx: Awaited<ReturnType<typeof filingContext>>) => ({
+    ...saveContext(ctx),
+    keep: undefined,
+    open: saveContext(ctx).open.filter(([title]) => subjects.some((s) => s.title === title)),
+  });
+  deepEqual(used(snapshot), used(listed));
+  deepEqual(saveContext(snapshot).keep, shared.titles);
+  equal(listed.keep, undefined);
+  // The run's marks are found: the comment on the open request, and the body of the closed one.
+  deepEqual([...(snapshot.runIssues.get('Scenario failed: a')?.[0]?.legs ?? [])], ['windows']);
+  deepEqual([...(snapshot.runIssues.get('Scenario failed: b')?.[0]?.legs ?? [])], ['linux']);
+});
+
+test('a saved context loads to the same context, with its earlier requests and the carry', async () => {
+  const gh = seeded();
+  const subjects = [legSubject('Scenario failed: a')('42')];
+  const carry = { records: [{ marker: runMarker('42'), title: 'Scenario failed: a', number: 1, created: false, legs: ['linux'] }] };
+  const made = await filingContext(target(gh), subjects, carry, { ...(await readShared(target(gh), ['Scenario failed: a'])), earlier: [['Scenario failed: a', []]] });
+  const saved = JSON.parse(JSON.stringify(saveContext(made))) as SavedContext;
+  deepEqual(saved.requests, { ok: true, map: [['Scenario failed: a', []]] });
+  ok(saved.carried);
+  const loaded = loadContext(saved, target(gh), carry);
+  deepEqual(saveContext(loaded), saved);
+  equal(loaded.carry, carry);
+  deepEqual([...(await (loaded.requests as Promise<Map<string, unknown[]>>)).keys()], ['Scenario failed: a']);
+  // A context with nothing optional saves nothing optional.
+  const bare = loadContext({ open: [], runIssues: [], known: [] }, target(gh));
+  deepEqual(saveContext(bare), { open: [], runIssues: [], known: [] });
+});
+
+test('an earlier-requests read that failed stays failed for the filing that loads it, and is named', async () => {
+  const gh = new FakeGate();
+  const ctx = loadContext({ open: [], runIssues: [], known: [], requests: { failed: 'GitHub GET /x returned 502' } }, target(gh));
+  const filed = await fileSubject(ctx, legSubject('Scenario failed: a')('42'));
+  equal(filed.decision, 'created');
+  match(filed.reason, /the Origin chain could not be read \(earlier requests: GitHub GET \/x returned 502\)/);
+  deepEqual(saveContext(ctx).requests, { failed: 'GitHub GET /x returned 502' });
+  // A load that is never asked for the read leaves no unhandled rejection behind.
+  loadContext({ open: [], runIssues: [], known: [], requests: { failed: 'unused' } }, target(gh));
+});
+
+test('the earlier requests are kept only for the titles of the run, and a failed read is recorded', async () => {
+  const gh = seeded();
+  const subjects = [legSubject('Scenario failed: c')('42')];
+  const ctx = await filingContext(target(gh), subjects, undefined, await readShared(target(gh), ['Scenario failed: c', 'Scenario failed: a']));
+  await fileSubject(ctx, subjects[0] as Subject);
+  const map = (ctx.settled as { map: Map<string, unknown[]> }).map;
+  deepEqual([...map.keys()], ['Scenario failed: a']);
+
+  const broken = new FakeGate();
+  broken.deny.set(`GET /repos/${E2E}/issues`, 502);
+  const failing = await filingContext(target(seeded()), subjects);
+  failing.gh = broken;
+  const filed = await fileSubject(failing, subjects[0] as Subject);
+  match(filed.reason, /earlier requests|returned 502/);
+  match(JSON.stringify(failing.settled), /returned 502/);
 });
