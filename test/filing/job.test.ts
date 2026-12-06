@@ -560,6 +560,22 @@ test('redelivery: a running job continues without a second alarm, or gets one wh
   assert.equal(hub.issues.length, 3);
 });
 
+test('redelivery in another mode restarts a running job and clears its state', async () => {
+  twoFiles();
+  await handoff({ mode: 'log' });
+  await job.alarm();
+  await job.alarm();
+  assert.equal(stored('run') === undefined, false);
+  await handoff({ mode: 'write', delivery: 'delivery-2' });
+  assert.equal(logs().at(-1)?.found, 'restarted');
+  assert.equal(stored('run'), undefined);
+  assert.deepEqual(stored('job')?.cursor, { step: 'read-run' });
+  assert.equal((stored('job')?.input as JobInput).mode, 'write');
+  await drain();
+  assert.equal(stored('job')?.status, 'finished');
+  assert.deepEqual(titles(), ['from the leg', 'shared', 'from the report']);
+});
+
 test('redelivery while a step runs leaves the job alone', async () => {
   twoFiles();
   await handoff();
