@@ -5,9 +5,27 @@ Nibfin Plus is an optional GitHub App and the Cloudflare Worker (`nibfin-plus`) 
 The Worker serves:
 
 - `GET /health`: a liveness check.
-- `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. When an Issue labelled `delivered` is closed in a repository listed in `RETEST_SOURCES`, the Worker answers 202 and then sends `repository_dispatch` with `event_type: issue-delivered` and `client_payload: {"repository": "<owner/repo>", "issue": <number>}` to `RETEST_TARGET`. When a run of `.github/workflows/e2e.yml` in `FILING_REPOSITORY` completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and hands the run to a durable filing job, which files the requests the run decided on, as described below. The webhook itself makes no GitHub call. Other signed events are ignored. A GitHub call that still fails after 3 retries is logged with a fixed reason and the status, and the event is dropped.
+- `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. It asks `RETEST_TARGET` to retest what a repository listed in `RETEST_SOURCES` delivered, as described below. When a run of `.github/workflows/e2e.yml` in `FILING_REPOSITORY` completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and hands the run to a durable filing job, which files the requests the run decided on, as described below. The webhook itself makes no GitHub call. Other signed events are ignored. A GitHub call that still fails after 3 retries (1 retry for reading `.nibfin.json`) is logged with a fixed reason and the status, and the event is dropped.
 - `POST /notion`: the Notion webhook for the Nibfin Proposal page. While `NOTION_VERIFICATION_TOKEN` is unset, only Notion's verification request is accepted, and its token is logged. Afterwards a request whose `X-Notion-Signature` does not match its body gets 401, and one without the expected fields gets 400. A `page.content_updated` or `page.properties_updated` event of the page in `NOTION_PAGE_ID` is answered with 200 and then opens or updates the single open "Proposal updated" `request` in `PROPOSAL_REPOSITORY` (see `src/proposal/README.md`). Other signed events are ignored. Because the event is acknowledged before the work, Notion does not send it again: an event whose GitHub calls still fail after 3 retries, or whose work is cut short, is dropped and not redelivered, with a log line for a failure the Worker can report (Proposal R13.7). The App needs read and write access to Issues on its installation in `PROPOSAL_REPOSITORY`.
 - `POST /sentry`: the webhook of a Sentry internal integration. A request whose `Sentry-Hook-Signature` does not match its body gets 401. For a `created` or `unresolved` `issue` event of the `SENTRY_PROJECT_SLUG` project, the Worker answers 200 and then files the `request` `Website error: <shortId>` in `SENTRY_TARGET`, or comments on the open one with that title. The request is always assigned to `taco3064`. One that cannot be verified against a deployed build also gets `pause`, and new requests are capped at 5 per UTC day. Other signed events are ignored. A GitHub call that still fails after 3 retries is logged with a fixed reason and the status, and the event is dropped. See [`src/sentry/`](src/sentry/README.md).
+
+## Retesting a source repository's delivery
+
+Each repository listed in `RETEST_SOURCES` has one trigger, chosen by the `.nibfin.json` on its default branch:
+
+| Source repository | Trigger | `client_payload` |
+|---|---|---|
+| Has a verification line: `verify` is present and `waitForCi` is not `true` | A `status` event with context `Nibfin · verify` and state `success`, on a commit of the default branch | `{"repository": "<owner/repo>", "sha": "<commit>"}` |
+| Has none: `waitForCi: true`, no `verify`, no `.nibfin.json`, or a file that does not parse | An Issue labelled `delivered` is closed | `{"repository": "<owner/repo>", "issue": <number>}` |
+
+- For either event the Worker answers 202, then reads `.nibfin.json` with a token limited to the source repository. It reads the file anew for each event, so a change of mode applies at once.
+- When the event is the repository's trigger, the Worker sends `repository_dispatch` with `event_type: issue-delivered` and the payload above to `RETEST_TARGET` (`retest-dispatched`). Otherwise it sends nothing (`retest-left-to-other-trigger`), so one change never triggers twice.
+- Other states (`pending`, `failure`, `error`), other contexts, other branches and unlisted repositories are ignored without a GitHub call. GitHub names at most 10 branches in a `status` event: a success on a commit whose list omits the default branch is ignored.
+- When `.nibfin.json` cannot be read (any failure other than 404), the event is logged with step `config` and dropped, because the mode is unknown.
+- Log lines carry the repository and the Issue number or `sha`.
+- The background work makes up to six GitHub calls. In an outage where every attempt times out, it can exceed the 30 seconds Cloudflare gives it, and is then cancelled without a log line. Redelivering the webhook from the App's settings sends the event again; redelivering one that was already dispatched dispatches again.
+
+The App needs a subscription to the Status event with read access to Commit statuses, and read access to Contents on the source repositories (included in the Contents write that the dispatch needs).
 
 ## Filing an e2e run's requests
 
@@ -31,7 +49,7 @@ The GitHub App needs read access to Actions, write access to Issues, and a subsc
 
 | Name | Kind | Value |
 |---|---|---|
-| `RETEST_SOURCES` | variable in `wrangler.jsonc` | Comma-separated `owner/repo` names whose delivered Issues trigger a retest. |
+| `RETEST_SOURCES` | variable in `wrangler.jsonc` | Comma-separated `owner/repo` names whose verified commits or delivered Issues trigger a retest. |
 | `RETEST_TARGET` | variable in `wrangler.jsonc` | The `owner/repo` that receives the dispatch. |
 | `NOTION_PAGE_ID` | variable in `wrangler.jsonc` | The id of the Notion page whose updates are filed. |
 | `PROPOSAL_REPOSITORY` | variable in `wrangler.jsonc` | The `owner/repo` the "Proposal updated" request is filed in. |

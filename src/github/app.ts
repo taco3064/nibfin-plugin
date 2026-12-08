@@ -4,10 +4,14 @@ const API = 'https://api.github.com';
 const USER_AGENT = 'nibfin-plus';
 /** One first attempt and three retries. */
 const ATTEMPTS = 4;
+/** The config read gets one retry only: it comes before the calls that send a retest. */
+const CONFIG_ATTEMPTS = 2;
 /**
- * Bounds each attempt. The twelve attempts of the three calls behind a retest
- * dispatch then still end within the 30 seconds that background work gets after
- * the Worker has answered; work that makes more calls has no such guarantee.
+ * Bounds each attempt. Background work gets 30 seconds after the Worker has
+ * answered, and a retest makes six calls in it (two for a source token, config
+ * read, two for a target token, dispatch) with up to 22 attempts, 44 seconds. When
+ * calls answer in time this is far inside the limit; in an outage the work can be
+ * cancelled before it writes its log line.
  */
 const ATTEMPT_TIMEOUT_MS = 2000;
 
@@ -17,7 +21,7 @@ export type AppCredentials = {
   GITHUB_APP_PRIVATE_KEY: string;
 };
 
-export type Step = 'installation' | 'token' | 'dispatch' | 'filing' | 'artifact';
+export type Step = 'installation' | 'token' | 'config' | 'dispatch' | 'filing' | 'artifact';
 
 /** Why a call was given up. It carries no response body or library message, so it is safe to log. */
 export type Failure = {
@@ -133,6 +137,36 @@ export async function installationToken(
     return { ok: false, reason: 'github-api-failed', step: 'token', status: granted.status };
   }
   return { ok: true, data: token, status: granted.status };
+}
+
+/** Whether the text of a `.nibfin.json` declares a verification line; text that is not JSON declares none. */
+function declaresVerificationLine(content: unknown): boolean {
+  try {
+    const bytes = Uint8Array.from(atob(content as string), (char) => char.charCodeAt(0));
+    const config = JSON.parse(new TextDecoder().decode(bytes));
+    const verify: unknown = config?.verify;
+    return typeof verify === 'object' && verify !== null && !Array.isArray(verify) && config.waitForCi !== true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads `.nibfin.json` on the default branch of `repository` (`owner/repo`) and tells whether it
+ * declares a verification line: a `verify` object without `waitForCi: true`. A missing file (404)
+ * declares none; any other failed read is returned as a failure, since the mode is then unknown.
+ */
+export async function readNibfinConfig(token: string, repository: string): Promise<Result<boolean>> {
+  const file = await githubRequest({
+    step: 'config',
+    method: 'GET',
+    path: `/repos/${repository}/contents/.nibfin.json`,
+    bearer: token,
+    attempts: CONFIG_ATTEMPTS,
+  });
+  if (!file.ok) return file.status === 404 ? { ok: true, data: false, status: 404 } : file;
+  const content = (file.data as { content?: unknown } | null)?.content;
+  return { ok: true, data: declaresVerificationLine(content), status: file.status };
 }
 
 /** The whole body, or null when it is, or says it is, longer than `max` bytes. */
