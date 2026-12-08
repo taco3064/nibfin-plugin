@@ -16,4 +16,5 @@ export default defineConfig(
     commaDangle: 'always-multiline',
     arrowParens: true,
   }),
+  { rules: { 'max-lines': ['error', { max: 1000 }] } },
 );
