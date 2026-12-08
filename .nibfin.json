@@ -1,5 +1,5 @@
 {
-  "waitForCi": true,
+  "verify": { "test": { "workflow": "ci.yml" }, "deploy": { "workflow": "deploy.yml" } },
   "models": {
     "claude": { "deliver": "sonnet" }
   }
