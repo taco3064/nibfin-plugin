@@ -1,4 +1,4 @@
-import type { FilingClient } from '../../src/filing/client.ts';
+import { failedCall, type FilingClient } from '../../src/filing/client.ts';
 
 export interface FakeIssue {
   number: number;
@@ -29,6 +29,8 @@ export class FakeGate implements FilingClient {
   dropOnCreate?: { labels?: boolean; assignees?: boolean };
   /** Calls ("METHOD path", without query) that fail with the given status, for unreadable Issues. */
   deny = new Map<string, number>();
+  /** Logins the assignee check accepts; it answers 404 for any other. */
+  assignable = new Set<string>();
   /** Repositories the timeline reports as private. */
   privateRepos = new Set<string>();
   /** Issues ("owner/repo#number") that issue lists do not show yet; reading one by number does. */
@@ -120,6 +122,11 @@ export class FakeGate implements FilingClient {
     }
     const denied = this.deny.get(key);
     if (denied) throw fail(denied);
+    const check = /^\/repos\/[^/]+\/[^/]+\/assignees\/([^/]+)$/.exec(path);
+    if (check && method === 'GET') {
+      if (this.assignable.has(check[1] as string)) return null;
+      throw failedCall(method, path, { ok: false, reason: 'github-api-failed', step: 'filing', status: 404 });
+    }
     let m = /^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/timeline$/.exec(path);
     if (m && method === 'GET') return this.timeline(m[1] as string, Number(m[2]));
     m = /^\/repos\/([^/]+\/[^/]+)\/issues(?:\/(\d+))?(\/comments)?$/.exec(path);

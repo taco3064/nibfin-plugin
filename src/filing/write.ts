@@ -3,6 +3,7 @@
  * read-back that decides how each one ended.
  */
 
+import { CallFailed } from './client.ts';
 import { legsMarked, remember, wrote } from './context.ts';
 import {
   commentsPath,
@@ -22,13 +23,45 @@ import {
   type Subject,
 } from './types.ts';
 
-/** What a read-back found wrong; empty when the Issue is the open, labelled, assigned request. */
-export function readBackProblems(issue: RequestIssue, title: string, assignee: string): string[] {
+/** What a login may be made of; anything else is never put in an API path. */
+const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
+
+/** Who a new request is assigned to. */
+export interface Chosen {
+  login: string;
+  /** The login the subject named, when it could not be assigned. */
+  notAssignable?: string;
+}
+
+/**
+ * The login the subject names, when GitHub says it can be assigned in the target repository;
+ * otherwise the filing's assignee. A check that fails for another reason is thrown.
+ */
+async function assigneeFor(ctx: FilingContext, { assignee }: Subject): Promise<Chosen> {
+  if (!assignee || assignee === ctx.assignee) return { login: ctx.assignee };
+  const fallback = { login: ctx.assignee, notAssignable: assignee };
+  if (!LOGIN.test(assignee)) return fallback;
+  try {
+    await ctx.gh.rest('GET', `/repos/${ctx.repository}/assignees/${assignee}`);
+  } catch (error) {
+    if (error instanceof CallFailed && error.failure.status === 404) return fallback;
+    throw error;
+  }
+  return { login: assignee };
+}
+
+/**
+ * What a read-back found wrong; empty when the Issue is the open, labelled request. The assignee
+ * is checked only when one is given.
+ */
+export function readBackProblems(issue: RequestIssue, title: string, assignee?: string): string[] {
   const problems: string[] = [];
   if (issue.title !== title) problems.push(`title is ${JSON.stringify(issue.title)}`);
   if (issue.state !== 'open') problems.push(`state is ${issue.state}`);
   if (!labelNames(issue).includes(REQUEST_LABEL)) problems.push(`label ${REQUEST_LABEL} is missing`);
-  if (!(issue.assignees ?? []).some((a) => a.login === assignee)) problems.push(`${assignee} is not assigned`);
+  if (assignee !== undefined && !(issue.assignees ?? []).some((a) => a.login === assignee)) {
+    problems.push(`${assignee} is not assigned`);
+  }
   return problems;
 }
 
@@ -106,13 +139,15 @@ async function createdBySend(
   );
 }
 
+/** Creates a request with its labels and assignee in one call; returns the re-read Issue. */
 export async function create(
   ctx: FilingContext,
   subject: Subject,
   text: string,
   legMarkers: readonly string[] = [],
-): Promise<RequestIssue> {
+): Promise<{ issue: RequestIssue; assignee: Chosen }> {
   const { title, labels = [] } = subject;
+  const assignee = await assigneeFor(ctx, subject);
   const { data } = await ctx.gh.rest<RequestIssue>(
     'POST',
     issuesPath(ctx.repository),
@@ -120,7 +155,7 @@ export async function create(
       title,
       body: withMarker(ctx.run, text, legMarkers),
       labels: [REQUEST_LABEL, ...labels],
-      assignees: [ctx.assignee],
+      assignees: [assignee.login],
     },
     () => createdBySend(ctx, title, [ctx.run.marker, ...legMarkers]),
   );
@@ -128,30 +163,34 @@ export async function create(
   wrote(ctx, { title, number: data.number, created: true, legs: [...legsMarked(legMarkers, [subject])] });
   const issue = await readIssue(ctx, data.number);
   ctx.open.set(title, issue);
-  return issue;
+  return { issue, assignee };
 }
 
+/**
+ * The decision for an Issue as read back. `assigned` is given only for a request this call
+ * created: other writes leave the assignees alone, so they are not judged.
+ */
 export function result(
   issue: RequestIssue,
   subject: Subject,
-  assignee: string,
   decision: Filed['decision'],
   reason: string,
+  assigned?: Chosen,
 ): Filed {
-  const problems = readBackProblems(issue, subject.title, assignee);
+  const problems = readBackProblems(issue, subject.title, assigned?.login);
   // Only a request this call created is expected to carry the subject's extra labels.
   const extra = decision === 'created' ? (subject.labels ?? []) : [];
   problems.push(...extra.filter((l) => !labelNames(issue).includes(l)).map((l) => `label ${l} is missing`));
+  const filed: Filed = { title: subject.title, decision, number: issue.number, url: issue.html_url, reason };
   if (problems.length) {
-    return {
-      title: subject.title,
-      decision: 'failed',
-      number: issue.number,
-      url: issue.html_url,
-      reason: `read-back after "${decision}": ${problems.join('; ')}`,
-    };
+    filed.decision = 'failed';
+    filed.reason = `read-back after "${decision}": ${problems.join('; ')}`;
   }
-  return { title: subject.title, decision, number: issue.number, url: issue.html_url, reason };
+  if (assigned?.notAssignable !== undefined) {
+    filed.notAssignable = assigned.notAssignable;
+    filed.reason += `; ${assigned.notAssignable} cannot be assigned; assigned the owner`;
+  }
+  return filed;
 }
 
 /**
@@ -169,5 +208,5 @@ export async function alreadyFiled(ctx: FilingContext, subject: Subject, number:
       reason: `this run filed ${what} on #${number}, which is closed`,
     };
   }
-  return result(issue, subject, ctx.assignee, 'already filed', `this run filed ${what} on #${number}`);
+  return result(issue, subject, 'already filed', `this run filed ${what} on #${number}`);
 }
