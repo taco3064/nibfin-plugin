@@ -25,9 +25,11 @@ import {
   type Read,
   type ReadSummary,
 } from './e2e-run.ts';
-import { fileSubject, loadContext, readShared, saveContext, type SavedContext, type SharedReads } from './file.ts';
+import { fileSubject } from './file.ts';
+import { loadContext, readShared, saveContext, type SavedContext } from './context.ts';
 import { CallFailed, filingClient, filingProblem, startFiling, type Carry, type Filed, type Subject } from './index.ts';
 import { journaledClient, type Halt, type JournalEntry } from './journal.ts';
+import type { SharedReads } from './types.ts';
 import { downloadArtifact, installationToken, type AppCredentials, type Failure } from '../github/app.ts';
 
 /** How many invocations of one step may start before the job gives up on it. */
@@ -45,7 +47,7 @@ export const MAX_STEP_CALLS = 8;
 /**
  * The format of the state a filing step stores between invocations (the shared reads, the saved
  * context and the journal). Raise it by one in any change that can alter the order of the calls
- * that `file.ts`, `client.ts` or `journal.ts` make, what `project` keeps of an answer, or the shape
+ * that the filing rules (`file.ts` and the modules it imports), `client.ts` or `journal.ts` make, what `project` keeps of an answer, or the shape
  * of that stored state: a step that finds another format starts the batch over, which is safe.
  */
 export const STATE_FORMAT = 1;

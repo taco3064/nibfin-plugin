@@ -3,7 +3,11 @@
 This directory files `request` Issues for subjects someone else has decided on (Proposal R13.4). It has no route. The filing rules are those of `src/gate/file.ts` in taco3064/nibfin-e2e at commit `39f3cdde49963f1ac0fcad879abe02b66c21686f`.
 
 - `index.ts` has the entry point, `fileRequests`.
-- `file.ts` holds the filing rules.
+- `file.ts` decides what is written for one subject (`fileSubject`): comment, create, file per leg or cover.
+- `types.ts` holds what the filing modules share: the limits, `cap` and `fence`, the types, the API paths and the read of one Issue.
+- `context.ts` reads what filing needs, records its writes, and saves and loads the context as JSON.
+- `write.ts` writes requests and comments with their markers and reads them back.
+- `cover.ts` finds a covering Issue through `Origin:` lines and comments there.
 - `e2e-run.ts` files what a completed nibfin-e2e run decided on: the pieces a step runs (`planRun`, `readRunArtifact`, `failedJobs`, `fileBatch`) and `fileE2eRun`, which composes them in one pass.
 - `job.ts` is the `FilingJob` Durable Object that runs those pieces as persisted steps, one per alarm. A write-mode batch is filed over many steps (see "Batches").
 - `journal.ts` is the client the job files through: it records each GitHub call, replays recorded ones, and stops a step after its budget of live calls.

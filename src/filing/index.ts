@@ -1,7 +1,7 @@
 import type { FilingClient } from './client.ts';
+import { filingContext } from './context.ts';
+import { fileSubject } from './file.ts';
 import {
-  fileSubject,
-  filingContext,
   REQUEST_LABEL,
   type Carry,
   type Filed,
@@ -9,10 +9,11 @@ import {
   type Run,
   type SharedReads,
   type Subject,
-} from './file.ts';
+} from './types.ts';
 
 export { CallFailed, filingClient, type FilingClient } from './client.ts';
-export { cap, fence, openRequests, MAX_REASON, type Carry, type Filed, type Legs, type LegText, type Run, type Subject } from './file.ts';
+export { openRequests } from './context.ts';
+export { cap, fence, MAX_REASON, type Carry, type Filed, type Legs, type LegText, type Run, type Subject } from './types.ts';
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /** A one-line HTML comment, so a marker stays hidden where it is written. */
