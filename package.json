@@ -21,7 +21,6 @@
     "wrangler": "4.171.0"
   },
   "dependencies": {
-    "@octokit/webhooks-methods": "6.0.0",
     "universal-github-app-jwt": "2.2.2"
   }
 }

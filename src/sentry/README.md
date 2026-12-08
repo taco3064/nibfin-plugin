@@ -2,7 +2,7 @@
 
 This directory turns the Sentry internal integration's `issue` webhook into a "Website error" `request` (Proposal R13.6). The route is `src/routes/sentry.ts`; the writes go through `src/filing/`. The rules are those of the relay in `dashboard/src/sentry-relay/` of taco3064/gh-nibfin at commit `e8f3ed12a4f44f4963d2e8de210b39b9606621cb`.
 
-- `signature.ts` checks `Sentry-Hook-Signature` against the exact body bytes.
+- `signature.ts` checks `Sentry-Hook-Signature` against the exact body bytes, with the HMAC-SHA256 helper in `src/signature.ts`.
 - `payload.ts` picks and validates the fields kept from the webhook.
 - `verify.ts` decides whether the error came from a deployed build.
 - `api.ts` reads from the Sentry API.

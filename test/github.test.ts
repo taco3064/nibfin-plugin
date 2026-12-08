@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHmac, generateKeyPairSync } from 'node:crypto';
 import { beforeEach, mock, test, type Mock } from 'node:test';
-
-import { sign } from '@octokit/webhooks-methods';
 
 import { verifySignature } from '../src/github/webhook.ts';
 import worker, { type Env } from '../src/index.ts';
@@ -86,10 +84,12 @@ function delivered(overrides: { action?: string; labels?: unknown; repository?: 
 
 type Options = { body?: string; signature?: string | null; event?: string; env?: Env };
 
+const sign = (secret: string, body: string) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+
 /** Sends a webhook, validly signed unless told otherwise, and waits for its background work. */
 async function deliver(options: Options = {}) {
   const body = options.body ?? delivered();
-  const signature = options.signature === undefined ? await sign(SECRET, body || ' ') : options.signature;
+  const signature = options.signature === undefined ? sign(SECRET, body || ' ') : options.signature;
   const headers = new Headers({ 'X-GitHub-Event': options.event ?? 'issues', 'X-GitHub-Delivery': 'delivery-1' });
   if (signature !== null) headers.set('X-Hub-Signature-256', signature);
   const pending: Promise<unknown>[] = [];
