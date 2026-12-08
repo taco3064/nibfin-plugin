@@ -13,7 +13,7 @@
   "durable_objects": { "bindings": [{ "name": "FILING_JOB", "class_name": "FilingJob" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FilingJob"] }],
   "vars": {
-    "RETEST_SOURCES": "taco3064/nibfin-core,taco3064/gh-nibfin",
+    "RETEST_SOURCES": "taco3064/nibfin-core,taco3064/gh-nibfin,taco3064/nibfin-e2e",
     "RETEST_TARGET": "taco3064/nibfin-e2e",
     "NOTION_PAGE_ID": "40006b64-4a20-80da-b1a8-c2e562f95373",
     "PROPOSAL_REPOSITORY": "taco3064/nibfin-e2e",
