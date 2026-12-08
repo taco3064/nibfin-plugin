@@ -1,4 +1,4 @@
-import { verify } from '@octokit/webhooks-methods';
+import { hmacSha256Matches } from '../signature.ts';
 
 /**
  * Tells whether `header` (`sha256=` and the hex digest, as GitHub sends it in
@@ -7,10 +7,10 @@ import { verify } from '@octokit/webhooks-methods';
  * counts as a mismatch.
  */
 export async function verifySignature(secret: string, body: string, header: string | null): Promise<boolean> {
-  // The library throws on empty or unparsable input, so such requests are refused before it.
+  // A header of another form, or a request without a body, is refused before any digest is computed.
   if (!header || !/^sha256=[0-9a-f]{64}$/.test(header) || !body) return false;
   try {
-    return await verify(secret, body, header);
+    return await hmacSha256Matches(secret, header.slice('sha256='.length), new TextEncoder().encode(body));
   } catch {
     return false;
   }
