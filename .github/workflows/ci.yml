@@ -1,11 +1,10 @@
 name: CI
 
 # Lint, typecheck, test (with the coverage threshold in package.json) and a Worker
-# dry-run bundle, on every pull request and push to main.
+# dry-run bundle, on every pull request and as the verification line's test stage.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read

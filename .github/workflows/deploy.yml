@@ -1,11 +1,10 @@
 name: Deploy
 
-# Deploys the Nibfin Plus Worker (wrangler.jsonc) to Cloudflare on every push to
-# main. The Worker's own secrets (GitHub App key, webhook secrets) are set with
+# Deploys the Nibfin Plus Worker (wrangler.jsonc) to Cloudflare as the verification
+# line's deploy stage (.nibfin.json verify.deploy), after its test stage passed. The
+# Worker's own secrets (GitHub App key, webhook secrets) are set with
 # `wrangler secret put` when the App is created (nibfin-plugin #8), not here.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
