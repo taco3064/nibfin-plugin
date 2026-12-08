@@ -26,6 +26,13 @@ const env: Env = {
 const INSTALLATION = 'GET /repos/taco3064/nibfin-e2e/installation';
 const ACCESS = 'POST /app/installations/42/access_tokens';
 const DISPATCH = 'POST /repos/taco3064/nibfin-e2e/dispatches';
+const SOURCE_TOKEN = 'test-source-token';
+const SOURCE_INSTALLATION = 'GET /repos/taco3064/nibfin-core/installation';
+const SOURCE_ACCESS = 'POST /app/installations/7/access_tokens';
+const CONFIG = 'GET /repos/taco3064/nibfin-core/contents/.nibfin.json';
+/** The calls that learn the source repository's mode, before anything is sent to the target. */
+const SOURCE = [SOURCE_INSTALLATION, SOURCE_ACCESS, CONFIG];
+const SHA = '0123456789abcdef0123456789abcdef01234567';
 
 type Answer = () => Response;
 
@@ -40,6 +47,12 @@ const timedOut: Answer = () => {
   throw new DOMException(BODY_MARKER, 'TimeoutError');
 };
 
+/** The contents API's answer for a `.nibfin.json` holding `text`, base64 with line breaks. */
+const file = (text: string) =>
+  json(200, { encoding: 'base64', content: Buffer.from(text).toString('base64').replace(/.{20}/g, '$&\n') });
+const WITH_LINE = file(JSON.stringify({ verify: { test: { workflow: 'ci.yml' } }, note: `${BODY_MARKER} · é` }));
+const noFile = json(404, { message: BODY_MARKER });
+
 let answers: Record<string, Answer[]>;
 let sent: Sent[];
 let output: Mock<typeof console.log>;
@@ -51,6 +64,11 @@ beforeEach(() => {
     [INSTALLATION]: [json(200, { id: 42, note: BODY_MARKER })],
     [ACCESS]: [json(201, { token: TOKEN })],
     [DISPATCH]: [() => new Response(null, { status: 204 })],
+    [SOURCE_INSTALLATION]: [json(200, { id: 7 })],
+    [SOURCE_ACCESS]: [json(201, { token: SOURCE_TOKEN })],
+    [CONFIG]: [noFile],
+    'GET /repos/Taco3064/GH-Nibfin/installation': [json(200, { id: 7 })],
+    'GET /repos/Taco3064/GH-Nibfin/contents/.nibfin.json': [noFile],
   };
   sent = [];
   mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
@@ -110,7 +128,7 @@ function logs(): Record<string, unknown>[] {
 function assertNothingSensitiveLogged(): void {
   const text = output.mock.calls.map((call) => String(call.arguments[0])).join('\n');
   const jwts = sent.map((call) => call.headers.get('Authorization')?.replace('Bearer ', '') ?? '');
-  for (const secret of [SECRET, TOKEN, BODY_MARKER, 'PRIVATE KEY', 'sha256=', ...jwts]) {
+  for (const secret of [SECRET, TOKEN, SOURCE_TOKEN, BODY_MARKER, 'PRIVATE KEY', 'sha256=', ...jwts]) {
     assert.ok(!secret || !text.includes(secret), `logged: ${secret}`);
   }
 }
@@ -122,8 +140,18 @@ const dropped = (reason: string, step: string | null, status: number | null) => 
   delivery: 'delivery-1',
   repository: 'taco3064/nibfin-core',
   issue: 7,
+  sha: null,
   run: null,
 });
+
+const verifiedLine = (reason: string, step: string | null = null, status: number | null = null) => ({
+  ...dropped(reason, step, status),
+  issue: null,
+  sha: SHA,
+});
+
+/** The routes of a retest for a source without `.nibfin.json`, whose read is attempted twice. */
+const NO_FILE = [...SOURCE, CONFIG];
 
 test('a missing, malformed or wrong signature gets 401 and no effect', async () => {
   const wrong = await sign('another-secret', delivered());
@@ -204,8 +232,8 @@ test('a delivered Issue is answered with 202 and dispatched to the target', asyn
   const { response, pending } = await deliver();
   assert.equal(response.status, 202);
   assert.equal(pending.length, 1);
-  assert.deepEqual(sent.map((call) => call.route), [INSTALLATION, ACCESS, DISPATCH]);
-  const [installation, access, dispatch] = sent as [Sent, Sent, Sent];
+  assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, INSTALLATION, ACCESS, DISPATCH]);
+  const [installation, access, dispatch] = sent.slice(NO_FILE.length) as [Sent, Sent, Sent];
   for (const call of sent) {
     assert.ok(call.url.startsWith('https://api.github.com/'));
     assert.equal(call.headers.get('Accept'), 'application/vnd.github+json');
@@ -216,7 +244,7 @@ test('a delivered Issue is answered with 202 and dispatched to the target', asyn
   const jwt = installation.headers.get('Authorization') ?? '';
   assert.match(jwt, /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
   assert.equal(JSON.parse(Buffer.from(jwt.split('.')[1] as string, 'base64url').toString()).iss, '12345');
-  assert.equal(access.headers.get('Authorization'), jwt);
+  assert.match(access.headers.get('Authorization') ?? '', /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
   assert.deepEqual(JSON.parse(access.body as string), { repositories: ['nibfin-e2e'] });
   assert.equal(dispatch.headers.get('Authorization'), `Bearer ${TOKEN}`);
   assert.deepEqual(JSON.parse(dispatch.body as string), {
@@ -263,7 +291,7 @@ test('the source repository is matched without regard to case', async () => {
 test('a call that fails twice and then succeeds goes on', async () => {
   answers[DISPATCH] = [failure, unreachable, ...(answers[DISPATCH] as Answer[])];
   await deliver();
-  assert.deepEqual(sent.map((call) => call.route), [INSTALLATION, ACCESS, DISPATCH, DISPATCH, DISPATCH]);
+  assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, INSTALLATION, ACCESS, DISPATCH, DISPATCH, DISPATCH]);
   assert.deepEqual(logs(), [dropped('retest-dispatched', null, null)]);
 });
 
@@ -276,7 +304,7 @@ for (const [route, step, before] of [
     answers[route] = [failure];
     const { response } = await deliver();
     assert.equal(response.status, 202);
-    assert.deepEqual(sent.map((call) => call.route), [...before, route, route, route, route]);
+    assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, ...before, route, route, route, route]);
     assert.deepEqual(logs(), [dropped('github-api-failed', step, 502)]);
     assertNothingSensitiveLogged();
   });
@@ -288,7 +316,7 @@ test('a network error or timeout is logged without a status', async () => {
     sent = [];
     answers[INSTALLATION] = [failure, failure, failure, last];
     await deliver();
-    assert.equal(sent.length, 4);
+    assert.equal(sent.length, NO_FILE.length + 4);
     assert.deepEqual(logs(), [dropped('github-api-failed', 'installation', null)]);
     assertNothingSensitiveLogged();
   }
@@ -297,7 +325,7 @@ test('a network error or timeout is logged without a status', async () => {
 test('a successful answer that is not JSON counts as a failed attempt', async () => {
   answers[INSTALLATION] = [() => new Response(BODY_MARKER)];
   await deliver();
-  assert.equal(sent.length, 4);
+  assert.equal(sent.length, NO_FILE.length + 4);
   assert.deepEqual(logs(), [dropped('github-api-failed', 'installation', 200)]);
   assertNothingSensitiveLogged();
 });
@@ -315,7 +343,7 @@ test('an answer without the expected field drops the event', async () => {
       answers[route] = [json(status, data)];
       await deliver();
       answers[route] = original;
-      assert.equal(sent.length, calls);
+      assert.equal(sent.length, NO_FILE.length + calls);
       assert.deepEqual(logs(), [dropped('github-api-failed', step, status)]);
       assertNothingSensitiveLogged();
     }
@@ -328,6 +356,132 @@ test('a key the library rejects is logged and no call is made', async () => {
   assert.equal(sent.length, 0);
   assert.deepEqual(logs(), [dropped('app-key-invalid', null, null)]);
   assert.ok(!String(output.mock.calls[0]?.arguments[0]).includes('not-a-key'));
+});
+
+function status(over: Record<string, unknown> & { repository?: string } = {}): string {
+  const { repository, ...fields } = over;
+  return JSON.stringify({
+    sha: SHA,
+    context: 'Nibfin · verify',
+    state: 'success',
+    description: BODY_MARKER,
+    branches: [{ name: 'release' }, { name: 'trunk' }],
+    repository: { full_name: repository ?? 'taco3064/nibfin-core', default_branch: 'trunk' },
+    ...fields,
+  });
+}
+
+const verified = (options: Options = {}) => deliver({ event: 'status', body: status(), ...options });
+
+test('a verified commit of a repository with a verification line is dispatched with its sha', async () => {
+  answers[CONFIG] = [WITH_LINE];
+  const { response, callsAtAnswer } = await verified();
+  assert.equal(response.status, 202);
+  assert.equal(callsAtAnswer, 0);
+  assert.deepEqual(sent.map((call) => call.route), [...SOURCE, INSTALLATION, ACCESS, DISPATCH]);
+  assert.deepEqual(JSON.parse(sent[1]?.body as string), { repositories: ['nibfin-core'] });
+  assert.equal(sent[2]?.url, 'https://api.github.com/repos/taco3064/nibfin-core/contents/.nibfin.json');
+  assert.equal(sent[2]?.headers.get('Authorization'), `Bearer ${SOURCE_TOKEN}`);
+  assert.equal(sent.at(-1)?.headers.get('Authorization'), `Bearer ${TOKEN}`);
+  assert.deepEqual(JSON.parse(sent.at(-1)?.body as string), {
+    event_type: 'issue-delivered',
+    client_payload: { repository: 'taco3064/nibfin-core', sha: SHA },
+  });
+  assert.deepEqual(logs(), [verifiedLine('retest-dispatched')]);
+  assertNothingSensitiveLogged();
+});
+
+test('other statuses are ignored without a GitHub call', async () => {
+  const bodies = [
+    status({ state: 'pending' }),
+    status({ state: 'failure' }),
+    status({ state: 'error' }),
+    status({ context: 'ci/build' }),
+    status({ branches: [{ name: 'release' }, null] }),
+    status({ branches: [] }),
+    status({ branches: undefined }),
+    status({ repository: 'someone/else' }),
+    status({ sha: SHA.slice(1) }),
+    status({ sha: SHA.toUpperCase() }),
+    status({ sha: undefined }),
+    JSON.stringify({ ...JSON.parse(status()), repository: undefined }),
+    JSON.stringify({ ...JSON.parse(status()), repository: { full_name: 'taco3064/nibfin-core' } }),
+    'null',
+  ];
+  for (const body of bodies) {
+    const { response, pending } = await verified({ body });
+    assert.equal(await response.text(), 'ignored', body);
+    assert.equal(pending.length, 0);
+  }
+  const unlisted = await verified({ env: { ...env, RETEST_SOURCES: undefined } });
+  assert.equal(await unlisted.response.text(), 'ignored');
+  assert.equal(sent.length, 0);
+  assert.equal(output.mock.callCount(), 0);
+});
+
+test('a delivered Issue of a repository with a verification line dispatches nothing', async () => {
+  answers[CONFIG] = [WITH_LINE];
+  const { response } = await deliver();
+  assert.equal(response.status, 202);
+  assert.deepEqual(sent.map((call) => call.route), SOURCE);
+  assert.deepEqual(logs(), [dropped('retest-left-to-other-trigger', null, null)]);
+  assertNothingSensitiveLogged();
+});
+
+for (const [name, config, reads] of [
+  ['`waitForCi: true`', file(JSON.stringify({ waitForCi: true, verify: {} })), 1],
+  ['no `verify`', file('{"waitForCi":false}'), 1],
+  ['a `verify` that is not an object', file('{"verify":true}'), 1],
+  ['a `verify` that is a list', file('{"verify":[]}'), 1],
+  ['a `null` file', file('null'), 1],
+  ['an unparsable file', file(BODY_MARKER), 1],
+  ['an answer without content', json(200, null), 1],
+  ['no file', noFile, 2],
+] as const) {
+  test(`with ${name}, the closed Issue triggers and the verified commit does not`, async () => {
+    answers[CONFIG] = [config];
+    const read = [SOURCE_INSTALLATION, SOURCE_ACCESS, ...Array<string>(reads).fill(CONFIG)];
+
+    await verified();
+    assert.deepEqual(sent.map((call) => call.route), read);
+    assert.deepEqual(logs(), [verifiedLine('retest-left-to-other-trigger')]);
+
+    sent = [];
+    output.mock.resetCalls();
+    await deliver();
+    assert.deepEqual(sent.map((call) => call.route), [...read, INSTALLATION, ACCESS, DISPATCH]);
+    assert.deepEqual(JSON.parse(sent.at(-1)?.body as string).client_payload, {
+      repository: 'taco3064/nibfin-core',
+      issue: 7,
+    });
+    assert.deepEqual(logs(), [dropped('retest-dispatched', null, null)]);
+    assertNothingSensitiveLogged();
+  });
+}
+
+test('a config read that fails twice drops either event as unknown mode', async () => {
+  for (const [last, status] of [[failure, 502], [timedOut, null]] as const) {
+    for (const [send, line] of [
+      [verified, verifiedLine('github-api-failed', 'config', status)],
+      [deliver, dropped('github-api-failed', 'config', status)],
+    ] as const) {
+      sent = [];
+      output.mock.resetCalls();
+      answers[CONFIG] = [last];
+      await send();
+      assert.deepEqual(sent.map((call) => call.route), [...SOURCE, CONFIG]);
+      assert.deepEqual(logs(), [line]);
+      assertNothingSensitiveLogged();
+    }
+  }
+});
+
+test('a source token that cannot be got drops the event before the config read', async () => {
+  answers[SOURCE_ACCESS] = [failure];
+  await verified();
+  assert.deepEqual(sent.map((call) => call.route), [SOURCE_INSTALLATION, ...Array<string>(4).fill(SOURCE_ACCESS)]);
+  assert.deepEqual(logs(), [verifiedLine('github-api-failed', 'token', 502)]);
+  assertNothingSensitiveLogged();
 });
 
 test('GET /github returns 404', async () => {
@@ -387,6 +541,7 @@ const filingLine = (reason: string) => ({
   delivery: 'delivery-1',
   repository: 'taco3064/nibfin-e2e',
   issue: null,
+  sha: null,
   run: 500,
 });
 

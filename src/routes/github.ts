@@ -2,6 +2,7 @@ import { E2E_WORKFLOW_PATH, type E2eRun } from '../filing/e2e-run.ts';
 import type { JobInput } from '../filing/job.ts';
 import {
   installationToken,
+  readNibfinConfig,
   repositoryDispatch,
   type AppCredentials,
   type Failure,
@@ -9,17 +10,24 @@ import {
 import { verifySignature } from '../github/webhook.ts';
 import type { Context, Env } from '../index.ts';
 
-type Delivered = {
-  delivery: string | null;
-  repository: string;
-  issue: number;
-};
+/** The commit status Nibfin writes once a commit has passed its repository's verification line. */
+const VERIFY_CONTEXT = 'Nibfin · verify';
 
-/** The fields read from a webhook payload; `issues` and `workflow_run` events fill different ones. */
+/** What asks for a retest: a closed delivered Issue, or a commit that passed verification. */
+type Subject =
+  | { repository: string; issue: number; sha?: undefined }
+  | { repository: string; sha: string; issue?: undefined };
+type Trigger = Subject & { delivery: string | null };
+
+/** The fields read from a webhook payload; `issues`, `status` and `workflow_run` events fill different ones. */
 type Payload = {
   action?: unknown;
   issue?: { number?: unknown; labels?: unknown };
-  repository?: { full_name?: unknown; owner?: { login?: unknown } };
+  repository?: { full_name?: unknown; default_branch?: unknown; owner?: { login?: unknown } };
+  sha?: unknown;
+  context?: unknown;
+  state?: unknown;
+  branches?: unknown;
   workflow_run?: {
     id?: unknown;
     run_attempt?: unknown;
@@ -40,10 +48,11 @@ function log(
     | 'webhook-secret-missing'
     | 'app-config-missing'
     | 'retest-dispatched'
+    | 'retest-left-to-other-trigger'
     | 'filing-event-unusable'
     | 'filing-job-unreachable'
     | Failure['reason'],
-  event: { delivery: string | null; repository?: string; issue?: number; run?: number },
+  event: { delivery: string | null; repository?: string; issue?: number; sha?: string; run?: number },
   failure?: Failure,
 ): void {
   console.log(JSON.stringify({
@@ -53,30 +62,59 @@ function log(
     delivery: event.delivery,
     repository: event.repository ?? null,
     issue: event.issue ?? null,
+    sha: event.sha ?? null,
     run: event.run ?? null,
   }));
 }
 
+/** Whether `repository` is one of the comma-separated `sources`, without regard to case. */
+function isListed(repository: string, sources: string): boolean {
+  return sources.split(',').map((source) => source.trim().toLowerCase()).includes(repository.toLowerCase());
+}
+
 /** Returns the repository and number when the event closes a delivered Issue in a listed repository. */
-function deliveredIssue(payload: Payload | null, sources: string): Omit<Delivered, 'delivery'> | null {
+function deliveredIssue(payload: Payload | null, sources: string): Subject | null {
   const repository = payload?.repository?.full_name;
   const issue = payload?.issue?.number;
   const labels = payload?.issue?.labels;
   if (payload?.action !== 'closed' || typeof repository !== 'string') return null;
   if (typeof issue !== 'number' || !Number.isInteger(issue) || issue <= 0) return null;
   if (!Array.isArray(labels) || !labels.some((label) => label?.name === 'delivered')) return null;
-  const listed = sources.split(',').map((source) => source.trim().toLowerCase());
-  return listed.includes(repository.toLowerCase()) ? { repository, issue } : null;
+  return isListed(repository, sources) ? { repository, issue } : null;
 }
 
-/** Asks `target` to retest what the Issue delivered. A failure is logged and the event dropped. */
-async function retest(credentials: AppCredentials, target: string, event: Delivered): Promise<void> {
+/**
+ * Returns the repository and commit when the event reports that a commit on the default branch of
+ * a listed repository passed verification. GitHub names at most 10 branches holding the commit.
+ */
+function verifiedCommit(payload: Payload | null, sources: string): Subject | null {
+  if (payload?.context !== VERIFY_CONTEXT || payload.state !== 'success') return null;
+  const { sha, branches } = payload;
+  const repository = payload.repository?.full_name;
+  const main = payload.repository?.default_branch;
+  if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/.test(sha)) return null;
+  if (typeof repository !== 'string' || typeof main !== 'string') return null;
+  if (!Array.isArray(branches) || !branches.some((branch) => branch?.name === main)) return null;
+  return isListed(repository, sources) ? { repository, sha } : null;
+}
+
+/**
+ * Asks `target` to retest, if the trigger is the one the source repository's mode uses: a verified
+ * commit when its `.nibfin.json` declares a verification line, a delivered Issue otherwise, so that
+ * one change never triggers twice. A failure is logged and the event dropped.
+ */
+async function retest(credentials: AppCredentials, target: string, event: Trigger): Promise<void> {
+  const source = await installationToken(credentials, event.repository);
+  if (!source.ok) return log(source.reason, event, source);
+  const line = await readNibfinConfig(source.data, event.repository);
+  if (!line.ok) return log(line.reason, event, line);
+  if (line.data !== (event.sha !== undefined)) return log('retest-left-to-other-trigger', event);
+
   const token = await installationToken(credentials, target);
   if (!token.ok) return log(token.reason, event, token);
-  const sent = await repositoryDispatch(token.data, target, 'issue-delivered', {
-    repository: event.repository,
-    issue: event.issue,
-  });
+  const { repository, issue, sha } = event;
+  // JSON leaves out whichever of `issue` and `sha` the trigger does not have.
+  const sent = await repositoryDispatch(token.data, target, 'issue-delivered', { repository, issue, sha });
   if (!sent.ok) return log(sent.reason, event, sent);
   log('retest-dispatched', event);
 }
@@ -170,12 +208,11 @@ export async function github(request: Request, env: Env, ctx: Context): Promise<
 
   const name = request.headers.get('X-GitHub-Event');
   if (name === 'workflow_run') return workflowRun(payload, delivery, env, ctx);
-  const issue = name === 'issues'
-    ? deliveredIssue(payload, env.RETEST_SOURCES ?? '')
-    : null;
-  if (!issue) return new Response('ignored');
+  const filter = name === 'issues' ? deliveredIssue : name === 'status' ? verifiedCommit : null;
+  const subject = filter?.(payload, env.RETEST_SOURCES ?? '');
+  if (!subject) return new Response('ignored');
 
-  const event = { delivery, ...issue };
+  const event = { delivery, ...subject };
   const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, RETEST_TARGET } = env;
   if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY || !RETEST_TARGET || !/^[\w.-]+\/[\w.-]+$/.test(RETEST_TARGET)) {
     log('app-config-missing', event);
