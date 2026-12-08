@@ -1,9 +1,8 @@
 name: CI
 
 # Lint, typecheck, test (with the coverage threshold in package.json) and a Worker
-# dry-run bundle, on every pull request and as the verification line's test stage.
+# dry-run bundle, as the verification line's test stage (after merge).
 on:
-  pull_request:
   workflow_dispatch:
 
 permissions:
