@@ -59,7 +59,15 @@ export type E2eLine =
   | { reason: 'filing-not-filed'; note: string; artifact: string; job: string; laterRun: number }
   | { reason: 'filing-cancelled'; artifact: string; job: string; missing: string }
   | { reason: 'filing-would-file'; artifact: string; title: string; platforms: string[] }
-  | { reason: 'filing-decision'; artifact: string; title: string; decision: string; number: number | null };
+  | {
+    reason: 'filing-decision';
+    artifact: string;
+    title: string;
+    decision: string;
+    number: number | null;
+    /** The login the request named that could not be assigned, so the owner was. */
+    notAssignable: string | null;
+  };
 
 export type E2eFiling = {
   client: FilingClient;
@@ -106,11 +114,12 @@ function isEverySubset(texts: unknown, platforms: readonly string[]): texts is L
 /** One request of a file, or what is wrong with it. The answer names the field and quotes nothing. */
 function parseRequest(entry: unknown, runId: number, at: string): Subject | string {
   if (!isObject(entry)) return `${at} is not an object`;
-  const { title, body, comment, legs } = entry;
+  const { title, body, comment, assignee, legs } = entry;
   if (!isOneLine(title)) return `${at}.title is not a non-empty line`;
   if (typeof body !== 'string') return `${at}.body is not a string`;
   if (comment !== undefined && typeof comment !== 'string') return `${at}.comment is not a string`;
-  const subject: Subject = { title, body, comment };
+  if (assignee !== undefined && !isOneLine(assignee)) return `${at}.assignee is not a non-empty line`;
+  const subject: Subject = { title, body, comment, assignee };
   if (legs === undefined) return subject;
   if (!isObject(legs)) return `${at}.legs is not an object`;
   const { platforms, markers, texts } = legs;
@@ -392,10 +401,17 @@ export function logBatch({ entries }: Batch, log: (line: E2eLine) => void): void
 /** The log line of the decision for one entry of a batch. */
 export function logDecision(
   { artifact }: Batch['entries'][number],
-  { title, decision, number }: Filed,
+  { title, decision, number, notAssignable }: Filed,
   log: (line: E2eLine) => void,
 ): void {
-  log({ reason: 'filing-decision', artifact, title, decision, number: number ?? null });
+  log({
+    reason: 'filing-decision',
+    artifact,
+    title,
+    decision,
+    number: number ?? null,
+    notAssignable: notAssignable ?? null,
+  });
 }
 
 /** Files a batch, adding what it writes to `carry`, and logs each decision. */

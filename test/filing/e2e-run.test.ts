@@ -641,6 +641,7 @@ test('a decision line carries no reason', async () => {
     title: 'Job failed: report',
     decision: 'failed',
     number: null,
+    notAssignable: null,
   });
 });
 

@@ -39,6 +39,8 @@ export interface Filed {
   number?: number;
   url?: string;
   reason: string;
+  /** The login the subject named for a new request that could not be assigned, so the owner was. */
+  notAssignable?: string;
 }
 
 /** The run whose subjects are filed. */
@@ -75,6 +77,11 @@ export interface Subject {
   comment?: string;
   /** Labels a new request gets besides `request`; an Issue that is reused keeps its own. */
   labels?: string[];
+  /**
+   * The login a new request is assigned to, if it can be assigned; otherwise the filing's
+   * assignee is. An Issue that is reused keeps its own assignees.
+   */
+  assignee?: string;
   /**
    * For a failure built from per-platform results. Filing then writes only the legs this run has
    * not yet marked on an Issue with this title, in any state.
@@ -120,7 +127,7 @@ export interface Target {
   gh: FilingClient;
   /** The `owner/repo` the requests are filed in. */
   repository: string;
-  /** The login assigned to a new request. */
+  /** The login assigned to a new request whose subject names none that can be assigned. */
   assignee: string;
   run: Run;
 }

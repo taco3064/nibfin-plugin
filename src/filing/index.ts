@@ -25,7 +25,7 @@ export type Filing = {
   client: FilingClient;
   /** The `owner/repo` the requests are filed in. */
   repository: string;
-  /** The login assigned to a new request. */
+  /** The login assigned to a new request whose subject names none that can be assigned. */
   assignee: string;
   run: Run;
   subjects: readonly Subject[];
@@ -42,7 +42,8 @@ function inputProblem({ repository, assignee, run, subjects }: Omit<Filing, 'cli
   if (!assignee) return 'assignee is empty';
   if (!MARKER.test(run.marker)) return 'run marker is not a one-line HTML comment';
   if (Number.isNaN(Date.parse(run.since))) return 'run start is not a date';
-  for (const { legs, labels } of subjects) {
+  for (const { legs, labels, assignee: named } of subjects) {
+    if (named !== undefined && typeof named !== 'string') return 'a subject assignee is not a string';
     if (labels?.some((l) => !LABEL.test(l) || l === REQUEST_LABEL)) return 'an extra label is unusable';
     for (const platform of legs?.platforms ?? []) {
       if (!MARKER.test(legs?.markers[platform] ?? '')) return 'a leg marker is missing or not a one-line HTML comment';

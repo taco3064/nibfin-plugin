@@ -39,8 +39,8 @@ async function fileOrCover(
       }
     }
   }
-  const created = await create(ctx, subject, legText(legs, file), markersOf(legs, file));
-  return result(created, subject, ctx.assignee, 'created', `${before}${why}filed ${file.join(', ')}`);
+  const { issue, assignee } = await create(ctx, subject, legText(legs, file), markersOf(legs, file));
+  return result(issue, subject, 'created', `${before}${why}filed ${file.join(', ')}`, assignee);
 }
 
 /** Files only the legs of `subject` that no Issue of this run with its title carries yet. */
@@ -59,13 +59,7 @@ async function fileLegs(ctx: FilingContext, subject: Subject, legs: Legs): Promi
     wrote(ctx, { title: subject.title, number: open.number, created: false, legs: missing });
     const issue = await readIssue(ctx, open.number);
     if (issue.state === 'open')
-      return result(
-        issue,
-        subject,
-        ctx.assignee,
-        'commented',
-        `reused open request #${open.number} for ${missing.join(', ')}`,
-      );
+      return result(issue, subject, 'commented', `reused open request #${open.number} for ${missing.join(', ')}`);
     ctx.open.delete(subject.title);
     return fileOrCover(ctx, subject, legs, missing, `#${open.number} was closed while this run commented; `);
   }
@@ -75,8 +69,8 @@ async function fileLegs(ctx: FilingContext, subject: Subject, legs: Legs): Promi
 
 /**
  * Files one subject: reuses the open `request` with the same title by commenting once per
- * run, otherwise creates it with the label and the assignee in one call, then
- * reads it back. Safe to redo: a re-run attempt of the same run recognizes its marker, and an
+ * run, which leaves its assignees alone, otherwise creates it with the label and the assignee in
+ * one call, then reads it back. Safe to redo: a re-run attempt of the same run recognizes its marker, and an
  * Issue this run already filed under the title stays the filing even after it was closed.
  * A subject with `legs` is filed per leg (see `fileLegs`).
  */
@@ -85,13 +79,7 @@ export async function fileSubject(ctx: FilingContext, subject: Subject): Promise
     if (subject.legs) return await fileLegs(ctx, subject, subject.legs);
     const open = ctx.open.get(subject.title);
     if (open && (open.body ?? '').includes(ctx.run.marker)) {
-      return result(
-        await readIssue(ctx, open.number),
-        subject,
-        ctx.assignee,
-        'already filed',
-        `this run filed #${open.number}`,
-      );
+      return result(await readIssue(ctx, open.number), subject, 'already filed', `this run filed #${open.number}`);
     }
     const closed = (ctx.runIssues.get(subject.title) ?? []).find((r) => r.issue.state !== 'open');
     if (closed) return await alreadyFiled(ctx, subject, closed.issue.number, 'this subject');
@@ -101,20 +89,20 @@ export async function fileSubject(ctx: FilingContext, subject: Subject): Promise
         ? { decision: 'already commented' as const, issue: await readIssue(ctx, open.number) }
         : await commentOnce(ctx, open, subject.comment ?? subject.body);
       if (done.issue.state === 'open') {
-        return result(done.issue, subject, ctx.assignee, done.decision, `reused open request #${open.number}`);
+        return result(done.issue, subject, done.decision, `reused open request #${open.number}`);
       }
       ctx.open.delete(subject.title);
-      const issue = await create(ctx, subject, subject.body);
+      const { issue, assignee } = await create(ctx, subject, subject.body);
       return result(
         issue,
         subject,
-        ctx.assignee,
         'created',
         `#${open.number} was closed while this run commented; filed a new request`,
+        assignee,
       );
     }
-    const issue = await create(ctx, subject, subject.body);
-    return result(issue, subject, ctx.assignee, 'created', 'no open request with this title');
+    const { issue, assignee } = await create(ctx, subject, subject.body);
+    return result(issue, subject, 'created', 'no open request with this title', assignee);
   } catch (error) {
     return { title: subject.title, decision: 'failed', reason: error instanceof Error ? error.message : String(error) };
   }
