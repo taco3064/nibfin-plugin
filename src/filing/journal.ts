@@ -1,5 +1,5 @@
 /*
- * A client that lets the filing rules run across several invocations. The rules (`file.ts`) are
+ * A client that lets the filing rules run across several invocations. The rules (`file.ts` and the modules it imports) are
  * ordinary sequential code that makes GitHub calls one after another. Each call here is the next
  * entry of a journal: a recorded call is answered from the journal without a fetch, and a new one
  * is made live, recorded, and counted against a budget. When the budget is spent the client

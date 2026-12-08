@@ -1,6 +1,6 @@
 import { fileRequests } from '../../src/filing/index.ts';
 import type { FilingClient } from '../../src/filing/client.ts';
-import type { Filed, Subject } from '../../src/filing/file.ts';
+import type { Filed, Subject } from '../../src/filing/types.ts';
 
 export const E2E = 'taco3064/nibfin-e2e';
 export const GH_NIBFIN = 'taco3064/gh-nibfin';

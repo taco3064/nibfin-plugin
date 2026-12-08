@@ -3,17 +3,9 @@ import { beforeEach, mock, test } from 'node:test';
 
 import type { FilingClient } from '../../src/filing/client.ts';
 import { fileRequests, filingClient, type Carry, type Filing } from '../../src/filing/index.ts';
-import {
-  cap,
-  readBackProblems,
-  MAX_BODY,
-  MAX_ORIGIN_HOPS,
-  MAX_REASON,
-  MAX_TIMELINE_READS,
-  type Filed,
-  type Legs,
-  type Subject,
-} from '../../src/filing/file.ts';
+import { MAX_ORIGIN_HOPS, MAX_TIMELINE_READS } from '../../src/filing/cover.ts';
+import { cap, MAX_BODY, MAX_REASON, type Filed, type Legs, type Subject } from '../../src/filing/types.ts';
+import { readBackProblems } from '../../src/filing/write.ts';
 import { FakeGate, type FakeIssue } from './fake.ts';
 import { E2E, file, fileAll, GH_NIBFIN, legMarker, legSubject, origin, runMarker, SINCE } from './helpers.ts';
 

@@ -4,8 +4,10 @@
  */
 import { deepEqual, equal, match, ok } from 'node:assert/strict';
 import { test } from 'node:test';
-import { fileSubject, filingContext, loadContext, readShared, saveContext, type SavedContext, type SharedReads, type Subject } from '../../src/filing/file.ts';
+import { filingContext, loadContext, readShared, saveContext, type SavedContext } from '../../src/filing/context.ts';
+import { fileSubject } from '../../src/filing/file.ts';
 import { fence } from '../../src/filing/index.ts';
+import type { SharedReads, Subject } from '../../src/filing/types.ts';
 import { FakeGate } from './fake.ts';
 import { E2E, file, GH_NIBFIN, legMarker, legSubject, origin, runMarker, SINCE } from './helpers.ts';
 

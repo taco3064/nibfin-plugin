@@ -4,18 +4,10 @@
  * taco3064/nibfin-e2e at commit 39f3cdde49963f1ac0fcad879abe02b66c21686f.
  */
 import type { FilingClient } from '../filing/client.ts';
-import {
-  commentOnce,
-  fence,
-  fileSubject,
-  filingContext,
-  readBackProblems,
-  readIssue,
-  REQUEST_LABEL,
-  type Filed,
-  type FilingContext,
-  type RequestIssue,
-} from '../filing/file.ts';
+import { filingContext } from '../filing/context.ts';
+import { fileSubject } from '../filing/file.ts';
+import { fence, readIssue, REQUEST_LABEL, type Filed, type FilingContext, type RequestIssue } from '../filing/types.ts';
+import { commentOnce, readBackProblems } from '../filing/write.ts';
 
 export const PROPOSAL_TITLE = 'Proposal updated';
 // nibfin-e2e writes and reads the same two markers, so their text must not change.
