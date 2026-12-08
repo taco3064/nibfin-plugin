@@ -1,4 +1,5 @@
 {
+  "waitForCi": true,
   "models": {
     "claude": { "deliver": "sonnet" }
   }
