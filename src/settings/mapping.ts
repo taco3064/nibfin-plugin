@@ -87,6 +87,16 @@ export async function adminStillFor(
   return { ok: true, token };
 }
 
+/** Whether `setBy` is still admin of `repository`, asked with a token already issued for it. */
+export function stillAdmin(
+  credentials: AppCredentials,
+  repository: RepositoryRef,
+  setBy: Setter,
+  token: string,
+): Promise<SideCheck> {
+  return adminStillFor(credentials, repository, setBy, token);
+}
+
 /**
  * Checks one side of a mapping: whether its setter is still admin of that repository. `held` is a
  * token already issued for that side; without it one is issued, limited to that repository.

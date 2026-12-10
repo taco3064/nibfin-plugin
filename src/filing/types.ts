@@ -66,7 +66,21 @@ export interface Legs {
   /** For each platform, the hidden marker that records that this run filed that leg. */
   markers: Record<string, string>;
   /** The text for every non-empty subset of the platforms, each in the order of `platforms`. */
-  texts: LegText[];
+  texts?: LegText[];
+  /**
+   * Instead of `texts`: the body of each platform, from which the text of any subset is built as
+   * one section per platform.
+   */
+  sections?: Record<string, string>;
+}
+
+/** The Issue a subject becomes a comment on, instead of a request under its title. */
+export interface CommentTarget {
+  /** The `owner/repo` of the Issue. */
+  repository: string;
+  number: number;
+  /** Hidden marker that tells this subject's comments from other comments of the run. */
+  marker: string;
 }
 
 export interface Subject {
@@ -87,6 +101,7 @@ export interface Subject {
    * not yet marked on an Issue with this title, in any state.
    */
   legs?: Legs;
+  commentOn?: CommentTarget;
 }
 
 /** One write filing made. */
@@ -130,6 +145,16 @@ export interface Target {
   /** The login assigned to a new request whose subject names none that can be assigned. */
   assignee: string;
   run: Run;
+  /**
+   * The admin who saved the setting that files this run. When set, comments outside the filing
+   * repository go only where they are still its admin; unset for the Worker variables' setting.
+   */
+  setter?: Setter;
+}
+
+export interface Setter {
+  id: number;
+  login: string;
 }
 
 /** Everything filing needs, read once per run. */
@@ -160,6 +185,8 @@ export interface FilingContext extends Target {
   keep?: ReadonlySet<string>;
   /** How the read of the earlier requests ended, once it has; `requests` is unset until it is read. */
   settled?: { ok: true; map: Map<string, RequestIssue[]> } | { failed: string };
+  /** Whether filing may write to a repository, by lower-cased `owner/repo`, once asked. */
+  writable?: Map<string, Promise<boolean>>;
 }
 
 export interface RunIssue {
@@ -175,6 +202,12 @@ export interface Comment {
 export const issuesPath = (repo: string) => `/repos/${repo}/issues`;
 export const commentsPath = (repo: string, number: number) => `${issuesPath(repo)}/${number}/comments`;
 export const sinceQuery = (run: Run) => `since=${encodeURIComponent(run.since)}`;
+/**
+ * Whether `text` is one the run wrote under its marker for a request of a title. A comment on an
+ * Issue that an entry named carries the marker too, with one of its own that this tells apart.
+ */
+export const runText = (text: string | null | undefined, marker: string) =>
+  (text ?? '').includes(marker) && !(text ?? '').includes(marker.replace(' -->', ' entry '));
 export const containsAll = (text: string | null | undefined, markers: readonly string[]) =>
   markers.every((m) => (text ?? '').includes(m));
 

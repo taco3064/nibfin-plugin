@@ -4,11 +4,13 @@
  * here says that a job's requests file could not be used. The format and the rules for a job that
  * left no usable result are those of nibfin-e2e's gate at commit
  * 39f3cdde49963f1ac0fcad879abe02b66c21686f (`src/gate/requests.ts`, `report.ts`,
- * `delivery-retest.ts`).
+ * `delivery-retest.ts`). That format is version 1, deprecated and still accepted. An artifact of
+ * version 2, the public list format of `list.ts`, is read here too.
  */
 import type { Result } from '../github/app.ts';
 import type { FilingClient } from './client.ts';
 import { cap, fence, fileRequests, type Carry, type Filed, type LegText, type Subject } from './index.ts';
+import { parseList, type ListEntry } from './list.ts';
 import { readZipEntry } from './zip.ts';
 
 export const E2E_WORKFLOW_PATH = '.github/workflows/e2e.yml';
@@ -23,6 +25,8 @@ const ENTRY = 'requests.json';
 const STALE = 'uploaded before the job\'s last start (stale)';
 
 export type FilingMode = 'log' | 'write';
+/** The list format a setting declares: 1 is nibfin-e2e's deprecated one, 2 the public one. */
+export type ListVersion = 1 | 2;
 
 /** The run attempt whose completion is being handled. */
 export type E2eRun = {
@@ -56,6 +60,7 @@ export type E2eLine =
     problem: string | null;
     requests: number;
   }
+  | { reason: 'filing-entry-dropped'; artifact: string; title: string; platform: string | null }
   | { reason: 'filing-not-filed'; note: string; artifact: string; job: string; laterRun: number }
   | { reason: 'filing-cancelled'; artifact: string; job: string; missing: string }
   | { reason: 'filing-would-file'; artifact: string; title: string; platforms: string[] }
@@ -211,36 +216,66 @@ export function planRun(allArtifacts: readonly Artifact[], jobs: readonly Job[])
 }
 
 export type Read =
-  | { state: 'usable'; file: RequestsFile }
+  | { state: 'usable'; version: 1; file: RequestsFile }
+  | { state: 'usable'; version: 2; entries: ListEntry[] }
   | { state: 'missing' | 'stale' | 'unusable'; problem: string };
 
+type Content = { doc: unknown } | { problem: string };
+
+/** The JSON document of an artifact, or why it has none. */
+async function readDocument(download: E2eFiling['download'], artifact: Artifact): Promise<Content> {
+  if (artifact.expired) return { problem: 'expired' };
+  const archive = await download(artifact.id);
+  if (!archive.ok) return { problem: 'download failed' };
+  let text: string;
+  try {
+    text = new TextDecoder().decode(await readZipEntry(archive.data, ENTRY));
+  } catch {
+    return { problem: 'bad zip' };
+  }
+  try {
+    return { doc: JSON.parse(text) };
+  } catch {
+    return { problem: 'the file is not valid JSON' };
+  }
+}
+
 /**
- * Reads an artifact (none is a missing one) if its job's last execution uploaded it. A job that a re-run did not run
- * again keeps its original start, so its earlier upload still counts.
+ * Reads an artifact (none is a missing one) by the version its file names. A version 2 list is
+ * used whichever job uploaded it. A version 1 file counts only if the last execution of its job
+ * uploaded it; a job that a re-run did not run again keeps its original start, so its earlier
+ * upload still counts. A file that names neither version is judged as the setting declares
+ * (`declared`), so that a version 1 workflow keeps its problems as they were.
  */
 export async function readRunArtifact(
   filing: Pick<E2eFiling, 'run' | 'download'>,
   artifact: Artifact | undefined,
   job: Job | undefined,
+  declared: ListVersion = 1,
 ): Promise<Read> {
   if (!artifact) return { state: 'missing', problem: 'missing' };
   const unusable = (problem: string): Read => ({ state: 'unusable', problem });
+  const content = await readDocument(filing.download, artifact);
+  const doc = 'doc' in content ? content.doc : undefined;
+  const version = isObject(doc) ? doc.version : undefined;
+  if (version === 2) {
+    const list = parseList(doc as Fields);
+    return list.ok ? { state: 'usable', version: 2, entries: list.entries } : unusable(list.problem);
+  }
+  if (declared === 2 && version !== 1) return unusable('problem' in content ? content.problem : 'version is not 1 or 2');
   if (!job) return unusable('no job of this run has this name');
   if (job.conclusion === 'skipped' || !(time(artifact.created_at) >= time(job.started_at))) {
     return { state: 'stale', problem: STALE };
   }
-  if (artifact.expired) return unusable('expired');
-  const archive = await filing.download(artifact.id);
-  if (!archive.ok) return unusable('download failed');
-  let text: string;
-  try {
-    text = new TextDecoder().decode(await readZipEntry(archive.data, ENTRY));
-  } catch {
-    return unusable('bad zip');
-  }
+  if ('problem' in content) return unusable(content.problem);
   const { id, attempt } = filing.run;
-  const parsed = parseRequestsFile(text, { runId: id, runAttempt: attempt, leg: artifact.name !== FINAL_ARTIFACT });
-  return parsed.ok ? { state: 'usable', file: parsed.file } : unusable(parsed.problem);
+  // The parser reads text, so that one entry point validates a version 1 file.
+  const parsed = parseRequestsFile(JSON.stringify(content.doc), {
+    runId: id,
+    runAttempt: attempt,
+    leg: artifact.name !== FINAL_ARTIFACT,
+  });
+  return parsed.ok ? { state: 'usable', version: 1, file: parsed.file } : unusable(parsed.problem);
 }
 
 type WorkflowRun = { id?: number; display_title?: string; created_at?: string };
@@ -350,7 +385,7 @@ export function artifactLine(artifact: string, read: Read): E2eLine {
     artifact,
     state: read.state,
     problem: usable ? null : read.problem,
-    requests: usable ? read.file.requests.length : 0,
+    requests: usable ? (read.version === 1 ? read.file.requests : read.entries).length : 0,
   };
 }
 
@@ -433,7 +468,7 @@ export async function fileBatch(
 }
 
 /**
- * Files, or in `log` mode only logs, what a completed run decided, in one pass: the leg files in
+ * Files, or in `log` mode only logs, what a completed version 1 run decided, in one pass: the leg files in
  * name order, then the final file, then a request for each job whose file could not be used. The
  * filing job runs the same pieces as separate steps. A redo makes the same decisions from what
  * GitHub holds, and filing recognizes its own writes. Within one call, a later batch also counts
@@ -447,7 +482,7 @@ export async function fileE2eRun(filing: E2eFiling): Promise<void> {
   for (const { name, artifact, job } of plan.items) {
     const read = await readRunArtifact(filing, artifact, job);
     log(artifactLine(name, read));
-    if (read.state === 'usable') {
+    if (read.state === 'usable' && read.version === 1) {
       batches.push({ marker: read.file.marker, entries: read.file.requests.map((subject) => ({ artifact: name, subject })) });
     }
     reads.push({ name, job, state: read.state, problem: read.state === 'usable' ? null : read.problem });

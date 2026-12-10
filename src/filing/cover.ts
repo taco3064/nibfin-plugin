@@ -3,7 +3,7 @@
  * request with the same title, and comments there instead of filing again.
  */
 
-import { legsMarked, wrote } from './context.ts';
+import { legsMarked, mayWrite, wrote } from './context.ts';
 import {
   commentsPath,
   issuesPath,
@@ -237,9 +237,16 @@ export async function coverLegs(
   subject: Subject,
   legs: Legs,
   missing: readonly string[],
-  covers: Cover[],
+  found: Cover[],
   before: string,
 ): Promise<{ filed: Filed } | { file: string[]; why: string }> {
+  const covers: Cover[] = [];
+  for (const cover of found) {
+    if (await mayWrite(ctx, cover.repo)) covers.push(cover);
+  }
+  if (!covers.length) {
+    return { file: [...missing], why: 'no covering Issue is in a repository Plus may write to; ' };
+  }
   const marked: { cover: Cover; legs: Set<string> }[] = [];
   for (const cover of covers) {
     try {

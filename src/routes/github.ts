@@ -1,4 +1,4 @@
-import { E2E_WORKFLOW_PATH, type E2eRun } from '../filing/e2e-run.ts';
+import { E2E_WORKFLOW_PATH, type E2eRun, type ListVersion } from '../filing/e2e-run.ts';
 import type { JobInput } from '../filing/job.ts';
 import {
   installationToken,
@@ -47,6 +47,7 @@ type Payload = {
     created_at?: unknown;
     display_title?: unknown;
     html_url?: unknown;
+    head_repository?: { id?: unknown } | null;
   };
 };
 
@@ -64,6 +65,7 @@ function log(
     | 'retest-mapping-inactive'
     | 'retest-settings-unreadable'
     | 'filing-event-unusable'
+    | 'filing-settings-unreadable'
     | 'filing-job-unreachable'
     | Failure['reason'],
   event: { delivery: string | null; repository?: string; issue?: number; sha?: string; run?: number; target?: string },
@@ -205,39 +207,67 @@ async function notify(env: Env, credentials: AppCredentials, event: Trigger): Pr
 const isPositive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const isDate = (value: unknown): value is string => typeof value === 'string' && !Number.isNaN(Date.parse(value));
 
+/** A completed run, and what the settings of its repository are looked up by. */
+type Completed = Origin & {
+  repository: string;
+  delivery: string | null;
+  run: E2eRun;
+  /** The path of the workflow file the run is of. */
+  path: unknown;
+  /** The repository the run's commit comes from, which differs for a fork's run. */
+  head: unknown;
+  owner: unknown;
+};
+
 /**
- * The run to file when the event reports that a run of the e2e workflow in `repository`
- * completed, whatever its conclusion; null for any other event. `unusable` is such a run without
- * a start time or an owner login, which filing cannot do without.
+ * The completed run the event reports, whatever its conclusion; null for any other event.
+ * `unusable` is a completed run without a start time, which filing cannot do without. The
+ * repository the Worker variables name is spelled as they spell it.
  */
 function completedRun(
   payload: Payload | null,
-  repository: string,
-): { run: E2eRun; assignee: string } | 'unusable' | null {
-  const name = payload?.repository?.full_name;
+  delivery: string | null,
+  listed: string | undefined,
+): Completed | 'unusable' | null {
+  const named = payload?.repository?.full_name;
   const run = payload?.workflow_run;
-  if (payload?.action !== 'completed' || typeof name !== 'string') return null;
-  if (name.toLowerCase() !== repository.toLowerCase() || run?.path !== E2E_WORKFLOW_PATH) return null;
+  if (payload?.action !== 'completed' || typeof named !== 'string' || !run) return null;
+  const repository = listed && named.toLowerCase() === listed.toLowerCase() ? listed : named;
   const { id, run_attempt: attempt } = run;
-  if (!isPositive(id) || !isPositive(attempt)) return null;
+  const ids = origin(payload);
+  if (!ids || !isPositive(id) || !isPositive(attempt)) return null;
   // A re-run attempt starts later than the run was created.
   const since = isDate(run.run_started_at) ? run.run_started_at : run.created_at;
-  const assignee = payload.repository?.owner?.login;
-  if (!isDate(since) || typeof assignee !== 'string' || !assignee) return 'unusable';
+  if (!isDate(since)) return 'unusable';
   const url = typeof run.html_url === 'string' ? run.html_url : `https://github.com/${repository}/actions/runs/${id}`;
   const title = typeof run.display_title === 'string' ? run.display_title : undefined;
-  return { assignee, run: { id, attempt, since, url, title } };
+  return {
+    ...ids,
+    repository,
+    delivery,
+    run: { id, attempt, since, url, title },
+    path: run.path,
+    head: run.head_repository?.id,
+    owner: payload.repository?.owner?.login,
+  };
+}
+
+/** Whether the event is a run of the e2e workflow of the repository the Worker variables name. */
+function listedRun(payload: Payload | null, env: Env): boolean {
+  const name = payload?.repository?.full_name as string;
+  const run = payload?.workflow_run;
+  return name.toLowerCase() === env.FILING_REPOSITORY?.toLowerCase() && run?.path === E2E_WORKFLOW_PATH;
 }
 
 /**
- * Hands the run to its filing job, one per repository, run and attempt, and makes no GitHub call.
- * A handoff that fails is logged; the run's `workflow_run` event, redelivered, hands it over again.
+ * Hands the run to its filing job and makes no GitHub call. A handoff that fails is logged; the
+ * run's `workflow_run` event, redelivered, hands it over again.
  */
-async function handOff(jobs: NonNullable<Env['FILING_JOB']>, input: JobInput): Promise<void> {
+async function handOff(jobs: NonNullable<Env['FILING_JOB']>, name: string, input: JobInput): Promise<void> {
   const { repository, run } = input;
   const event = { delivery: input.delivery, repository, run: run.id };
   try {
-    const stub = jobs.get(jobs.idFromName(`${repository.toLowerCase()}#${run.id}#${run.attempt}`));
+    const stub = jobs.get(jobs.idFromName(`${name}#${run.id}#${run.attempt}`));
     const answer = await stub.fetch(new Request('https://filing-job/', { method: 'POST', body: JSON.stringify(input) }));
     if (!answer.ok) log('filing-job-unreachable', event);
   } catch {
@@ -245,23 +275,61 @@ async function handOff(jobs: NonNullable<Env['FILING_JOB']>, input: JobInput): P
   }
 }
 
-/** Answers a `workflow_run` event; a completed e2e run's requests are filed by its durable job. */
+/** A stored filing section, as the settings page saves it. */
+type FilingSetting = { workflow: string; mode: string; format: ListVersion; setBy: { id: number; login: string } };
+
+/**
+ * Hands the run over when its repository's filing setting names its workflow: the setting saved in
+ * the event's own installation, else that of the Worker variables. Settings that cannot be read
+ * file nothing, since a saved setting may exist. Any other run is left without a log line.
+ */
+async function fileRun(env: Env, jobs: NonNullable<Env['FILING_JOB']>, completed: Completed): Promise<void> {
+  const { installationId, repositoryId, repository, delivery, run, path, head, owner } = completed;
+  const event = { delivery, repository, run: run.id };
+  let settings: RepositorySettings;
+  try {
+    const named = { id: repositoryId, fullName: repository };
+    // One object call and no GitHub call.
+    const read = await repositorySettings(env, installationId, [named], new Budget(0, 1));
+    settings = read[0] as RepositorySettings;
+  } catch {
+    return log('filing-settings-unreadable', event);
+  }
+  const section = settings.sections.filing;
+  if (!section) return;
+  const ids = { installationId, repositoryId };
+  if (section.source === 'stored') {
+    const { workflow, mode, format, setBy } = section.value as FilingSetting;
+    if (path !== workflow || (mode !== 'log' && mode !== 'write')) return;
+    // A fork's run, which anyone may start by a pull request, decides no writes.
+    if (!isPositive(head)) return log('filing-event-unusable', event);
+    if (head !== repositoryId) return;
+    const input: JobInput = { repository, delivery, run, mode, ...ids, workflow, format, setter: setBy, assignee: setBy.login };
+    return handOff(jobs, `inst:${installationId}:${repositoryId}`, input);
+  }
+  const mode = env.PLUS_FILING;
+  if (path !== E2E_WORKFLOW_PATH || (mode !== 'log' && mode !== 'write')) return;
+  if (typeof owner !== 'string' || !owner) return log('filing-event-unusable', event);
+  const input: JobInput = { repository, delivery, run, mode, ...ids, workflow: E2E_WORKFLOW_PATH, format: 1, assignee: owner };
+  await handOff(jobs, repository.toLowerCase(), input);
+}
+
+/** Answers a `workflow_run` event; the requests of a completed filing run are filed by its durable job. */
 function workflowRun(payload: Payload | null, delivery: string | null, env: Env, ctx: Context): Response {
-  const { PLUS_FILING: mode, FILING_REPOSITORY: repository = '', FILING_JOB: jobs } = env;
-  if (mode !== 'log' && mode !== 'write') return new Response('ignored');
-  const completed = completedRun(payload, repository);
+  const completed = completedRun(payload, delivery, env.FILING_REPOSITORY);
   if (!completed) return new Response('ignored');
   if (completed === 'unusable') {
-    log('filing-event-unusable', { delivery, repository });
+    if (!listedRun(payload, env)) return new Response('ignored');
+    log('filing-event-unusable', { delivery, repository: env.FILING_REPOSITORY });
     return new Response('dropped');
   }
-  const { run, assignee } = completed;
-  const event = { delivery, repository, run: run.id };
-  if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY || !jobs) {
-    log('app-config-missing', event);
+  const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, INSTALLATIONS, FILING_JOB: jobs } = env;
+  if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY || !INSTALLATIONS || !jobs) {
+    const { repository, run } = completed;
+    log('app-config-missing', { delivery, repository, run: run.id });
     return new Response('dropped');
   }
-  ctx.waitUntil(handOff(jobs, { repository, delivery, run, assignee, mode }));
+  ctx.waitUntil(fileRun(env, jobs, completed));
   return new Response('accepted', { status: 202 });
 }
 

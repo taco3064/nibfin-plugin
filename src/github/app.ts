@@ -185,6 +185,36 @@ export async function installationTokenFor(
   return { ok: true, data: token, status: granted.status };
 }
 
+/**
+ * Gets a token of the installation `installationId` that reaches all its repositories, limited to
+ * `permissions`.
+ */
+export async function installationWideToken(
+  env: AppCredentials,
+  installationId: number,
+  permissions: Record<string, 'read' | 'write'>,
+): Promise<Result<string>> {
+  let jwt: string;
+  try {
+    jwt = await appJwt(env);
+  } catch {
+    return { ok: false, reason: 'app-key-invalid', step: null, status: null };
+  }
+  const granted = await githubRequest({
+    step: 'token',
+    method: 'POST',
+    path: `/app/installations/${installationId}/access_tokens`,
+    bearer: jwt,
+    body: { permissions },
+  });
+  if (!granted.ok) return granted;
+  const token = (granted.data as { token?: unknown } | null)?.token;
+  if (typeof token !== 'string') {
+    return { ok: false, reason: 'github-api-failed', step: 'token', status: granted.status };
+  }
+  return { ok: true, data: token, status: granted.status };
+}
+
 /** Whether the text of a `.nibfin.json` declares a verification line; text that is not JSON declares none. */
 function declaresVerificationLine(content: unknown): boolean {
   try {

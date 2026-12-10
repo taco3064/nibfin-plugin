@@ -9,7 +9,18 @@ import { notion } from './routes/notion.ts';
 import { notionEvents } from './routes/notion-events.ts';
 import { notionCallback, notionConnect } from './routes/notion-oauth.ts';
 import { sentry } from './routes/sentry.ts';
-import { removeConnection, removeMapping, removePage, revokeNotion, saveConnection, saveMapping, savePage, settings } from './routes/settings.ts';
+import {
+  removeConnection,
+  removeFiling,
+  removeMapping,
+  removePage,
+  revokeNotion,
+  saveConnection,
+  saveFiling,
+  saveMapping,
+  savePage,
+  settings,
+} from './routes/settings.ts';
 import type { ObjectNamespace } from './settings/store.ts';
 
 /** The Durable Object namespace of the filing jobs, as far as the handlers use it. */
@@ -46,7 +57,7 @@ export type Env = {
   SENTRY_PROJECT_SLUG?: string;
   /** The `owner/repo` the "Website error" requests are filed in. */
   SENTRY_TARGET?: string;
-  /** The `owner/repo` whose `e2e.yml` runs have their requests filed. */
+  /** The `owner/repo` whose `e2e.yml` runs have their requests filed while it has no saved filing setting. */
   FILING_REPOSITORY?: string;
   /** `log` only logs what would be filed; `write` files it. Anything else turns filing off. */
   PLUS_FILING?: string;
@@ -95,6 +106,8 @@ const routes = new Map<string, Handler>([
   ['POST /settings/notion', savePage],
   ['POST /settings/notion/delete', removePage],
   ['POST /settings/notion/revoke', revokeNotion],
+  ['POST /settings/filing', saveFiling],
+  ['POST /settings/filing/delete', removeFiling],
 ]);
 
 export default {

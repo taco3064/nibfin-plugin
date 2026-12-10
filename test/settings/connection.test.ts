@@ -182,7 +182,7 @@ test('what the Worker\'s variables set is shown until a connection is saved', as
   env = { ...env, SENTRY_TARGET: 'acme/one', SENTRY_PROJECT_SLUG: 'legacy-site', FILING_REPOSITORY: 'acme/one', PLUS_FILING: 'log' };
   const before = await pageText();
   assert.match(before, /legacy-site[^<]*<\/code> \(from Worker variables\)/);
-  assert.match(before, /log[^<]*<\/code> \(from Worker variables\)/);
+  assert.match(before, /e2e\.yml, mode log, list version 1 \(from Worker variables\)/);
   await save();
   assert.ok(!(await pageText()).includes('legacy-site'));
 });
