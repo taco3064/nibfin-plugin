@@ -261,3 +261,9 @@ test('files long text capped', async () => {
   const fenced = [...filedIssue().body.matchAll(/```text\n([^\n]*)\n```/g)].map((m) => Array.from(m[1] as string).length);
   deepEqual(fenced, [MAX_TEXT, MAX_TEXT]);
 });
+
+test('without SENTRY_API_TOKEN the variables\' integration files unverified', async () => {
+  equal((await send({ env: { ...env, SENTRY_API_TOKEN: undefined } })).response.status, 200);
+  ok(filedIssue().body.includes('Verification: not configured'));
+  deepEqual([filedIssue().labels, filedIssue().assignees], [['request', 'pause'], ['taco3064']]);
+});

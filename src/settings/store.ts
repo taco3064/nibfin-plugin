@@ -55,6 +55,7 @@ const repositoryKey = (id: number) => `repo:${id}`;
 type Command =
   | { command: 'get-repositories'; ids: number[] }
   | { command: 'put-section'; repositoryId: number; fullName: string; section: FunctionName; value: unknown }
+  | { command: 'delete-section'; repositoryId: number; section: FunctionName }
   | { command: 'put-mapping'; mapping: Mapping }
   | { command: 'delete-mapping'; function: FunctionName; sourceRepositoryId: number }
   | { command: 'put-link'; link: Link }
@@ -101,6 +102,8 @@ export class PlusInstallation {
         return this.getRepositories(command.ids);
       case 'put-section':
         return this.putSection(command);
+      case 'delete-section':
+        return this.deleteSection(command.repositoryId, command.section);
       case 'put-mapping':
         return this.putMapping(command.mapping);
       case 'delete-mapping':
@@ -149,6 +152,17 @@ export class PlusInstallation {
     const key = repositoryKey(repositoryId);
     const sections = { ...(await this.getOne<RepositoryEntry>(key))?.sections, [section]: value };
     await this.storage.put({ [key]: { fullName, sections } satisfies RepositoryEntry });
+    return null;
+  }
+
+  /** Deletes one section, and the repository's entry when no section is left. */
+  private async deleteSection(repositoryId: number, section: FunctionName) {
+    const key = repositoryKey(repositoryId);
+    const entry = await this.getOne<RepositoryEntry>(key);
+    if (!entry) return null;
+    const sections = Object.fromEntries(Object.entries(entry.sections).filter(([name]) => name !== section));
+    if (Object.keys(sections).length) await this.storage.put({ [key]: { ...entry, sections } satisfies RepositoryEntry });
+    else await this.remove([key]);
     return null;
   }
 
@@ -290,6 +304,9 @@ export const putSection = (
   section,
   value,
 });
+
+export const deleteSection = (installationId: number, store: Store, repositoryId: number, section: FunctionName) =>
+  send<null>(installationId, store, { command: 'delete-section', repositoryId, section });
 
 /** Writes the mapping and returns the one it replaced. */
 export const putMapping = (installationId: number, store: Store, mapping: Mapping) =>

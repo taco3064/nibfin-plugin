@@ -1,7 +1,8 @@
 /*
  * The same-admin rule: both repositories of a mapping have the App installed, and the same admin
  * set it. `checkMapping` applies it when a mapping is saved; `mappingActive`, or `sideActive` for each
- * side, before one is used.
+ * side, before one is used. `setterAdminToken` is the check of one repository, which also guards a
+ * Sentry connection.
  */
 import { githubRequest, installationTokenFor, type AppCredentials, type Failure } from '../github/app.ts';
 import type { Env } from '../index.ts';
@@ -55,18 +56,18 @@ export async function checkMapping(
 /** A token for the side whose setter is still its admin, `inactive`, or the call that failed. */
 export type SideCheck = { ok: true; token: string } | { ok: false; reason: 'inactive' } | Failure;
 
+type Setter = { id: number; login: string };
+
 /**
- * Checks one side of a mapping: whether its setter is still admin of that repository. `held` is a
- * token already issued for that side; without it one is issued, limited to that repository.
+ * Whether `setBy` is still admin of the repository. `held` is a token already issued for it;
+ * without it one is issued, limited to that repository.
  */
-export async function sideActive(
+async function adminCheck(
   credentials: AppCredentials,
-  mapping: Mapping,
-  side: 'source' | 'target',
+  { installationId, repositoryId, fullName }: RepositoryRef,
+  setBy: Setter,
   held?: string,
 ): Promise<SideCheck> {
-  const { installationId, repositoryId, fullName } = mapping[side];
-  const { setBy } = mapping;
   let token = held;
   if (token === undefined) {
     const issued = await installationTokenFor(credentials, installationId, [repositoryId]);
@@ -84,6 +85,32 @@ export async function sideActive(
   // The id rules out another account that has since taken the setter's login.
   if (data?.permission !== 'admin' || data.user?.id !== setBy.id) return { ok: false, reason: 'inactive' };
   return { ok: true, token };
+}
+
+/**
+ * Checks one side of a mapping: whether its setter is still admin of that repository. `held` is a
+ * token already issued for that side; without it one is issued, limited to that repository.
+ */
+export function sideActive(
+  credentials: AppCredentials,
+  mapping: Mapping,
+  side: 'source' | 'target',
+  held?: string,
+): Promise<SideCheck> {
+  return adminCheck(credentials, mapping[side], mapping.setBy, held);
+}
+
+/**
+ * A token limited to `side` while `setBy` is still its admin, or null. GitHub sends no event for a
+ * lost permission, so this is asked before acting on what the user set. Any failure gives null.
+ */
+export async function setterAdminToken(
+  credentials: AppCredentials,
+  side: RepositoryRef,
+  setBy: Setter,
+): Promise<string | null> {
+  const checked = await adminCheck(credentials, side, setBy);
+  return checked.ok ? checked.token : null;
 }
 
 /**

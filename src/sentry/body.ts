@@ -6,7 +6,7 @@
  */
 import { fence } from '../filing/index.ts';
 import type { SentryIssue } from './payload.ts';
-import type { Verification } from './verify.ts';
+import { NOT_CONFIGURED, type Verification } from './verify.ts';
 
 export const MAX_BODY = 60_000;
 export const TITLE_PREFIX = 'Website error: ';
@@ -21,6 +21,9 @@ export function marker(runId: string): string {
 }
 
 function verificationLine(v: Verification): string {
+  if (!v.verified && v.failed === NOT_CONFIGURED) {
+    return 'Verification: not configured for this connection; filed without checking against a deployed build';
+  }
   return v.verified ? 'Verification: verified' : `Verification: unverified — \`${v.failed.replace(/`/g, '\'')}\``;
 }
 
@@ -64,7 +67,7 @@ function forgeryNote(v: Verification): string[] {
   if (v.verified) return [];
   return [
     '',
-    'This error could not be verified against a deployed build. Event text can be forged through the public DSN, so this request waits for the Owner to remove `pause`.',
+    'This error could not be verified against a deployed build. Event text can be forged through the public DSN, so this request waits for a person to remove `pause`.',
   ];
 }
 
@@ -76,7 +79,7 @@ function capBody(s: string): string {
 export function issueText(issue: SentryIssue, v: Verification): string {
   return capBody(
     [
-      'A visitor hit an error on the documentation website, and Sentry recorded it as a new issue. Please investigate the cause and fix it.',
+      'A visitor hit an error on the website, and Sentry recorded it as a new issue. Please investigate the cause and fix it.',
       '',
       `Sentry: <${issue.permalink}>`,
       '',
