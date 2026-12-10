@@ -1,0 +1,35 @@
+# Settings
+
+This directory holds what Plus keeps for each App installation and the rules around it (Proposal R13.9 to R13.11). The routes are in `src/routes/` (`login.ts`, `settings.ts`, and the removal events in `github.ts`); sign-in and its cookies are in `src/session/`.
+
+- `store.ts` is the `PlusInstallation` Durable Object, one per installation, and the typed commands sent to it. A command addresses only the installation it is given; no code lists installations.
+- `index.ts` has `repositorySettings`: the saved sections of a repository, and for a section nothing was saved for, what the Worker's variables say about the operator's repositories (`legacySections`).
+- `mapping.ts` is the same-admin rule: `checkMapping` when a mapping is saved, `mappingActive` before a function acts on one.
+- `reach.ts` reads the installations and repositories the signed-in user reaches.
+- `removal.ts` deletes what an uninstall or a repository removal leaves behind.
+- `budget.ts` bounds the calls of one request.
+- `log.ts` writes the log lines.
+
+Only settings, mappings (the authorizations) and, in later functions, de-duplication records are stored. User tokens are never stored.
+
+## Keys
+
+| Key | In the object of | Value |
+|---|---|---|
+| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, sentry? } }` |
+| `mapping:<function>:<sourceRepositoryId>` | the source's installation | `function`, `source`, `target`, `setBy`, `setAt` |
+| `link:<targetRepositoryId>:<function>:<sourceInstallationId>:<sourceRepositoryId>` | the target's installation, when it differs from the source's | the source's ids |
+
+Keys use repository ids, so a rename keeps the setting.
+
+## Links are claims
+
+A link points back to a mapping so that removing the target can find it. It is written before the mapping, but it can outlive it: the mapping may have been deleted, or re-targeted while the old link's delete was lost. A removal therefore deletes a mapping elsewhere only while its stored target is still the one the link was written for, compared and deleted within one object call. A mapping that moved on is kept (`kept` in the log), and the stale link goes with the removal that read it.
+
+## Removal
+
+A removal first reads what it has to delete in other installations, then deletes it there, and deletes the installation's own data last. A mapping or link whose other half could not be deleted stays, so that redelivering the event continues from there. When an object call fails, or more than 40 other installations are involved, the webhook answers 500 and logs `installation-data-delete-failed` or `installation-data-delete-partial`.
+
+## Request budget
+
+A Workers Free invocation may make 50 subrequests. A page or save request makes at most 10 GitHub calls, each counted at four attempts, and 5 object calls: at most 45. A save sets two of the GitHub calls aside for the check after writing. A removal makes no GitHub call and at most 42 object calls. A list the budget cuts short grants nothing beyond what was read, and the page says so.

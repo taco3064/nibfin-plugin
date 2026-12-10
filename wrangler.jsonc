@@ -6,12 +6,22 @@
   // during setup is only seen live, with `wrangler tail`.
   "observability": { "enabled": false },
   // Not secrets. The GitHub webhook secret, App ID, App private key, Notion verification token,
-  // SENTRY_CLIENT_SECRET and SENTRY_API_TOKEN are set with `wrangler secret put` and must not be
+  // SENTRY_CLIENT_SECRET, SENTRY_API_TOKEN,
+  // GITHUB_APP_CLIENT_ID and GITHUB_APP_CLIENT_SECRET are set with `wrangler secret put` and must not be
   // listed here, or a deploy would replace them.
   // The class of the durable job that files an e2e run's requests. The deploy creates it from this
   // migration; no resource has to be made beforehand.
-  "durable_objects": { "bindings": [{ "name": "FILING_JOB", "class_name": "FilingJob" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FilingJob"] }],
+  // PlusInstallation holds one installation's settings, one object per installation.
+  "durable_objects": {
+    "bindings": [
+      { "name": "FILING_JOB", "class_name": "FilingJob" },
+      { "name": "INSTALLATIONS", "class_name": "PlusInstallation" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["FilingJob"] },
+    { "tag": "v2", "new_sqlite_classes": ["PlusInstallation"] }
+  ],
   "vars": {
     "RETEST_SOURCES": "taco3064/nibfin-core,taco3064/gh-nibfin,taco3064/nibfin-e2e",
     "RETEST_TARGET": "taco3064/nibfin-e2e",

@@ -3,7 +3,7 @@ import githubAppJwt from 'universal-github-app-jwt';
 const API = 'https://api.github.com';
 const USER_AGENT = 'nibfin-plus';
 /** One first attempt and three retries. */
-const ATTEMPTS = 4;
+export const ATTEMPTS = 4;
 /** The config read gets one retry only: it comes before the calls that send a retest. */
 const CONFIG_ATTEMPTS = 2;
 /**
@@ -13,7 +13,7 @@ const CONFIG_ATTEMPTS = 2;
  * calls answer in time this is far inside the limit; in an outage the work can be
  * cancelled before it writes its log line.
  */
-const ATTEMPT_TIMEOUT_MS = 2000;
+export const ATTEMPT_TIMEOUT_MS = 2000;
 
 export type AppCredentials = {
   GITHUB_APP_ID: string;
@@ -21,7 +21,7 @@ export type AppCredentials = {
   GITHUB_APP_PRIVATE_KEY: string;
 };
 
-export type Step = 'installation' | 'token' | 'config' | 'dispatch' | 'filing' | 'artifact';
+export type Step = 'installation' | 'token' | 'config' | 'dispatch' | 'filing' | 'artifact' | 'user' | 'oauth' | 'permission';
 
 /** Why a call was given up. It carries no response body or library message, so it is safe to log. */
 export type Failure = {
@@ -130,6 +130,39 @@ export async function installationToken(
     body: access
       ? { permissions: access.permissions }
       : { repositories: [repository.slice(repository.indexOf('/') + 1)] },
+  });
+  if (!granted.ok) return granted;
+  const token = (granted.data as { token?: unknown } | null)?.token;
+  if (typeof token !== 'string') {
+    return { ok: false, reason: 'github-api-failed', step: 'token', status: granted.status };
+  }
+  return { ok: true, data: token, status: granted.status };
+}
+
+/**
+ * Gets a token of the installation `installationId`, limited to the repositories named by id and,
+ * when given, to `permissions`. Without a repository id nothing is requested, since GitHub would
+ * then not limit the token.
+ */
+export async function installationTokenFor(
+  env: AppCredentials,
+  installationId: number,
+  repositoryIds: number[],
+  permissions?: Record<string, 'read' | 'write'>,
+): Promise<Result<string>> {
+  if (!repositoryIds.length) return { ok: false, reason: 'github-api-failed', step: 'token', status: null };
+  let jwt: string;
+  try {
+    jwt = await appJwt(env);
+  } catch {
+    return { ok: false, reason: 'app-key-invalid', step: null, status: null };
+  }
+  const granted = await githubRequest({
+    step: 'token',
+    method: 'POST',
+    path: `/app/installations/${installationId}/access_tokens`,
+    bearer: jwt,
+    body: { repository_ids: repositoryIds, permissions },
   });
   if (!granted.ok) return granted;
   const token = (granted.data as { token?: unknown } | null)?.token;

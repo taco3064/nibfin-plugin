@@ -8,6 +8,28 @@ The Worker serves:
 - `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. It asks `RETEST_TARGET` to retest what a repository listed in `RETEST_SOURCES` delivered, as described below. When a run of `.github/workflows/e2e.yml` in `FILING_REPOSITORY` completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and hands the run to a durable filing job, which files the requests the run decided on, as described below. The webhook itself makes no GitHub call. Other signed events are ignored. A GitHub call that still fails after 3 retries (1 retry for reading `.nibfin.json`) is logged with a fixed reason and the status, and the event is dropped.
 - `POST /notion`: the Notion webhook for the Nibfin Proposal page. While `NOTION_VERIFICATION_TOKEN` is unset, only Notion's verification request is accepted, and its token is logged. Afterwards a request whose `X-Notion-Signature` does not match its body gets 401, and one without the expected fields gets 400. A `page.content_updated` or `page.properties_updated` event of the page in `NOTION_PAGE_ID` is answered with 200 and then opens or updates the single open "Proposal updated" `request` in `PROPOSAL_REPOSITORY` (see `src/proposal/README.md`). Other signed events are ignored. Because the event is acknowledged before the work, Notion does not send it again: an event whose GitHub calls still fail after 3 retries, or whose work is cut short, is dropped and not redelivered, with a log line for a failure the Worker can report (Proposal R13.7). The App needs read and write access to Issues on its installation in `PROPOSAL_REPOSITORY`.
 - `POST /sentry`: the webhook of a Sentry internal integration. A request whose `Sentry-Hook-Signature` does not match its body gets 401. For a `created` or `unresolved` `issue` event of the `SENTRY_PROJECT_SLUG` project, the Worker answers 200 and then files the `request` `Website error: <shortId>` in `SENTRY_TARGET`, or comments on the open one with that title. The request is always assigned to `taco3064`. One that cannot be verified against a deployed build also gets `pause`, and new requests are capped at 5 per UTC day. Other signed events are ignored. A GitHub call that still fails after 3 retries is logged with a fixed reason and the status, and the event is dropped. See [`src/sentry/`](src/sentry/README.md).
+- `GET /login`, `GET /login/callback` and `POST /logout`: sign-in with GitHub through the App's user authorization, and sign-out.
+- `GET /settings`, `POST /settings/mapping` and `POST /settings/mapping/delete`: the settings page and its forms, as described below.
+
+## Per-installation settings
+
+Anyone can install the App. Each installation has its own settings and data, which are read and written only under that installation. Nothing is placed in users' repositories.
+
+- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function; each function adds its own form later.
+- A mapping from a source to a target repository can be saved only by a user who is admin of both, with Plus installed on both. It records who saved it. It takes effect when its function moves onto stored settings; a function does not act on a mapping whose setter has since lost admin permission.
+- The variables below are the operator's settings until settings are saved on the page. Today's four functions still read the variables.
+- Sessions last at most an hour and live in an encrypted `HttpOnly` cookie. No user token is stored.
+- Uninstalling the App deletes the installation's settings and mappings, and the mappings elsewhere that name its repositories. Removing a repository from an installation does the same for that repository. If a removal fails, or involves more than 40 other installations, the webhook answers 500 and logs it: **redeliver it from the App's settings** until it succeeds, since GitHub does not send it again on its own.
+
+The key layout and the limits are in [src/settings/README.md](src/settings/README.md).
+
+For the page, set these in the App's settings:
+
+- Callback URL: `https://<worker>/login/callback`.
+- Keep user access tokens expiring. "Request user authorization (OAuth) during installation" is not needed.
+- A client secret. Set it and the client id as the secrets `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` with `wrangler secret put`. While either is missing, the sign-in and settings routes answer 503 and the other routes are unaffected.
+
+The `installation` and `installation_repositories` events reach every GitHub App without a subscription.
 
 ## Retesting a source repository's delivery
 
@@ -64,6 +86,8 @@ The GitHub App needs read access to Actions, write access to Issues, and a subsc
 | `GITHUB_WEBHOOK_SECRET` | secret | The App's webhook secret. |
 | `GITHUB_APP_ID` | secret | The App ID. |
 | `GITHUB_APP_PRIVATE_KEY` | secret | The App private key, in PKCS#8 form. |
+| `GITHUB_APP_CLIENT_ID` | secret | The App's client id, for sign-in. |
+| `GITHUB_APP_CLIENT_SECRET` | secret | The App's client secret. It also derives the cookie keys. |
 
 In `SENTRY_TARGET`, the App needs Issues read and write to file, and Actions read and Contents read to verify; without the last two, every request is unverified. `taco3064` must be assignable there. The Sentry integration's webhook URL is `https://<worker>/sentry`.
 
