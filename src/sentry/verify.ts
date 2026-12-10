@@ -1,16 +1,19 @@
 /*
  * Decides whether a Sentry error came from a build the target repository deployed: the latest
- * event's release is a main commit with a green Website push run, and every in-app frame resolved
- * through the source maps to a `dashboard/src/` file that exists at that commit. Anything else,
- * including a missing token or an API error, is unverified; `verify` never throws. Ported from
+ * event's release is a main commit with a green push run of the deploy workflow, and every in-app
+ * frame resolved through the source maps to a file of the source directory that exists at that
+ * commit. Anything else, including a missing configuration or an API error, is unverified;
+ * `verify` never throws. Ported from
  * `dashboard/src/sentry-relay/file/verify.ts` of taco3064/gh-nibfin at commit
  * e8f3ed12a4f44f4963d2e8de210b39b9606621cb.
  */
 import type { FilingClient } from '../filing/index.ts';
 import { isRecord, type SentryIssue } from './payload.ts';
 import { sentryGet } from './api.ts';
+import type { Region, VerificationFields } from './connection.ts';
 
-export const SENTRY_ORG = 'na-43k';
+/** The `failed` of an error that could not be checked because nothing says how to. */
+export const NOT_CONFIGURED = 'not configured';
 export const MAX_FRAMES = 50;
 
 export type Frame = {
@@ -23,26 +26,44 @@ export type Verification =
   | { verified: true; release: string; frames: Frame[] }
   | { verified: false; release?: string; failed: string };
 
+export type VerifyConfig = VerificationFields & {
+  /** Reads the Sentry issue's latest event. */
+  token: string;
+  organization: string;
+  region: Region;
+};
+
+/**
+ * What the Worker's variables do not say about the operator's website, which is checked with
+ * `SENTRY_API_TOKEN` until the operator saves a connection on the settings page.
+ */
+export const LEGACY_VERIFICATION = {
+  organization: 'na-43k',
+  region: 'de',
+  workflow: 'website.yml',
+  sourceDir: 'dashboard/src',
+  siteBase: 'gh-nibfin',
+} as const;
+
 export type VerifyDeps = {
   /** The `owner/repo` that deploys the website. */
   repository: string;
   github: FilingClient;
-  /** `SENTRY_API_TOKEN`; without it nothing can be verified. */
-  sentryToken?: string;
+  /** Without it nothing can be verified. */
+  config?: VerifyConfig;
 };
 
 const SHA = /^[0-9a-f]{40}$/;
-const REPO_PATH = /^dashboard\/src\/[A-Za-z0-9._@/-]+$/;
-// The website is served under this Pages base path.
-const SITE_BASE = 'gh-nibfin/';
+const REPO_PATH = /^[A-Za-z0-9._@/-]+$/;
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 /**
  * Maps a resolved frame filename to a repository path, or null. How Sentry shows a frame resolved
- * through Debug-ID source maps is not documented, so the accepted forms live here alone.
+ * through Debug-ID source maps is not documented, so the accepted forms live here alone. A path
+ * may start at the source directory's last segment, and may carry the site's base path.
  */
-export function normalizePath(name: string): string | null {
+export function normalizePath(name: string, { sourceDir, siteBase }: Omit<VerificationFields, 'workflow'>): string | null {
   let p = name.trim();
   if (/^https?:\/\//i.test(p)) return null;
   p = p.replace(/^(webpack|app):\/\/[^/]*\//, '').replace(/^(webpack|app):\/\//, '');
@@ -50,11 +71,13 @@ export function normalizePath(name: string): string | null {
   for (;;) {
     const before = p;
     p = p.replace(/^\.\.?\//, '');
-    if (p.startsWith(SITE_BASE)) p = p.slice(SITE_BASE.length);
+    if (siteBase && p.startsWith(`${siteBase}/`)) p = p.slice(siteBase.length + 1);
     if (p === before) break;
   }
-  if (p.startsWith('src/')) p = 'dashboard/' + p;
-  if (!REPO_PATH.test(p)) return null;
+  const inside = `${sourceDir}/`;
+  const last = sourceDir.slice(sourceDir.lastIndexOf('/') + 1);
+  if (!p.startsWith(inside) && p.startsWith(`${last}/`)) p = sourceDir.slice(0, -last.length) + p;
+  if (!p.startsWith(inside) || !REPO_PATH.test(p)) return null;
   if (p.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')) return null;
   return p;
 }
@@ -95,11 +118,12 @@ function frameName(f: Record<string, unknown>): string | undefined {
 
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 
-async function check(issue: SentryIssue, { repository, github, sentryToken }: VerifyDeps): Promise<Verification> {
-  if (!sentryToken) return fail('sentry token: not set');
+async function check(issue: SentryIssue, { repository, github, config }: VerifyDeps): Promise<Verification> {
+  if (!config) return fail(NOT_CONFIGURED);
+  const { token, region, organization, workflow, sourceDir } = config;
   let event: unknown;
   try {
-    event = await sentryGet(sentryToken, `organizations/${SENTRY_ORG}/issues/${issue.id}/events/latest/`);
+    event = await sentryGet(token, region, `organizations/${organization}/issues/${issue.id}/events/latest/`);
   } catch (error) {
     return fail((error as Error).message);
   }
@@ -112,7 +136,7 @@ async function check(issue: SentryIssue, { repository, github, sentryToken }: Ve
 
   const runs = (await github.rest(
     'GET',
-    `/repos/${repository}/actions/workflows/website.yml/runs?head_sha=${sha}&branch=main&event=push&status=success&per_page=1`,
+    `/repos/${repository}/actions/workflows/${workflow}/runs?head_sha=${sha}&branch=main&event=push&status=success&per_page=1`,
   )).data;
   if (!isRecord(runs) || typeof runs.total_count !== 'number' || runs.total_count < 1) {
     return fail('release: no successful Website run on main', sha);
@@ -132,8 +156,8 @@ async function check(issue: SentryIssue, { repository, github, sentryToken }: Ve
   for (const [i, { frame, raw }] of frames.entries()) {
     const name = frameName(frame);
     const rawName = raw ? frameName(raw) : undefined;
-    const path = name === undefined || name === rawName ? null : normalizePath(name);
-    if (path === null || !positive(frame.lineNo)) return fail(`frames: ${i} not resolved to dashboard/src/`, sha);
+    const path = name === undefined || name === rawName ? null : normalizePath(name, config);
+    if (path === null || !positive(frame.lineNo)) return fail(`frames: ${i} not resolved to ${sourceDir}/`, sha);
     resolved.push({ path, line: frame.lineNo, ...(positive(frame.colNo) ? { column: frame.colNo } : {}) });
   }
 

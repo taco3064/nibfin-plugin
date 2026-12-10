@@ -7,7 +7,8 @@ import { beforeEach, mock, test } from 'node:test';
 
 import { filingClient } from '../../src/filing/index.ts';
 import { marker } from '../../src/sentry/body.ts';
-import { DAILY_CAP, fileSentryIssue, type Delivery } from '../../src/sentry/file.ts';
+import { ASSIGNEE, DAILY_CAP, fileSentryIssue, type Delivery } from '../../src/sentry/file.ts';
+import { LEGACY_VERIFICATION } from '../../src/sentry/verify.ts';
 import type { FakeIssue } from '../filing/fake.ts';
 import {
   FakeSite,
@@ -37,7 +38,8 @@ const deliver = (overrides: Partial<Delivery> = {}) =>
   fileSentryIssue({
     client: filingClient(INSTALLATION_TOKEN),
     target: REPO,
-    sentryToken: SENTRY_TOKEN,
+    assignee: ASSIGNEE,
+    verification: { ...LEGACY_VERIFICATION, token: SENTRY_TOKEN },
     requestId: RUN,
     receivedAt: NOW,
     issue: sentryIssue(),
@@ -71,18 +73,19 @@ test('files an unverified request with pause and names the failed check', async 
   const i = issueAt(0);
   deepEqual(i.labels, ['request', 'pause']);
   ok(i.body.includes('Verification: unverified — `frames: 0 not resolved to dashboard/src/`'));
-  ok(i.body.includes('waits for the Owner to remove `pause`'));
+  ok(i.body.includes('waits for a person to remove `pause`'));
   ok(i.body.includes('- Release: aaaa'));
   ok(!i.body.includes('Frames:'));
 });
 
-test('files unverified with pause when the Sentry token is missing or Sentry fails', async () => {
-  for (const [sentryToken, status] of [[undefined, 200], [SENTRY_TOKEN, 500]] as const) {
+test('files unverified with pause when verification is not configured or Sentry fails', async () => {
+  const config = { ...LEGACY_VERIFICATION, token: SENTRY_TOKEN };
+  for (const [verification, status] of [[undefined, 200], [config, 500]] as const) {
     mock.restoreAll();
     site = new FakeSite();
     site.sentryStatus = status;
     site.install();
-    equal((await deliver({ sentryToken })).decision, 'created');
+    equal((await deliver({ verification })).decision, 'created');
     deepEqual(issueAt(0).labels, ['request', 'pause']);
     ok(issueAt(0).body.includes('- Release: unknown'));
   }
@@ -235,10 +238,10 @@ test('an unverified comment neither adds nor expects pause', async () => {
   deepEqual([o.decision, o.verified, open.labels], ['commented', false, ['request']]);
 });
 
-test('assigns taco3064 whoever owns the target repository', async () => {
+test('assigns the delivery\'s assignee', async () => {
   const target = 'someone/site';
-  equal((await deliver({ target })).decision, 'created');
-  deepEqual(issueAt(0, target).assignees, ['taco3064']);
+  equal((await deliver({ target, assignee: 'someone' })).decision, 'created');
+  deepEqual(issueAt(0, target).assignees, ['someone']);
 });
 
 test('a redelivery with the same id within the margin writes nothing', async () => {

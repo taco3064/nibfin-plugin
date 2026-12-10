@@ -6,7 +6,7 @@ import { deepEqual, equal, ok } from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
 import { filingClient } from '../../src/filing/index.ts';
-import { normalizePath, verify, type Verification } from '../../src/sentry/verify.ts';
+import { LEGACY_VERIFICATION, normalizePath, verify, type Verification } from '../../src/sentry/verify.ts';
 import { ANSWER_DETAIL, frame, FakeSite, REPO, SENTRY, SENTRY_TOKEN, SHA, sentryEvent, sentryIssue } from './fake.ts';
 
 let site: FakeSite;
@@ -17,8 +17,8 @@ beforeEach(() => {
   site.install();
 });
 
-const run = (sentryToken: string | undefined = SENTRY_TOKEN) =>
-  verify(sentryIssue(), { repository: REPO, github: filingClient('gh'), sentryToken });
+const run = () =>
+  verify(sentryIssue(), { repository: REPO, github: filingClient('gh'), config: { ...LEGACY_VERIFICATION, token: SENTRY_TOKEN } });
 const failure = (v: Verification) => (v.verified ? '' : v.failed);
 const sentryCalls = () => site.requests.filter((r) => r.url.startsWith(SENTRY));
 
@@ -33,7 +33,7 @@ test('normalizePath maps the accepted forms to repository paths', () => {
     ['~/gh-nibfin/src/lib/format.ts', 'dashboard/src/lib/format.ts'],
     ['dashboard/src/lib/format.ts', 'dashboard/src/lib/format.ts'],
   ];
-  for (const [input, want] of cases) equal(normalizePath(input), want, input);
+  for (const [input, want] of cases) equal(normalizePath(input, LEGACY_VERIFICATION), want, input);
 });
 
 test('normalizePath rejects everything else', () => {
@@ -47,7 +47,7 @@ test('normalizePath rejects everything else', () => {
     'dashboard/internal/x.go',
     '',
   ];
-  for (const input of cases) equal(normalizePath(input), null, input);
+  for (const input of cases) equal(normalizePath(input, LEGACY_VERIFICATION), null, input);
 });
 
 test('verifies a release with a green run and resolved frames', async () => {
@@ -121,10 +121,10 @@ test('is unverified with a tree answer that has no list', async () => {
   equal(failure(await run()), 'frames: unexpected tree answer');
 });
 
-test('is unverified without a Sentry token and calls nothing', async () => {
+test('is unverified without a configuration and calls nothing', async () => {
   deepEqual(await verify(sentryIssue(), { repository: REPO, github: filingClient('gh') }), {
     verified: false,
-    failed: 'sentry token: not set',
+    failed: 'not configured',
     release: undefined,
   });
   equal(site.requests.length, 0);
@@ -153,4 +153,20 @@ test('turns a GitHub failure into unverified instead of throwing', async () => {
   const v = await run();
   equal(v.verified, false);
   equal(failure(v), `check failed: GitHub GET /repos/${REPO}/git/trees/${SHA}?recursive=1 returned 404`);
+});
+
+test('maps frame paths for another source directory, with or without a site base', () => {
+  const nested = { sourceDir: 'apps/web/lib', siteBase: 'docs' };
+  const cases: [string, string | null][] = [
+    ['app:///docs/lib/a.ts', 'apps/web/lib/a.ts'],
+    ['apps/web/lib/a.ts', 'apps/web/lib/a.ts'],
+    ['../../lib/a.ts', 'apps/web/lib/a.ts'],
+    ['dashboard/src/a.ts', null],
+    ['gh-nibfin/lib/a.ts', null],
+  ];
+  for (const [input, want] of cases) equal(normalizePath(input, nested), want, input);
+  equal(normalizePath('src/a.ts', { sourceDir: 'src' }), 'src/a.ts');
+  equal(normalizePath('docs/src/a.ts', { sourceDir: 'src' }), null);
+  // A directory whose first and last segments match is not prefixed twice.
+  equal(normalizePath('a/a/x.ts', { sourceDir: 'a/a' }), 'a/a/x.ts');
 });

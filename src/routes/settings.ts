@@ -1,10 +1,11 @@
 /*
- * The settings page and the routes that save and delete a mapping. What the user may see and change
+ * The settings page and the routes that save and delete a mapping or a Sentry connection. What the user may see and change
  * is read live with the user's own token on every request; ids the browser sends are never trusted
  * without that check.
  */
 import { installationTokenFor, type AppCredentials, type Failure } from '../github/app.ts';
 import type { Env } from '../index.ts';
+import { parseConnection, REGIONS, type SentryConnection } from '../sentry/connection.ts';
 import { openSession, readCookie, SESSION_COOKIE, type Session } from '../session/cookie.ts';
 import { Budget } from '../settings/budget.ts';
 import { repositorySettings, type RepositorySettings } from '../settings/index.ts';
@@ -13,14 +14,17 @@ import { adminRepository, checkMapping, type Refusal } from '../settings/mapping
 import { installationRepositories, userInstallations } from '../settings/reach.ts';
 import {
   deleteMapping,
+  deleteSection,
   drop,
   FUNCTIONS,
   linkKey,
   putLink,
   putMapping,
+  putSection,
   type FunctionName,
   type Mapping,
   type ObjectNamespace,
+  type RepositoryRef,
   type Store,
 } from '../settings/store.ts';
 import { client, html, message, page, redirect, sameOrigin, type Html } from './page.ts';
@@ -80,8 +84,8 @@ function mappingRow(mapping: Mapping): Html {
 <button>Delete mapping</button></form></li>`;
 }
 
-/** The functions that do not act on saved mappings yet; retest has its own form. */
-const NOT_MOVED = FUNCTIONS.filter((name) => name !== 'retest');
+/** The functions without a form of their own, whose mappings the general form saves. */
+const NOT_MOVED = FUNCTIONS.filter((name) => name !== 'retest' && name !== 'sentry');
 
 /** Where a repository's verification notice goes, with the form that saves its mapping. */
 function retestBlock(installation: number, { id, sections, mappings }: RepositorySettings): Html {
@@ -100,17 +104,61 @@ function retestBlock(installation: number, { id, sections, mappings }: Repositor
 <p>The target gets a dispatch when this repository's verification passes, or, if it has no verification line, when a delivered Issue closes. A saved mapping replaces the Worker variables for this repository. Deleting it stops the notice, except for a repository named in <code>RETEST_SOURCES</code>, which then falls back to the variables.</p>`;
 }
 
-function repositoryBlock(installation: number, repository: RepositorySettings): Html {
-  const { fullName, sections, mappings } = repository;
-  const blocks = NOT_MOVED.map((name) => {
+/** A saved connection without its secrets, which are only named as set or not. */
+function connectionDetails(connection: SentryConnection, installation: number, repository: number): Html {
+  const { organization, region, projectSlug, apiToken, verification, setBy, setAt } = connection;
+  const checked = verification
+    ? `workflow ${verification.workflow}, source directory ${verification.sourceDir}, site base ${verification.siteBase ?? 'none'}`
+    : 'not set';
+  return html`<ul><li>Organization: ${organization}</li><li>Region: ${region}</li><li>Project: ${projectSlug}</li>
+<li>Client secret: set</li><li>API token: ${apiToken ? 'set' : 'not set'}</li><li>Verification: ${checked}</li>
+<li>Set by ${setBy.login} at ${setAt}</li></ul>
+<form method="post" action="/settings/sentry/delete">
+<input type="hidden" name="installation" value="${installation}">
+<input type="hidden" name="repository" value="${repository}">
+<button>Disconnect Sentry</button></form>`;
+}
+
+/** The form is always blank: what is saved replaces the whole connection. */
+function connectionForm(installation: number, repository: number): Html {
+  return html`<form method="post" action="/settings/sentry">
+<input type="hidden" name="installation" value="${installation}">
+<input type="hidden" name="repository" value="${repository}">
+<p><label>Organization slug <input name="organization" required></label>
+<label>Region <select name="region">${REGIONS.map((region) => html`<option value="${region}">${region}</option>`)}</select></label>
+<label>Project slug <input name="project" required></label></p>
+<p><label>Client secret <input type="password" name="clientSecret" autocomplete="off" required></label>
+<label>API token (optional) <input type="password" name="apiToken" autocomplete="off"></label></p>
+<p>Verification (optional): <label>Deploy workflow file <input name="workflow" placeholder="deploy.yml"></label>
+<label>Source directory <input name="sourceDir" placeholder="src"></label>
+<label>Site base <input name="siteBase"></label></p>
+<button>Connect Sentry</button></form>`;
+}
+
+type Place = { origin: string; installation: number };
+
+function sentryBlock(section: RepositorySettings['sections']['sentry'], repository: number, place: Place): Html {
+  const { origin, installation } = place;
+  const webhook = `${origin}/sentry?installation=${installation}&repository=${repository}`;
+  let state = html`<p>Not set.</p>`;
+  if (section?.source === 'stored') state = connectionDetails(section.value as SentryConnection, installation, repository);
+  else if (section) state = html`<p><code>${JSON.stringify(section.value)}</code> (from Worker variables)</p>`;
+  return html`<h4>${TITLES.sentry}</h4>${state}<p>Webhook URL to enter in Sentry: <code>${webhook}</code></p>
+${connectionForm(installation, repository)}`;
+}
+
+function repositoryBlock(repository: RepositorySettings, place: Place): Html {
+  const { id, fullName, sections, mappings } = repository;
+  const blocks = FUNCTIONS.filter((name) => name !== 'retest').map((name) => {
     const section = sections[name];
+    if (name === 'sentry') return sentryBlock(section, id, place);
     if (!section) return html`<h4>${TITLES[name]}</h4><p>Not set.</p>`;
     const from = section.source === 'stored' ? 'saved' : 'from Worker variables';
     return html`<h4>${TITLES[name]}</h4><p><code>${JSON.stringify(section.value)}</code> (${from})</p>`;
   });
   const others = mappings.filter((mapping) => mapping.function !== 'retest');
   const rows = others.length ? html`<h4>Mappings</h4><ul>${others.map(mappingRow)}</ul>` : '';
-  return html`<section><h3>${fullName}</h3>${retestBlock(installation, repository)}${blocks}${rows}</section>`;
+  return html`<section><h3>${fullName}</h3>${retestBlock(place.installation, repository)}${blocks}${rows}</section>`;
 }
 
 function mappingForm(installation: number, repositories: RepositorySettings[]): Html {
@@ -158,9 +206,10 @@ export async function settings(request: Request, env: Env): Promise<Response> {
     }
   }
   const others = repositories.items.filter((repository) => !repository.admin);
+  const { origin } = new URL(request.url);
   return page(200, html`<h1>${installation.login}</h1><p><a href="/settings">All installations</a></p>
 ${repositories.truncated ? CUT_SHORT : ''}
-${known.map((repository) => repositoryBlock(installation.id, repository))}
+${known.map((repository) => repositoryBlock(repository, { origin, installation: installation.id }))}
 ${known.length ? mappingForm(installation.id, known) : ''}
 ${others.length ? html`<h3>Without admin permission</h3><ul>${others.map((item) => html`<li>${item.fullName}</li>`)}</ul>` : ''}`);
 }
@@ -283,5 +332,92 @@ export async function removeMapping(request: Request, env: Env): Promise<Respons
     return storeFailed(installation);
   }
   log('mapping-deleted', { installation, repositories: [source] });
+  return redirect(`/settings?installation=${installation}`);
+}
+
+type ConnectionChange = Visit & { form: URLSearchParams; installation: number; repository: number };
+
+/** The checks a connection change starts with, as `change` makes them for a mapping. */
+async function connectionChange(request: Request, env: Env): Promise<ConnectionChange | Response> {
+  const context = await open(request, env);
+  if (context instanceof Response) return context;
+  if (!context || !sameOrigin(request)) return message(403, 'Sign in and send the form from this site.');
+  const form = new URLSearchParams(await request.text());
+  const installation = positive(form.get('installation'));
+  const repository = positive(form.get('repository'));
+  if (!installation || !repository) return message(400, 'The form is incomplete.');
+  return { ...context, form, installation, repository };
+}
+
+/** The repository, read live with the user's token, if the user is its admin; or the refusal. */
+async function connectionTarget(input: ConnectionChange, budget: Budget): Promise<RepositoryRef | Response> {
+  const { session, installation, repository } = input;
+  const refuse = (text: string) => {
+    log('sentry-connection-refused', { installation });
+    return message(403, text);
+  };
+  const notInstalled = 'Plus is not installed on the repository, or you cannot reach it.';
+  const installations = await userInstallations(session.token, budget);
+  if (!installations.ok) return githubFailed(installations);
+  if (!installations.items.some((item) => item.id === installation)) return refuse(notInstalled);
+  const checked = await adminRepository(session.token, budget, installation, (item) => item.id === repository);
+  if (checked.ok) return checked.repository;
+  if (!('refusal' in checked)) return githubFailed(checked);
+  return refuse(checked.refusal === 'not-admin' ? 'You need admin permission on the repository.' : notInstalled);
+}
+
+export async function saveConnection(request: Request, env: Env): Promise<Response> {
+  const input = await connectionChange(request, env);
+  if (input instanceof Response) return input;
+  const { session, objects, form, installation, repository } = input;
+  const parsed = parseConnection(form);
+  if (!parsed.ok) return message(400, parsed.problem);
+  const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY } = env;
+  if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY) {
+    log('app-config-missing');
+    return new Response('not configured', { status: 503 });
+  }
+
+  const budget = new Budget();
+  // The token of the re-check is set aside before the lists draw on the budget.
+  budget.takeGithub();
+  const target = await connectionTarget(input, budget);
+  if (target instanceof Response) return target;
+
+  const connection: SentryConnection = {
+    ...parsed.value,
+    setBy: { id: session.userId, login: session.login },
+    setAt: new Date().toISOString(),
+  };
+  const store = { objects, budget };
+  try {
+    await putSection(installation, store, { id: repository, fullName: target.fullName }, 'sentry', connection);
+    // A removal may have run between the check and the write; no token is issued for what left.
+    const token = await installationTokenFor({ GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY }, installation, [repository]);
+    if (!token.ok) {
+      await deleteSection(installation, store, repository, 'sentry');
+      log('sentry-connection-undone', { installation, step: token.step, status: token.status });
+      return message(409, 'The repository was removed while saving; nothing was saved.');
+    }
+  } catch {
+    return storeFailed(installation);
+  }
+  log('sentry-connection-saved', { installation, repositories: [repository] });
+  return redirect(`/settings?installation=${installation}`);
+}
+
+export async function removeConnection(request: Request, env: Env): Promise<Response> {
+  const input = await connectionChange(request, env);
+  if (input instanceof Response) return input;
+  const { objects, installation, repository } = input;
+  const budget = new Budget();
+  const target = await connectionTarget(input, budget);
+  if (target instanceof Response) return target;
+  try {
+    await deleteSection(installation, { objects, budget }, repository, 'sentry');
+  } catch {
+    return storeFailed(installation);
+  }
+  log('sentry-connection-deleted', { installation, repositories: [repository] });
   return redirect(`/settings?installation=${installation}`);
 }

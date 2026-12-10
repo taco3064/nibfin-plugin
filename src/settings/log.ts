@@ -10,6 +10,10 @@ type Reason =
   | 'mapping-undone'
   | 'mapping-deleted'
   | 'old-link-left'
+  | 'sentry-connection-saved'
+  | 'sentry-connection-refused'
+  | 'sentry-connection-undone'
+  | 'sentry-connection-deleted'
   | 'installation-data-deleted'
   | 'installation-data-delete-failed'
   | 'installation-data-delete-partial';

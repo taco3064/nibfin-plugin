@@ -5,7 +5,7 @@ import { health } from './routes/health.ts';
 import { callback, login, logout } from './routes/login.ts';
 import { notion } from './routes/notion.ts';
 import { sentry } from './routes/sentry.ts';
-import { removeMapping, saveMapping, settings } from './routes/settings.ts';
+import { removeConnection, removeMapping, saveConnection, saveMapping, settings } from './routes/settings.ts';
 import type { ObjectNamespace } from './settings/store.ts';
 
 /** The Durable Object namespace of the filing jobs, as far as the handlers use it. */
@@ -74,6 +74,8 @@ const routes = new Map<string, Handler>([
   ['GET /settings', settings],
   ['POST /settings/mapping', saveMapping],
   ['POST /settings/mapping/delete', removeMapping],
+  ['POST /settings/sentry', saveConnection],
+  ['POST /settings/sentry/delete', removeConnection],
 ]);
 
 export default {
