@@ -47,7 +47,7 @@ test('the page lists the installations the user reaches, with security headers',
 });
 
 test('an installation page reads its admin repositories with one object call', async () => {
-  await putSection(1, objects.store(), { id: 10, fullName: 'Acme/one' }, 'retest', { target: '<b>' });
+  await putSection(1, objects.store(), { id: 10, fullName: 'Acme/one' }, 'filing', { mode: '<b>' });
   await putSection(1, objects.store(), { id: 12, fullName: 'Acme/readonly' }, 'retest', 'hidden-value');
   await save();
   env.SENTRY_TARGET = 'acme/two';
@@ -63,6 +63,33 @@ test('an installation page reads its admin repositories with one object call', a
   assert.match(text, /Not set/);
   assert.match(text, /Without admin permission<\/h3><ul><li>Acme\/readonly<\/li>/);
   assert.ok(!text.includes('hidden-value'));
+});
+
+test('each admin repository shows where its notice goes, with a form to map it', async () => {
+  await save();
+  env.RETEST_SOURCES = 'acme/one, acme/two';
+  env.RETEST_TARGET = 'beta/<listed>';
+  const text = await (await send(env, '/settings?installation=1')).text();
+  const [one = '', two = ''] = text.split('<section>').slice(1);
+  assert.match(one, /beta\/one, set by alice/);
+  assert.ok(!one.includes('listed') && !one.includes('<h4>Mappings</h4>'));
+  assert.match(two, /beta\/&lt;listed&gt; \(from Worker variables\)/);
+  for (const [block, id] of [[one, 10], [two, 11]] as const) {
+    assert.ok(block.includes('name="function" value="retest"'));
+    assert.ok(block.includes(`name="source" value="${id}"`));
+  }
+  assert.ok(!text.includes('<option value="retest">'));
+  assert.ok(text.includes('<option value="filing">'));
+
+  env.RETEST_SOURCES = undefined;
+  const unset = await (await send(env, '/settings?installation=1')).text();
+  assert.match(unset, /retest<\/h4><p>Not set\./);
+});
+
+test('mappings of the other functions are listed apart from retest', async () => {
+  await save({ function: 'sentry' });
+  const text = await (await send(env, '/settings?installation=1')).text();
+  assert.match(text, /<h4>Mappings<\/h4><ul><li>Error filing \/ Sentry: beta\/one/);
 });
 
 test('a user without admin sees names only, and nothing is read', async () => {

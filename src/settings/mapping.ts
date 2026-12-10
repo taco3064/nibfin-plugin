@@ -1,8 +1,9 @@
 /*
  * The same-admin rule: both repositories of a mapping have the App installed, and the same admin
- * set it. `checkMapping` applies it when a mapping is saved; `mappingActive` before one is used.
+ * set it. `checkMapping` applies it when a mapping is saved; `mappingActive`, or `sideActive` for each
+ * side, before one is used.
  */
-import { githubRequest, installationTokenFor, type Failure } from '../github/app.ts';
+import { githubRequest, installationTokenFor, type AppCredentials, type Failure } from '../github/app.ts';
 import type { Env } from '../index.ts';
 import type { Budget } from './budget.ts';
 import { installationRepositories, userInstallations, type Repository } from './reach.ts';
@@ -51,31 +52,50 @@ export async function checkMapping(
   return { ok: true, source: from.repository, target: to.repository };
 }
 
+/** A token for the side whose setter is still its admin, `inactive`, or the call that failed. */
+export type SideCheck = { ok: true; token: string } | { ok: false; reason: 'inactive' } | Failure;
+
+/**
+ * Checks one side of a mapping: whether its setter is still admin of that repository. `held` is a
+ * token already issued for that side; without it one is issued, limited to that repository.
+ */
+export async function sideActive(
+  credentials: AppCredentials,
+  mapping: Mapping,
+  side: 'source' | 'target',
+  held?: string,
+): Promise<SideCheck> {
+  const { installationId, repositoryId, fullName } = mapping[side];
+  const { setBy } = mapping;
+  let token = held;
+  if (token === undefined) {
+    const issued = await installationTokenFor(credentials, installationId, [repositoryId]);
+    if (!issued.ok) return issued;
+    token = issued.data;
+  }
+  const answer = await githubRequest({
+    step: 'permission',
+    method: 'GET',
+    path: `/repos/${fullName}/collaborators/${encodeURIComponent(setBy.login)}/permission`,
+    bearer: token,
+  });
+  if (!answer.ok) return answer;
+  const data = answer.data as { permission?: unknown; user?: { id?: unknown } | null } | null;
+  // The id rules out another account that has since taken the setter's login.
+  if (data?.permission !== 'admin' || data.user?.id !== setBy.id) return { ok: false, reason: 'inactive' };
+  return { ok: true, token };
+}
+
 /**
  * Whether the mapping may be acted on now: its setter is still admin of both repositories, and a
  * token can still be issued for each. GitHub sends no event for a lost permission, so a function
- * calls this before it acts. Any failure counts as inactive.
+ * checks this before it acts. Any failure counts as inactive.
  */
 export async function mappingActive(env: Env, mapping: Mapping): Promise<boolean> {
   const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY } = env;
   if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY) return false;
-  for (const side of [mapping.source, mapping.target]) {
-    const token = await installationTokenFor(
-      { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY },
-      side.installationId,
-      [side.repositoryId],
-    );
-    if (!token.ok) return false;
-    const answer = await githubRequest({
-      step: 'permission',
-      method: 'GET',
-      path: `/repos/${side.fullName}/collaborators/${encodeURIComponent(mapping.setBy.login)}/permission`,
-      bearer: token.data,
-    });
-    if (!answer.ok) return false;
-    const data = answer.data as { permission?: unknown; user?: { id?: unknown } | null } | null;
-    // The id rules out another account that has since taken the setter's login.
-    if (data?.permission !== 'admin' || data.user?.id !== mapping.setBy.id) return false;
+  for (const side of ['source', 'target'] as const) {
+    if (!(await sideActive({ GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY }, mapping, side)).ok) return false;
   }
   return true;
 }

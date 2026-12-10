@@ -80,22 +80,44 @@ function mappingRow(mapping: Mapping): Html {
 <button>Delete mapping</button></form></li>`;
 }
 
-function repositoryBlock({ fullName, sections, mappings }: RepositorySettings): Html {
-  const blocks = FUNCTIONS.map((name) => {
+/** The functions that do not act on saved mappings yet; retest has its own form. */
+const NOT_MOVED = FUNCTIONS.filter((name) => name !== 'retest');
+
+/** Where a repository's verification notice goes, with the form that saves its mapping. */
+function retestBlock(installation: number, { id, sections, mappings }: RepositorySettings): Html {
+  const mapping = mappings.find((saved) => saved.function === 'retest');
+  const listed = sections.retest?.source === 'variables' ? sections.retest.value as { target: string } : undefined;
+  const current = mapping
+    ? html`<ul>${mappingRow(mapping)}</ul>`
+    : html`<p>${listed ? `${listed.target} (from Worker variables)` : 'Not set.'}</p>`;
+  return html`<h4>${TITLES.retest}</h4>${current}
+<form method="post" action="/settings/mapping">
+<input type="hidden" name="function" value="retest">
+<input type="hidden" name="installation" value="${installation}">
+<input type="hidden" name="source" value="${id}">
+<label>Target repository <input name="target" placeholder="owner/repo" required></label>
+<button>Save</button></form>
+<p>The target gets a dispatch when this repository's verification passes, or, if it has no verification line, when a delivered Issue closes. A saved mapping replaces the Worker variables for this repository. Deleting it stops the notice, except for a repository named in <code>RETEST_SOURCES</code>, which then falls back to the variables.</p>`;
+}
+
+function repositoryBlock(installation: number, repository: RepositorySettings): Html {
+  const { fullName, sections, mappings } = repository;
+  const blocks = NOT_MOVED.map((name) => {
     const section = sections[name];
     if (!section) return html`<h4>${TITLES[name]}</h4><p>Not set.</p>`;
     const from = section.source === 'stored' ? 'saved' : 'from Worker variables';
     return html`<h4>${TITLES[name]}</h4><p><code>${JSON.stringify(section.value)}</code> (${from})</p>`;
   });
-  const rows = mappings.length ? html`<h4>Mappings</h4><ul>${mappings.map(mappingRow)}</ul>` : '';
-  return html`<section><h3>${fullName}</h3>${blocks}${rows}</section>`;
+  const others = mappings.filter((mapping) => mapping.function !== 'retest');
+  const rows = others.length ? html`<h4>Mappings</h4><ul>${others.map(mappingRow)}</ul>` : '';
+  return html`<section><h3>${fullName}</h3>${retestBlock(installation, repository)}${blocks}${rows}</section>`;
 }
 
 function mappingForm(installation: number, repositories: RepositorySettings[]): Html {
-  return html`<h3>Save a mapping</h3><p>A saved mapping takes effect when its function moves onto stored settings.</p>
+  return html`<h3>Save a mapping</h3><p>A mapping saved here takes effect when its function moves onto stored settings.</p>
 <form method="post" action="/settings/mapping">
 <input type="hidden" name="installation" value="${installation}">
-<label>Function <select name="function">${FUNCTIONS.map((name) => html`<option value="${name}">${TITLES[name]}</option>`)}</select></label>
+<label>Function <select name="function">${NOT_MOVED.map((name) => html`<option value="${name}">${TITLES[name]}</option>`)}</select></label>
 <label>Source <select name="source">${repositories.map(({ id, fullName }) => html`<option value="${id}">${fullName}</option>`)}</select></label>
 <label>Target repository <input name="target" placeholder="owner/repo" required></label>
 <button>Save</button></form>`;
@@ -138,7 +160,7 @@ export async function settings(request: Request, env: Env): Promise<Response> {
   const others = repositories.items.filter((repository) => !repository.admin);
   return page(200, html`<h1>${installation.login}</h1><p><a href="/settings">All installations</a></p>
 ${repositories.truncated ? CUT_SHORT : ''}
-${known.map(repositoryBlock)}
+${known.map((repository) => repositoryBlock(installation.id, repository))}
 ${known.length ? mappingForm(installation.id, known) : ''}
 ${others.length ? html`<h3>Without admin permission</h3><ul>${others.map((item) => html`<li>${item.fullName}</li>`)}</ul>` : ''}`);
 }
