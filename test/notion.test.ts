@@ -241,7 +241,7 @@ test('an accepted event is answered before GitHub is called, then filed with the
   assert.deepEqual([result.status, result.pending.length], [200, 1]);
   assert.ok(result.callsAtAnswer <= 1);
   const [issue] = gate.repo(E2E);
-  assert.deepEqual([issue?.title, issue?.labels, issue?.assignees], ['Proposal updated', ['request'], ['taco3064']]);
+  assert.deepEqual([issue?.title, issue?.labels, issue?.assignees], ['Spec updated', ['request'], ['taco3064']]);
   assert.ok(issue?.body.startsWith('<!-- nibfin-plus:notion-event evt-1 -->\n'));
   assert.ok(issue?.body.includes(`\`\`\`text\n${PAGE}\nblock-1\nblock-2\n\`\`\``));
   assert.equal(readState(issue?.body ?? '')?.latest, '2026-11-27T01:02:03.000Z');

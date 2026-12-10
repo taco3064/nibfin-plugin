@@ -62,7 +62,7 @@ type Setter = { id: number; login: string };
  * Whether `setBy` is still admin of the repository. `held` is a token already issued for it;
  * without it one is issued, limited to that repository.
  */
-async function adminCheck(
+export async function adminStillFor(
   credentials: AppCredentials,
   { installationId, repositoryId, fullName }: RepositoryRef,
   setBy: Setter,
@@ -97,7 +97,7 @@ export function sideActive(
   side: 'source' | 'target',
   held?: string,
 ): Promise<SideCheck> {
-  return adminCheck(credentials, mapping[side], mapping.setBy, held);
+  return adminStillFor(credentials, mapping[side], mapping.setBy, held);
 }
 
 /**
@@ -109,7 +109,7 @@ export async function setterAdminToken(
   side: RepositoryRef,
   setBy: Setter,
 ): Promise<string | null> {
-  const checked = await adminCheck(credentials, side, setBy);
+  const checked = await adminStillFor(credentials, side, setBy);
   return checked.ok ? checked.token : null;
 }
 

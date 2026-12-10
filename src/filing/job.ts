@@ -123,10 +123,10 @@ type StepResult =
   }
   | { done: true };
 
-type BlobMeta = { format: number; chunks: number };
+export type BlobMeta = { format: number; chunks: number };
 
 /** A value stored as JSON text in pieces under `<prefix>:<k>`, with its format and piece count in `<prefix>:meta`. */
-async function readBlob<T>(storage: JobStorage, prefix: string): Promise<{ value: T; chunks: number } | undefined> {
+export async function readBlob<T>(storage: JobStorage, prefix: string): Promise<{ value: T; chunks: number } | undefined> {
   const stored = await storage.get<BlobMeta>(`${prefix}:meta`);
   if (!stored) return undefined;
   let text = '';
@@ -135,7 +135,7 @@ async function readBlob<T>(storage: JobStorage, prefix: string): Promise<{ value
 }
 
 /** The writes that store `value` as a blob, and the keys of the pieces of the `previous` version that it no longer needs. */
-function blobWrites(prefix: string, value: unknown, previous: number): { values: Record<string, unknown>; keys: string[]; chunks: number } {
+export function blobWrites(prefix: string, value: unknown, previous: number): { values: Record<string, unknown>; keys: string[]; chunks: number } {
   const parts = slices(JSON.stringify(value));
   const values: Record<string, unknown> = { [`${prefix}:meta`]: { format: STATE_FORMAT, chunks: parts.length } satisfies BlobMeta };
   for (const [k, text] of parts.entries()) values[`${prefix}:${k}`] = text;
@@ -145,7 +145,7 @@ function blobWrites(prefix: string, value: unknown, previous: number): { values:
 }
 
 /** Writes `values` and deletes `keys` in calls that are issued together, so that storage commits them atomically. */
-async function commit(storage: JobStorage, values: Record<string, unknown>, keys: string[] = []): Promise<void> {
+export async function commit(storage: JobStorage, values: Record<string, unknown>, keys: string[] = []): Promise<void> {
   const calls: Promise<unknown>[] = [];
   const entries = Object.entries(values);
   for (let at = 0; at < entries.length; at += MAX_KEYS) {

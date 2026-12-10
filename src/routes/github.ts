@@ -290,7 +290,7 @@ async function remove(
     settingsLog('app-config-missing', details);
     return new Response('not configured', { status: 500 });
   }
-  const { outcome, kept } = await removeData(env.INSTALLATIONS, installation, scope);
+  const { outcome, kept } = await removeData(env.INSTALLATIONS, env.NOTION_WORKSPACES, installation, scope);
   if (outcome === 'deleted') {
     settingsLog('installation-data-deleted', { ...details, kept });
     return new Response('deleted');

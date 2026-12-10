@@ -10,7 +10,7 @@ This directory holds what Plus keeps for each App installation and the rules aro
 - `budget.ts` bounds the calls of one request.
 - `log.ts` writes the log lines.
 
-Only settings, mappings (the authorizations) and, in later functions, de-duplication records are stored. A repository's `sentry` section holds the credentials of its Sentry connection (see [`src/sentry/`](../sentry/README.md)); disconnecting deletes the section. User tokens are never stored.
+Only settings, mappings (the authorizations), users' Notion connections and, in later functions, de-duplication records are stored. A repository's `sentry` section holds the credentials of its Sentry connection (see [`src/sentry/`](../sentry/README.md)); disconnecting deletes the section. GitHub user tokens are never stored.
 
 ## Keys
 
@@ -20,7 +20,7 @@ Only settings, mappings (the authorizations) and, in later functions, de-duplica
 | `mapping:<function>:<sourceRepositoryId>` | the source's installation | `function`, `source`, `target`, `setBy`, `setAt` |
 | `link:<targetRepositoryId>:<function>:<sourceInstallationId>:<sourceRepositoryId>` | the target's installation, when it differs from the source's | the source's ids |
 
-Keys use repository ids, so a rename keeps the setting.
+Keys use repository ids, so a rename keeps the setting. The Notion connections, the `notion` section and the page index are described in [`src/notion/`](../notion/README.md).
 
 ## Links are claims
 
@@ -28,8 +28,8 @@ A link points back to a mapping so that removing the target can find it. It is w
 
 ## Removal
 
-A removal first reads what it has to delete in other installations, then deletes it there, and deletes the installation's own data last. A mapping or link whose other half could not be deleted stays, so that redelivering the event continues from there. When an object call fails, or more than 40 other installations are involved, the webhook answers 500 and logs `installation-data-delete-failed` or `installation-data-delete-partial`.
+A removal first reads what it has to delete in other installations and in Notion workspaces' page indexes, then deletes it there, and deletes the installation's own data last. A mapping or link whose other half could not be deleted stays, so that redelivering the event continues from there. When an object call fails, or more than 40 other installations and workspaces together are involved, the webhook answers 500 and logs `installation-data-delete-failed` or `installation-data-delete-partial`.
 
 ## Request budget
 
-A Workers Free invocation may make 50 subrequests. A page or save request makes at most 10 GitHub calls, each counted at four attempts, and 5 object calls: at most 45. A save sets two of the GitHub calls aside for the check after writing. A removal makes no GitHub call and at most 42 object calls. A list the budget cuts short grants nothing beyond what was read, and the page says so.
+A Workers Free invocation may make 50 subrequests. A page or save request makes at most 10 GitHub calls, each counted at four attempts, and 5 object calls: at most 45. A save sets two of the GitHub calls aside for the check after writing. A removal makes no GitHub or Notion call and at most 42 object calls. The page also lists the installation's Notion connections, with one more object call. The Notion routes have their own budget (see `src/notion/README.md`). A list the budget cuts short grants nothing beyond what was read, and the page says so.
