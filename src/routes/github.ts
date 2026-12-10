@@ -9,6 +9,9 @@ import {
 } from '../github/app.ts';
 import { verifySignature } from '../github/webhook.ts';
 import type { Context, Env } from '../index.ts';
+import { log as settingsLog } from '../settings/log.ts';
+import { removeData } from '../settings/removal.ts';
+import type { Scope } from '../settings/store.ts';
 
 /** The commit status Nibfin writes once a commit has passed its repository's verification line. */
 const VERIFY_CONTEXT = 'Nibfin · verify';
@@ -19,7 +22,7 @@ type Subject =
   | { repository: string; sha: string; issue?: undefined };
 type Trigger = Subject & { delivery: string | null };
 
-/** The fields read from a webhook payload; `issues`, `status` and `workflow_run` events fill different ones. */
+/** The fields read from a webhook payload; the different events fill different ones. */
 type Payload = {
   action?: unknown;
   issue?: { number?: unknown; labels?: unknown };
@@ -28,6 +31,8 @@ type Payload = {
   context?: unknown;
   state?: unknown;
   branches?: unknown;
+  installation?: { id?: unknown };
+  repositories_removed?: unknown;
   workflow_run?: {
     id?: unknown;
     run_attempt?: unknown;
@@ -182,6 +187,40 @@ function workflowRun(payload: Payload | null, delivery: string | null, env: Env,
   return new Response('accepted', { status: 202 });
 }
 
+/** The data an uninstall or a repository removal covers; null for any other event. */
+function removedData(name: string | null, payload: Payload | null): { installation: number; scope: Scope } | null {
+  const installation = payload?.installation?.id;
+  if (!isPositive(installation)) return null;
+  if (name === 'installation' && payload?.action === 'deleted') return { installation, scope: 'all' };
+  const removed = payload?.repositories_removed;
+  if (name !== 'installation_repositories' || payload?.action !== 'removed' || !Array.isArray(removed)) return null;
+  const scope = removed.map((repository) => repository?.id).filter(isPositive);
+  return scope.length ? { installation, scope } : null;
+}
+
+/**
+ * Deletes the removed data before answering, so that a failed delivery shows as failed in the
+ * App's settings. GitHub does not send it again on its own.
+ */
+async function remove(
+  { installation, scope }: { installation: number; scope: Scope },
+  delivery: string | null,
+  env: Env,
+): Promise<Response> {
+  const details = { delivery, installation, repositories: scope };
+  if (!env.INSTALLATIONS) {
+    settingsLog('app-config-missing', details);
+    return new Response('not configured', { status: 500 });
+  }
+  const { outcome, kept } = await removeData(env.INSTALLATIONS, installation, scope);
+  if (outcome === 'deleted') {
+    settingsLog('installation-data-deleted', { ...details, kept });
+    return new Response('deleted');
+  }
+  settingsLog(`installation-data-delete-${outcome}`, { ...details, kept });
+  return new Response('not deleted', { status: 500 });
+}
+
 /**
  * Receives GitHub App webhooks. Nothing in the body is parsed or acted on before
  * its signature verifies, and GitHub is only called after the answer is decided,
@@ -208,6 +247,8 @@ export async function github(request: Request, env: Env, ctx: Context): Promise<
 
   const name = request.headers.get('X-GitHub-Event');
   if (name === 'workflow_run') return workflowRun(payload, delivery, env, ctx);
+  const removal = removedData(name, payload);
+  if (removal) return remove(removal, delivery, env);
   const filter = name === 'issues' ? deliveredIssue : name === 'status' ? verifiedCommit : null;
   const subject = filter?.(payload, env.RETEST_SOURCES ?? '');
   if (!subject) return new Response('ignored');

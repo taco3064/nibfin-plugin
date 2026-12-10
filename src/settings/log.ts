@@ -1,0 +1,32 @@
+import type { Failure } from '../github/app.ts';
+
+type Reason =
+  | 'app-config-missing'
+  | 'sign-in-failed'
+  | 'settings-github-failed'
+  | 'settings-store-failed'
+  | 'mapping-saved'
+  | 'mapping-refused'
+  | 'mapping-undone'
+  | 'mapping-deleted'
+  | 'old-link-left'
+  | 'installation-data-deleted'
+  | 'installation-data-delete-failed'
+  | 'installation-data-delete-partial';
+
+type Details = {
+  step?: Failure['step'];
+  status?: number | null;
+  delivery?: string | null;
+  installation?: number;
+  repositories?: number[] | 'all';
+  kept?: number;
+};
+
+/**
+ * Writes one JSON log line of the settings routes. Callers pass only fixed strings, ids, counts and
+ * statuses: never tokens, secrets, cookies, bodies or error messages.
+ */
+export function log(reason: Reason, details: Details = {}): void {
+  console.log(JSON.stringify({ reason, ...details }));
+}

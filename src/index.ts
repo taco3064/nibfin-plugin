@@ -1,8 +1,12 @@
 export { FilingJob } from './filing/job.ts';
+export { PlusInstallation } from './settings/store.ts';
 import { github } from './routes/github.ts';
 import { health } from './routes/health.ts';
+import { callback, login, logout } from './routes/login.ts';
 import { notion } from './routes/notion.ts';
 import { sentry } from './routes/sentry.ts';
+import { removeMapping, saveMapping, settings } from './routes/settings.ts';
+import type { ObjectNamespace } from './settings/store.ts';
 
 /** The Durable Object namespace of the filing jobs, as far as the handlers use it. */
 export type JobNamespace = {
@@ -41,6 +45,11 @@ export type Env = {
   PLUS_FILING?: string;
   /** The Durable Object binding of the job that files a run attempt's requests. */
   FILING_JOB?: JobNamespace;
+  /** The App's client id and secret, for sign-in on the settings page. */
+  GITHUB_APP_CLIENT_ID?: string;
+  GITHUB_APP_CLIENT_SECRET?: string;
+  /** The Durable Object binding of the per-installation settings. */
+  INSTALLATIONS?: ObjectNamespace;
 };
 
 /** The part of the Workers execution context that the handlers use. */
@@ -56,6 +65,12 @@ const routes = new Map<string, Handler>([
   ['POST /github', github],
   ['POST /notion', notion],
   ['POST /sentry', sentry],
+  ['GET /login', login],
+  ['GET /login/callback', callback],
+  ['POST /logout', logout],
+  ['GET /settings', settings],
+  ['POST /settings/mapping', saveMapping],
+  ['POST /settings/mapping/delete', removeMapping],
 ]);
 
 export default {
