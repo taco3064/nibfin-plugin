@@ -91,6 +91,9 @@ export function project(value: unknown): unknown {
   return out;
 }
 
+/** The path of a read of one Issue. */
+const ONE_ISSUE = /^\/repos\/[^/]+\/[^/]+\/issues\/\d+$/;
+
 export type JournaledClient = {
   client: FilingClient;
   /** Settles with the first thing that ends the unit early; never settles when none does. */
@@ -120,6 +123,8 @@ export function journaledClient(options: {
   journal: JournalEntry[];
   budget: number;
   persist: () => Promise<void>;
+  /** Keeps the whole body of a read of one Issue, for rules that write that body back. */
+  wholeIssueBody?: boolean;
 }): JournaledClient {
   const { token, journal, persist } = options;
   let left = options.budget;
@@ -135,6 +140,13 @@ export function journaledClient(options: {
   let bearer: Promise<string> | undefined;
 
   type Settled = Extract<JournalEntry, { kind: 'done' | 'failed' }>;
+
+  /** What is recorded of an answer. */
+  function keep(method: string, path: string, data: unknown): unknown {
+    const kept = project(data);
+    if (!options.wholeIssueBody || method !== 'GET' || !ONE_ISSUE.test(path)) return kept;
+    return { ...(kept as object), body: (data as { body?: unknown }).body };
+  }
 
   /** Records the outcome of the call at `here`, drops the reads that followed it, and answers as a replay would. */
   function finish<T>(here: number, entry: Settled): { status: number; data: T } {
@@ -168,7 +180,7 @@ export function journaledClient(options: {
     if (!applied) {
       const result = await githubRequest({ step: 'filing', method, path, bearer: await spend(), body });
       return finish<T>(here, result.ok
-        ? { method, path, kind: 'done', status: result.status, data: project(result.data) }
+        ? { method, path, kind: 'done', status: result.status, data: keep(method, path, result.data) }
         : { method, path, kind: 'failed', failure: result });
     }
 

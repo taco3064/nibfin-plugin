@@ -7,20 +7,26 @@
   "observability": { "enabled": false },
   // Not secrets. The GitHub webhook secret, App ID, App private key, Notion verification token,
   // SENTRY_CLIENT_SECRET, SENTRY_API_TOKEN,
-  // GITHUB_APP_CLIENT_ID and GITHUB_APP_CLIENT_SECRET are set with `wrangler secret put` and must not be
-  // listed here, or a deploy would replace them.
+  // GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, NOTION_CLIENT_ID, NOTION_CLIENT_SECRET and
+  // NOTION_EVENTS_VERIFICATION_TOKEN are set with `wrangler secret put` and must not be listed here,
+  // or a deploy would replace them.
   // The class of the durable job that files an e2e run's requests. The deploy creates it from this
   // migration; no resource has to be made beforehand.
   // PlusInstallation holds one installation's settings, one object per installation.
+  // NotionWorkspace indexes the mapped pages of one Notion workspace; SpecSyncJob files one page
+  // event into one repository.
   "durable_objects": {
     "bindings": [
       { "name": "FILING_JOB", "class_name": "FilingJob" },
-      { "name": "INSTALLATIONS", "class_name": "PlusInstallation" }
+      { "name": "INSTALLATIONS", "class_name": "PlusInstallation" },
+      { "name": "NOTION_WORKSPACES", "class_name": "NotionWorkspace" },
+      { "name": "SPEC_SYNC_JOB", "class_name": "SpecSyncJob" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["FilingJob"] },
-    { "tag": "v2", "new_sqlite_classes": ["PlusInstallation"] }
+    { "tag": "v2", "new_sqlite_classes": ["PlusInstallation"] },
+    { "tag": "v3", "new_sqlite_classes": ["NotionWorkspace", "SpecSyncJob"] }
   ],
   "vars": {
     "RETEST_SOURCES": "taco3064/nibfin-core,taco3064/gh-nibfin,taco3064/nibfin-e2e",

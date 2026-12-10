@@ -1,11 +1,17 @@
 /*
- * The settings page and the routes that save and delete a mapping or a Sentry connection. What the user may see and change
+ * The settings page and the routes that save and delete a mapping, a Sentry connection or a Notion
+ * page mapping, and revoke a Notion connection. What the user may see and change
  * is read live with the user's own token on every request; ids the browser sends are never trusted
  * without that check.
  */
 import { installationTokenFor, type AppCredentials, type Failure } from '../github/app.ts';
 import type { Env } from '../index.ts';
 import { parseConnection, REGIONS, type SentryConnection } from '../sentry/connection.ts';
+import { listChildren, revokeToken } from '../notion/api.ts';
+import { MAX_ROUTE_GITHUB_CALLS, MAX_SAVE_NOTION_CALLS, NotionCalls } from '../notion/budget.ts';
+import { dropAndRestore, NotionConnection, revokeConnection, type Stores } from '../notion/connection.ts';
+import { isKeyPart, pageIdOf } from '../notion/ids.ts';
+import { putPages } from '../notion/workspace.ts';
 import { openSession, readCookie, SESSION_COOKIE, type Session } from '../session/cookie.ts';
 import { Budget } from '../settings/budget.ts';
 import { repositorySettings, type RepositorySettings } from '../settings/index.ts';
@@ -15,14 +21,21 @@ import { installationRepositories, userInstallations } from '../settings/reach.t
 import {
   deleteMapping,
   deleteSection,
+  deleteNotionSection,
   drop,
   FUNCTIONS,
+  getNotionAuth,
   linkKey,
+  listNotionAuths,
+  planNotionRevoke,
   putLink,
   putMapping,
   putSection,
+  putNotionSection,
   type FunctionName,
   type Mapping,
+  type NotionAuthSummary,
+  type NotionSection,
   type ObjectNamespace,
   type RepositoryRef,
   type Store,
@@ -85,7 +98,7 @@ function mappingRow(mapping: Mapping): Html {
 }
 
 /** The functions without a form of their own, whose mappings the general form saves. */
-const NOT_MOVED = FUNCTIONS.filter((name) => name !== 'retest' && name !== 'sentry');
+const NOT_MOVED = FUNCTIONS.filter((name) => name !== 'retest' && name !== 'sentry' && name !== 'notion');
 
 /** Where a repository's verification notice goes, with the form that saves its mapping. */
 function retestBlock(installation: number, { id, sections, mappings }: RepositorySettings): Html {
@@ -147,11 +160,57 @@ function sentryBlock(section: RepositorySettings['sections']['sentry'], reposito
 ${connectionForm(installation, repository)}`;
 }
 
-function repositoryBlock(repository: RepositorySettings, place: Place): Html {
+/** The Notion connections of an installation, and those of them the signed-in user made. */
+type Connections = { all: NotionAuthSummary[]; own: NotionAuthSummary[] };
+
+/** The page a repository is mapped to, with the form that maps one using the user's own connection. */
+function notionBlock(installation: number, { id, sections }: RepositorySettings, { all, own }: Connections): Html {
+  const section = sections.notion;
+  let current = html`<p>Not set.</p>`;
+  if (section?.source === 'variables') {
+    current = html`<p><code>${JSON.stringify(section.value)}</code> (from Worker variables)</p>`;
+  } else if (section) {
+    const { pageId, workspaceId, setBy } = section.value as NotionSection;
+    const workspace = all.find((auth) => auth.workspaceId === workspaceId)?.workspaceName ?? String(workspaceId);
+    current = html`<p>Page <code>${String(pageId)}</code> of ${workspace}, set by ${String(setBy?.login)} (saved)</p>
+<form method="post" action="/settings/notion/delete">
+<input type="hidden" name="installation" value="${installation}">
+<input type="hidden" name="repository" value="${id}">
+<button>Delete page mapping</button></form>`;
+  }
+  const options = own.map((auth) => html`<option value="${auth.workspaceId}:${auth.botId}">${auth.workspaceName}</option>`);
+  const form = own.length
+    ? html`<form method="post" action="/settings/notion">
+<input type="hidden" name="installation" value="${installation}">
+<input type="hidden" name="repository" value="${id}">
+<label>Your Notion connection <select name="authorization">${options}</select></label>
+<label>Page <input name="page" placeholder="Page URL or id" required></label>
+<button>Save</button></form>`
+    : html`<p>Connect your Notion to map a page.</p>`;
+  return html`<h4>${TITLES.notion}</h4>${current}${form}`;
+}
+
+/** The installation's Notion connections; only their owner gets a button to revoke one. */
+function connectionList(installation: number, { all, own }: Connections): Html {
+  const rows = all.map((auth) => {
+    const revoke = own.includes(auth)
+      ? html`<form method="post" action="/settings/notion/revoke">
+<input type="hidden" name="installation" value="${installation}">
+<input type="hidden" name="workspace" value="${auth.workspaceId}">
+<input type="hidden" name="bot" value="${auth.botId}">
+<button>Revoke</button></form>`
+      : '';
+    return html`<li>${auth.workspaceName}, connected by ${auth.authorizedBy.login}${revoke}</li>`;
+  });
+  return html`<h3>Notion connections</h3><ul>${rows}</ul><p><a href="/notion/connect?installation=${installation}">Connect Notion</a></p>`;
+}
+
+function repositoryBlock(repository: RepositorySettings, place: Place, connections: Connections): Html {
   const { id, fullName, sections, mappings } = repository;
   const blocks = FUNCTIONS.filter((name) => name !== 'retest').map((name) => {
     const section = sections[name];
     if (name === 'sentry') return sentryBlock(section, id, place);
+    if (name === 'notion') return notionBlock(place.installation, repository, connections);
     if (!section) return html`<h4>${TITLES[name]}</h4><p>Not set.</p>`;
     const from = section.source === 'stored' ? 'saved' : 'from Worker variables';
     return html`<h4>${TITLES[name]}</h4><p><code>${JSON.stringify(section.value)}</code> (${from})</p>`;
@@ -197,10 +256,13 @@ export async function settings(request: Request, env: Env): Promise<Response> {
 
   const admin = repositories.items.filter((repository) => repository.admin);
   let known: RepositorySettings[] = [];
+  const connections: Connections = { all: [], own: [] };
   if (admin.length) {
     try {
       // One read for all of them; a repository the user does not administer is never sent.
       known = await repositorySettings(env, installation.id, admin, budget);
+      connections.all = await listNotionAuths(installation.id, { objects: context.objects, budget });
+      connections.own = connections.all.filter((auth) => auth.authorizedBy.id === context.session.userId);
     } catch {
       return storeFailed(installation.id);
     }
@@ -209,7 +271,8 @@ export async function settings(request: Request, env: Env): Promise<Response> {
   const { origin } = new URL(request.url);
   return page(200, html`<h1>${installation.login}</h1><p><a href="/settings">All installations</a></p>
 ${repositories.truncated ? CUT_SHORT : ''}
-${known.map((repository) => repositoryBlock(repository, { origin, installation: installation.id }))}
+${known.length ? connectionList(installation.id, connections) : ''}
+${known.map((repository) => repositoryBlock(repository, { origin, installation: installation.id }, connections))}
 ${known.length ? mappingForm(installation.id, known) : ''}
 ${others.length ? html`<h3>Without admin permission</h3><ul>${others.map((item) => html`<li>${item.fullName}</li>`)}</ul>` : ''}`);
 }
@@ -420,4 +483,157 @@ export async function removeConnection(request: Request, env: Env): Promise<Resp
   }
   log('sentry-connection-deleted', { installation, repositories: [repository] });
   return redirect(`/settings?installation=${installation}`);
+}
+
+type NotionChange = Visit & { form: URLSearchParams; installation: number; stores: Stores; budget: Budget };
+
+/** The checks a Notion change starts with: a session, the Worker's own origin and the installation. */
+async function notionChange(request: Request, env: Env, objectCalls: number): Promise<NotionChange | Response> {
+  const context = await open(request, env);
+  if (context instanceof Response) return context;
+  if (!context || !sameOrigin(request)) return message(403, 'Sign in and send the form from this site.');
+  if (!env.NOTION_WORKSPACES) {
+    log('app-config-missing');
+    return new Response('not configured', { status: 503 });
+  }
+  const form = new URLSearchParams(await request.text());
+  const installation = positive(form.get('installation'));
+  if (!installation) return message(400, 'The form is incomplete.');
+  const budget = new Budget(MAX_ROUTE_GITHUB_CALLS, objectCalls);
+  const stores = {
+    installations: { objects: context.objects, budget },
+    workspaces: { objects: env.NOTION_WORKSPACES, budget },
+  };
+  return { ...context, form, installation, stores, budget };
+}
+
+/** The repository of the form, only if the user reaches its installation and is its admin. */
+async function formRepository({ session, form, installation, budget }: NotionChange): Promise<RepositoryRef | Response> {
+  const id = positive(form.get('repository'));
+  if (!id) return message(400, 'The form is incomplete.');
+  const installations = await userInstallations(session.token, budget);
+  if (!installations.ok) return githubFailed(installations);
+  if (!installations.items.some((item) => item.id === installation)) return refused('not-installed', installation);
+  const checked = await adminRepository(session.token, budget, installation, (item) => item.id === id);
+  if (!checked.ok) return 'refusal' in checked ? refused(checked.refusal, installation) : githubFailed(checked);
+  return checked.repository;
+}
+
+function pageRefused(status: number, installation: number, text: string): Response {
+  log('notion-mapping-refused', { installation, status });
+  return message(status, text);
+}
+
+const CONNECTION_REMOVED = 'Your Notion connection was removed; connect again.';
+
+const notionClient = ({ NOTION_CLIENT_ID: id, NOTION_CLIENT_SECRET: secret }: Env) => (id && secret ? { id, secret } : null);
+
+/** Maps a page to a repository, read from now on with the signed-in admin's own connection. */
+export async function savePage(request: Request, env: Env): Promise<Response> {
+  // The eight object calls of a save that replaces a page; a revocation found on the way takes six.
+  const input = await notionChange(request, env, 8);
+  if (input instanceof Response) return input;
+  const { session, form, installation, stores } = input;
+  const repository = await formRepository(input);
+  if (repository instanceof Response) return repository;
+  const pageId = pageIdOf(form.get('page') ?? '');
+  if (!pageId) return message(400, 'The page must be a Notion page URL or id.');
+  const [workspaceId, botId] = (form.get('authorization') ?? '').split(':');
+  if (!isKeyPart(workspaceId) || !isKeyPart(botId)) return message(400, 'The form is incomplete.');
+
+  try {
+    const auth = await getNotionAuth(installation, stores.installations, { workspaceId, botId, userId: session.userId });
+    if (!auth) return pageRefused(403, installation, 'Use your own Notion connection.');
+    const connection = new NotionConnection(auth, {
+      client: notionClient(env),
+      store: stores.installations,
+      installationId: installation,
+      calls: new NotionCalls(MAX_SAVE_NOTION_CALLS),
+    });
+    const readable = await connection.call((token) => listChildren(token, pageId, { pageSize: 1 }));
+    if (connection.revoked) {
+      await revokeConnection(stores, installation, connection.revoked.auth, connection.revoked.uses);
+      log('notion-authorization-revoked', { installation });
+      return message(409, CONNECTION_REMOVED);
+    }
+    if (!readable.ok) {
+      return readable.status === 404 || readable.status === 403
+        ? pageRefused(409, installation, 'The page is not shared with this Notion connection.')
+        : pageRefused(502, installation, 'Notion could not be reached, try again.');
+    }
+
+    const section: NotionSection = {
+      workspaceId,
+      botId,
+      pageId,
+      setBy: { id: session.userId, login: session.login },
+      setAt: new Date().toISOString(),
+    };
+    const entry = { pageId, installationId: installation, repositoryId: repository.repositoryId };
+    // The entry goes first, so that a failure cannot leave the section without it, and again after
+    // the section, since a path that dropped it may have read the sections before this one.
+    await putPages(stores.workspaces, workspaceId, [entry]);
+    const target = { id: repository.repositoryId, fullName: repository.fullName };
+    const written = await putNotionSection(installation, stores.installations, target, section);
+    if (!written.ok) return pageRefused(409, installation, CONNECTION_REMOVED);
+    await putPages(stores.workspaces, workspaceId, [entry]);
+    const { previous } = written;
+    if (previous && (previous.workspaceId !== workspaceId || previous.pageId !== pageId)) {
+      await dropAndRestore(stores, installation, previous.workspaceId, [{ ...entry, pageId: previous.pageId }]);
+    }
+  } catch {
+    return storeFailed(installation);
+  }
+  log('notion-mapping-saved', { installation, repositories: [repository.repositoryId] });
+  return redirect(`/settings?installation=${installation}`);
+}
+
+/** Deletes a repository's page mapping, whoever set it; the connection it used stays. */
+export async function removePage(request: Request, env: Env): Promise<Response> {
+  const input = await notionChange(request, env, 4);
+  if (input instanceof Response) return input;
+  const { installation, stores } = input;
+  const repository = await formRepository(input);
+  if (repository instanceof Response) return repository;
+  const { repositoryId } = repository;
+  try {
+    const deleted = await deleteNotionSection(installation, stores.installations, repositoryId);
+    if (deleted) {
+      const entry = { pageId: deleted.pageId, installationId: installation, repositoryId };
+      await dropAndRestore(stores, installation, deleted.workspaceId, [entry]);
+    }
+  } catch {
+    return storeFailed(installation);
+  }
+  log('notion-mapping-deleted', { installation, repositories: [repositoryId] });
+  return redirect(`/settings?installation=${installation}`);
+}
+
+/** Revokes the signed-in user's own connection: no field of the form can name another user's. */
+export async function revokeNotion(request: Request, env: Env): Promise<Response> {
+  const input = await notionChange(request, env, 5);
+  if (input instanceof Response) return input;
+  const { session, form, installation, stores, budget } = input;
+  const workspaceId = form.get('workspace');
+  const botId = form.get('bot');
+  if (!isKeyPart(workspaceId) || !isKeyPart(botId)) return message(400, 'The form is incomplete.');
+  const installations = await userInstallations(session.token, budget);
+  if (!installations.ok) return githubFailed(installations);
+  if (!installations.items.some((item) => item.id === installation)) return refused('not-installed', installation);
+
+  let atNotion: boolean;
+  try {
+    const key = { workspaceId, botId, userId: session.userId };
+    const { auth, uses } = await planNotionRevoke(installation, stores.installations, key);
+    if (!auth) return message(404, 'No such Notion connection.');
+    const client = notionClient(env);
+    atNotion = client !== null && (await revokeToken(client, auth.accessToken)).ok;
+    if (!atNotion) log('notion-revoke-at-notion-failed', { installation });
+    await revokeConnection(stores, installation, auth, uses);
+  } catch {
+    return storeFailed(installation);
+  }
+  log('notion-connection-revoked', { installation });
+  if (atNotion) return redirect(`/settings?installation=${installation}`);
+  return message(200, 'The connection was deleted here, but Notion could not be told. Also remove the connection in Notion.');
 }

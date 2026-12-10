@@ -1,11 +1,15 @@
 export { FilingJob } from './filing/job.ts';
 export { PlusInstallation } from './settings/store.ts';
+export { SpecSyncJob } from './notion/job.ts';
+export { NotionWorkspace } from './notion/workspace.ts';
 import { github } from './routes/github.ts';
 import { health } from './routes/health.ts';
 import { callback, login, logout } from './routes/login.ts';
 import { notion } from './routes/notion.ts';
+import { notionEvents } from './routes/notion-events.ts';
+import { notionCallback, notionConnect } from './routes/notion-oauth.ts';
 import { sentry } from './routes/sentry.ts';
-import { removeConnection, removeMapping, saveConnection, saveMapping, settings } from './routes/settings.ts';
+import { removeConnection, removeMapping, removePage, revokeNotion, saveConnection, saveMapping, savePage, settings } from './routes/settings.ts';
 import type { ObjectNamespace } from './settings/store.ts';
 
 /** The Durable Object namespace of the filing jobs, as far as the handlers use it. */
@@ -30,9 +34,9 @@ export type Env = {
   NOTION_VERIFICATION_TOKEN?: string;
   /** The id of the Notion page whose updates are filed. */
   NOTION_PAGE_ID?: string;
-  /** The `owner/repo` the "Proposal updated" request is filed in. */
+  /** The `owner/repo` the "Spec updated" request of that page is filed in. */
   PROPOSAL_REPOSITORY?: string;
-  /** The login assigned to a new "Proposal updated" request. */
+  /** The login assigned to a new request filed from these variables. */
   PROPOSAL_ASSIGNEE?: string;
   /** The Sentry internal integration's client secret, which signs its webhooks. */
   SENTRY_CLIENT_SECRET?: string;
@@ -53,6 +57,15 @@ export type Env = {
   GITHUB_APP_CLIENT_SECRET?: string;
   /** The Durable Object binding of the per-installation settings. */
   INSTALLATIONS?: ObjectNamespace;
+  /** The OAuth client id and secret of the public Notion connection users authorize. */
+  NOTION_CLIENT_ID?: string;
+  NOTION_CLIENT_SECRET?: string;
+  /** The token Notion signs the public connection's webhooks with. */
+  NOTION_EVENTS_VERIFICATION_TOKEN?: string;
+  /** The Durable Object binding of the page index, one object per Notion workspace. */
+  NOTION_WORKSPACES?: ObjectNamespace;
+  /** The Durable Object binding of the job that files one page event into one repository. */
+  SPEC_SYNC_JOB?: JobNamespace;
 };
 
 /** The part of the Workers execution context that the handlers use. */
@@ -67,6 +80,9 @@ const routes = new Map<string, Handler>([
   ['GET /health', health],
   ['POST /github', github],
   ['POST /notion', notion],
+  ['POST /notion/events', notionEvents],
+  ['GET /notion/connect', notionConnect],
+  ['GET /notion/oauth/callback', notionCallback],
   ['POST /sentry', sentry],
   ['GET /login', login],
   ['GET /login/callback', callback],
@@ -76,6 +92,9 @@ const routes = new Map<string, Handler>([
   ['POST /settings/mapping/delete', removeMapping],
   ['POST /settings/sentry', saveConnection],
   ['POST /settings/sentry/delete', removeConnection],
+  ['POST /settings/notion', savePage],
+  ['POST /settings/notion/delete', removePage],
+  ['POST /settings/notion/revoke', revokeNotion],
 ]);
 
 export default {

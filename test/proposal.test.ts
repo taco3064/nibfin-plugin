@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { FilingClient } from '../src/filing/client.ts';
-import { eventTime, proposalUpdated, readState, stateBlock, withState } from '../src/proposal/index.ts';
+import { eventTime, specUpdated, readState, stateBlock, withState } from '../src/proposal/index.ts';
 import { FakeGate } from './filing/fake.ts';
 import { E2E } from './filing/helpers.ts';
 
-const TITLE = 'Proposal updated';
+const TITLE = 'Spec updated';
 const marker = (id: string) => `<!-- nibfin-plus:notion-event ${id} -->`;
 
 const handle = (client: FilingClient, id: string, timestamp: string) =>
-  proposalUpdated({
+  specUpdated({
     client,
     repository: E2E,
     assignee: 'taco3064',
@@ -57,10 +57,9 @@ test('the first update creates the request; previous comes from the last closed 
     state('2026-11-27T01:00:00.000Z', '2026-11-27T01:00:00.000Z', '2026-11-21T00:00:00.000Z'),
   );
   const body = created?.body ?? '';
-  assert.ok(body.startsWith(`${marker('e1')}\nThe Nibfin Proposal changed.`));
+  assert.ok(body.startsWith(`${marker('e1')}\nThe Notion page mapped to this repository changed.`));
   assert.match(body, /- Previous handled update: 2026-11-21T00:00:00.000Z/);
-  assert.match(body, /Notion's version history \(kept 7 days on the Free plan\)/);
-  assert.match(body, /gets its `coverage-map\.json` entry in this repository.*\(Proposal R8\.15\)/);
+  assert.match(body, /Notion's version history/);
   assert.match(body, /## First event\n\nEvent time: 2026-11-27T01:00:00.000Z\nNotion event: e1\n/);
   assert.match(body, /```text\npage-1\nb1\nb2\n```/);
 });

@@ -1,15 +1,18 @@
 /*
- * The "Proposal updated" request: one open `request` Issue that collects the change events of the
- * Nibfin Proposal page (Proposal R8.13). Ported from `src/gate/proposal.ts` of
+ * The "Spec updated" request: one open `request` Issue that collects the change events of the Notion
+ * page mapped to a repository (Proposal R13.5, R8.13). Ported from `src/gate/proposal.ts` of
  * taco3064/nibfin-e2e at commit 39f3cdde49963f1ac0fcad879abe02b66c21686f.
  */
 import type { FilingClient } from '../filing/client.ts';
 import { filingContext } from '../filing/context.ts';
 import { fileSubject } from '../filing/file.ts';
 import { fence, readIssue, REQUEST_LABEL, type Filed, type FilingContext, type RequestIssue } from '../filing/types.ts';
-import { commentOnce, readBackProblems } from '../filing/write.ts';
+import { alreadyFiled, commentOnce, readBackProblems } from '../filing/write.ts';
 
-export const PROPOSAL_TITLE = 'Proposal updated';
+export const SPEC_TITLE = 'Spec updated';
+/** The title requests had before; an open one still counts as the repository's open request. */
+export const LEGACY_TITLE = 'Proposal updated';
+const TITLES = [SPEC_TITLE, LEGACY_TITLE];
 // nibfin-e2e writes and reads the same two markers, so their text must not change.
 export const PROPOSAL_STATE_MARKER = '<!-- nibfin-e2e:proposal-updated ';
 export const PROPOSAL_STATE_END = '<!-- nibfin-e2e:proposal-updated-end -->';
@@ -17,7 +20,19 @@ export const PROPOSAL_STATE_END = '<!-- nibfin-e2e:proposal-updated-end -->';
 /** How long before the event time the search for this event's own earlier writes starts. */
 const SINCE_MARGIN_MS = 60 * 60 * 1000;
 
-/** One change of the Proposal page. */
+/** What changed on the page, as far as it could be read. */
+export interface Changes {
+  /** Rule ids (`R<section>.<number>`) that changed blocks start with. */
+  rules: string[];
+  /** Headings of the changed sections. */
+  sections: string[];
+  /** Changed blocks that gave neither a rule id nor a section, with why. */
+  blocks: { id: string; note: string }[];
+  /** Whether the page's properties changed. */
+  properties: boolean;
+}
+
+/** One change of a page. */
 export interface ProposalEvent {
   /** Notion's event id; it goes into a hidden marker, so the caller admits only letters, digits and hyphens. */
   id: string;
@@ -25,6 +40,8 @@ export interface ProposalEvent {
   blockIds: string[];
   /** The event time, normalized to ISO-8601 UTC. */
   timestamp: string;
+  /** Absent when the page is not read. Its texts must hold no HTML comment opening. */
+  changes?: Changes;
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -80,10 +97,28 @@ export function withState(body: string, state: ProposalState): string {
 const minIso = (a: string, b: string) => (Date.parse(a) <= Date.parse(b) ? a : b);
 const maxIso = (a: string, b: string) => (Date.parse(a) >= Date.parse(b) ? a : b);
 
+/** The most unread or removed blocks listed one by one; the id list below holds them all. */
+const MAX_LISTED_BLOCKS = 100;
+
+const listed = (title: string, lines: string[]) => (lines.length ? ['', `${title}:`, '', fence(lines.join('\n'))] : []);
+
+/** The listing of what changed; text from Notion is only ever inside a fence. */
+function changeText({ rules, sections, blocks, properties }: Changes): string[] {
+  const notes = blocks.slice(0, MAX_LISTED_BLOCKS).map(({ id, note }) => `${id} (${note})`);
+  if (blocks.length > MAX_LISTED_BLOCKS) notes.push(`and ${blocks.length - MAX_LISTED_BLOCKS} more`);
+  return [
+    ...(properties ? ['', 'Page properties changed.'] : []),
+    ...listed('Changed rules', rules),
+    ...listed('Changed sections', sections),
+    ...listed('Changed blocks without a rule or section', notes),
+  ];
+}
+
 function eventText(event: ProposalEvent): string {
   return [
     `Event time: ${event.timestamp}`,
     `Notion event: ${event.id}`,
+    ...(event.changes ? changeText(event.changes) : []),
     '',
     'Page id and changed block ids:',
     '',
@@ -93,9 +128,7 @@ function eventText(event: ProposalEvent): string {
 
 function newBody(event: ProposalEvent, state: ProposalState): string {
   return [
-    'The Nibfin Proposal changed. The Scope stage reads the before and after text of each change in Notion\'s version history (kept 7 days on the Free plan): it compares the page between the previous handled update and the latest change event below. Each changed block starts with its rule\'s `R` id, so the changed rules are found there; the gate does not map block ids to rules (Proposal R8.13, R8.20).',
-    '',
-    'Each new or changed rule gets its `coverage-map.json` entry in this repository, either the scenarios that test it or a `notE2e` reason, because the Proposal no longer marks which rules are tested (Proposal R8.15).',
+    'The Notion page mapped to this repository changed. To read the text before and after each change, compare the page in Notion\'s version history between the previous handled update and the latest change event below.',
     '',
     stateBlock(state),
     '',
@@ -105,7 +138,7 @@ function newBody(event: ProposalEvent, state: ProposalState): string {
   ].join('\n');
 }
 
-/** The latest event time recorded on the most recently updated closed "Proposal updated" request. */
+/** The latest event time recorded on the most recently updated closed request. */
 async function previousHandled({ gh, repository }: FilingContext): Promise<string> {
   let length = 100;
   for (let page = 1; length === 100; page++) {
@@ -115,7 +148,7 @@ async function previousHandled({ gh, repository }: FilingContext): Promise<strin
     );
     if (!Array.isArray(data)) throw new Error('GitHub GET closed requests: expected a list');
     for (const issue of data) {
-      if (issue.pull_request || issue.title !== PROPOSAL_TITLE) continue;
+      if (issue.pull_request || !TITLES.includes(issue.title)) continue;
       const s = readState(issue.body ?? '');
       if (s) return s.latest;
     }
@@ -144,21 +177,33 @@ async function patchState(
 }
 
 function check(ctx: FilingContext, issue: RequestIssue, decision: Filed['decision'], reason: string): Filed {
-  const problems = readBackProblems(issue, PROPOSAL_TITLE, ctx.assignee);
+  // A reused request keeps the title it has; any other title is a problem.
+  const title = TITLES.includes(issue.title) ? issue.title : SPEC_TITLE;
+  const problems = readBackProblems(issue, title, ctx.assignee);
   if (problems.length)
     return {
-      title: PROPOSAL_TITLE,
+      title,
       decision: 'failed',
       number: issue.number,
       url: issue.html_url,
       reason: `read-back after "${decision}": ${problems.join('; ')}`,
     };
-  return { title: PROPOSAL_TITLE, decision, number: issue.number, url: issue.html_url, reason };
+  return { title, decision, number: issue.number, url: issue.html_url, reason };
+}
+
+/** The open request with the lowest number, under either title. */
+function openRequest(ctx: FilingContext): RequestIssue | undefined {
+  const found = TITLES.flatMap((title) => ctx.open.get(title) ?? []);
+  return found.sort((a, b) => a.number - b.number)[0];
 }
 
 async function fileOrUpdate(ctx: FilingContext, event: ProposalEvent): Promise<Filed> {
-  const open = ctx.open.get(PROPOSAL_TITLE);
-  if (open && !(open.body ?? '').includes(ctx.run.marker)) {
+  for (let open = openRequest(ctx); open; open = openRequest(ctx)) {
+    if ((open.body ?? '').includes(ctx.run.marker)) {
+      // An earlier delivery of this event created the request: only bring the times up to date.
+      const patched = await patchState(ctx, await readIssue(ctx, open.number), event);
+      return check(ctx, patched.issue, 'already filed', `this event filed #${open.number}`);
+    }
     const done = await commentOnce(ctx, open, `## Another event\n\n${eventText(event)}`);
     if (done.issue.state === 'open') {
       const patched = await patchState(ctx, done.issue, event);
@@ -169,15 +214,14 @@ async function fileOrUpdate(ctx: FilingContext, event: ProposalEvent): Promise<F
         `reused open request #${open.number}${patched.changed ? '; times updated' : ''}`,
       );
     }
-    ctx.open.delete(PROPOSAL_TITLE);
-  } else if (open) {
-    // An earlier delivery of this event created the request: only bring the times up to date.
-    const patched = await patchState(ctx, await readIssue(ctx, open.number), event);
-    return check(ctx, patched.issue, 'already filed', `this event filed #${open.number}`);
+    ctx.open.delete(open.title);
   }
+  // `fileSubject` knows a closed request of this event only under the new title.
+  const closed = (ctx.runIssues.get(LEGACY_TITLE) ?? []).find((found) => found.issue.state !== 'open');
+  if (closed) return alreadyFiled(ctx, { title: LEGACY_TITLE, body: '' }, closed.issue.number, 'this event');
   const previous = await previousHandled(ctx);
   const state = { earliest: event.timestamp, latest: event.timestamp, previous };
-  return fileSubject(ctx, { title: PROPOSAL_TITLE, body: newBody(event, state) });
+  return fileSubject(ctx, { title: SPEC_TITLE, body: newBody(event, state) });
 }
 
 export type ProposalFiling = {
@@ -190,20 +234,21 @@ export type ProposalFiling = {
 };
 
 /**
- * Creates the single open "Proposal updated" request, or comments on it once per event and widens
+ * Creates the single open "Spec updated" request, or comments on it once per event and widens
  * its earliest and latest times. A second handling of the same event recognizes its own writes by
  * the event's marker. Never throws: a failure is returned as the decision `failed`.
  */
-export async function proposalUpdated({ client, repository, assignee, event }: ProposalFiling): Promise<Filed> {
+export async function specUpdated({ client, repository, assignee, event }: ProposalFiling): Promise<Filed> {
   const run = {
     marker: `<!-- nibfin-plus:notion-event ${event.id} -->`,
     // Every write for an event comes after the change it reports; the margin absorbs clock differences.
     since: new Date(Date.parse(event.timestamp) - SINCE_MARGIN_MS).toISOString(),
   };
   try {
-    const ctx = await filingContext({ gh: client, repository, assignee, run }, [{ title: PROPOSAL_TITLE, body: '' }]);
+    const subjects = TITLES.map((title) => ({ title, body: '' }));
+    const ctx = await filingContext({ gh: client, repository, assignee, run }, subjects);
     return await fileOrUpdate(ctx, event);
   } catch (error) {
-    return { title: PROPOSAL_TITLE, decision: 'failed', reason: error instanceof Error ? error.message : String(error) };
+    return { title: SPEC_TITLE, decision: 'failed', reason: error instanceof Error ? error.message : String(error) };
   }
 }
