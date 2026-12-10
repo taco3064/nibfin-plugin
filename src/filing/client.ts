@@ -5,6 +5,12 @@ const PAGE = 100;
 /** The GitHub calls filing makes, as whatever identity the client's token has. */
 export type FilingClient = {
   /**
+   * Set by a client that never resends a write whose outcome is unknown. A create's `applied`
+   * check may then spend extra reads to find the Issue by number, as such a client is not bound
+   * by the time and subrequest limits of one invocation.
+   */
+  readonly findsByNumber?: true;
+  /**
    * One REST call; throws when it fails. `applied` is for a write that creates something: it is
    * read before a resend and returns what the earlier send created, or undefined.
    */

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHmac, generateKeyPairSync } from 'node:crypto';
 import { beforeEach, mock, test, type Mock } from 'node:test';
 
+import { ATTEMPT_TIMEOUT_MS, githubRequest } from '../src/github/app.ts';
 import { verifySignature } from '../src/github/webhook.ts';
 import worker, { type Env } from '../src/index.ts';
 import { MemoryObjects } from './settings/fake.ts';
@@ -707,4 +708,13 @@ test('missing App configuration or job binding drops a completed run with a log 
   }
   assert.equal(sent.length, 0);
   assert.deepEqual(logs(), broken.map(() => filingLine('app-config-missing')));
+});
+
+test('a call is bounded by the short time limit unless it names another', async () => {
+  const timeout = mock.method(AbortSignal, 'timeout');
+  answers['GET /one'] = [json(200, {})];
+  const call = { step: 'filing', method: 'GET', path: '/one', bearer: TOKEN } as const;
+  await githubRequest(call);
+  await githubRequest({ ...call, timeoutMs: 5 });
+  assert.deepEqual(timeout.mock.calls.map((c) => c.arguments[0]), [ATTEMPT_TIMEOUT_MS, 5]);
 });

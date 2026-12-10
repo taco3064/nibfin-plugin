@@ -13,8 +13,20 @@
 import { githubRequest, type Failure } from '../github/app.ts';
 import { failedCall, listPages, type FilingClient } from './client.ts';
 
-/** How many times a write is sent in all, as many as `githubRequest` attempts a call. */
+/**
+ * How many times a write is sent in all, as many as `githubRequest` attempts a call. Only a send
+ * that GitHub answered with a 4xx status, so did not apply, is followed by another.
+ */
 export const MAX_SENDS = 4;
+
+/**
+ * Bounds one send of a write. Creating an Issue can take GitHub longer than a read's bound, and it
+ * still creates the Issue after the client gives up. GitHub ends a request of its own after 10
+ * seconds, so with this margin a send normally gets an answer. A filing step runs in a Durable
+ * Object alarm, which has 15 minutes of wall time: far more than its 8 live calls can take, even
+ * if each were a write send.
+ */
+export const WRITE_TIMEOUT_MS = 30_000;
 
 type Call = { method: 'GET' | 'POST' | 'PATCH'; path: string };
 
@@ -85,15 +97,20 @@ export type JournaledClient = {
   halted: Promise<Halt>;
 };
 
+/** Whether GitHub's answer says it did not apply the write: a client error. */
+const refused = (status: number | null) => status !== null && status >= 400 && status < 500;
+
 /**
  * A `FilingClient` over `journal`, which it extends in place. At most `budget` live calls are
  * made; `persist` saves the journal, and is called before a write is sent so that a step cut off
  * during the send is known to have sent. Lists must be plain arrays: no wrapper `key` is kept.
  *
- * A write is sent once at a time. After a send without an answer, `applied` is read before the
- * next one (up to `MAX_SENDS` in all), and it reads through this client, so those reads are
- * journaled, counted and resumable too. A `pending` entry found on replay had a send of unknown
- * effect, so it is read before anything is sent.
+ * A write is sent once at a time. After a failed send, `applied` is read, through this client, so
+ * those reads are journaled, counted and resumable too. When it does not find the write, only a
+ * 4xx answer allows another send (up to `MAX_SENDS` in all). Without an answer, or with a 5xx or
+ * an unreadable 2xx, the effect is unknown and no read can prove the write was not applied, so it
+ * is given up. A `pending` entry found on replay with no status had a send of unknown effect: it
+ * is read, and never sent again.
  *
  * When a call cannot be answered, the returned promise never settles and `halted` does, so that
  * the `catch` blocks of the rules never see the reason.
@@ -166,10 +183,14 @@ export function journaledClient(options: {
           break;
         }
         if (earlier !== undefined) return finish<T>(here, { method, path, kind: 'done', status: state.status ?? 200, data: earlier });
+        // A write that may still have been applied: resending without knowing could create a duplicate.
+        if (!refused(state.status)) break;
       }
       if (state.sends >= MAX_SENDS) break;
       const bearerToken = await spend();
       state.sends += 1;
+      // The saved entry must not carry the previous answer: a step cut off during this send replays as unknown.
+      state.status = null;
       // The reads of the last check no longer say anything about what this send does.
       journal.length = here;
       journal.push(state);
@@ -179,7 +200,7 @@ export function journaledClient(options: {
       } catch (error) {
         return halt({ halt: 'error', error });
       }
-      const result = await githubRequest({ step: 'filing', method, path, bearer: bearerToken, body, attempts: 1 });
+      const result = await githubRequest({ step: 'filing', method, path, bearer: bearerToken, body, attempts: 1, timeoutMs: WRITE_TIMEOUT_MS });
       if (result.ok) return finish<T>(here, { method, path, kind: 'done', status: result.status, data: project(result.data) });
       state.status = result.status;
     }
@@ -191,5 +212,5 @@ export function journaledClient(options: {
     return listPages<T>(rest, path);
   }
 
-  return { client: { rest, list }, halted };
+  return { client: { rest, list, findsByNumber: true }, halted };
 }
