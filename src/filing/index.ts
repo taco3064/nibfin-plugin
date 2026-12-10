@@ -9,6 +9,7 @@ import {
   type Run,
   type SharedReads,
   type Subject,
+  type Target,
 } from './types.ts';
 
 export { CallFailed, filingClient, type FilingClient } from './client.ts';
@@ -28,6 +29,8 @@ export type Filing = {
   /** The login assigned to a new request whose subject names none that can be assigned. */
   assignee: string;
   run: Run;
+  /** See `Target.setter`. */
+  setter?: Target['setter'];
   subjects: readonly Subject[];
   /**
    * Shared by successive filings of one run, so that each counts what the earlier ones wrote. It
@@ -69,10 +72,10 @@ export async function startFiling(
   filing: Filing,
   shared?: SharedReads | (() => Promise<SharedReads>),
 ): Promise<{ context: FilingContext } | { failed: Filed[] }> {
-  const { client, repository, assignee, run, subjects, carry } = filing;
+  const { client, repository, assignee, run, setter, subjects, carry } = filing;
   try {
     const snapshot = typeof shared === 'function' ? await shared() : shared;
-    return { context: await filingContext({ gh: client, repository, assignee, run }, subjects, carry, snapshot) };
+    return { context: await filingContext({ gh: client, repository, assignee, run, setter }, subjects, carry, snapshot) };
   } catch (error) {
     return { failed: failAll(subjects, error instanceof Error ? error.message : String(error)) };
   }

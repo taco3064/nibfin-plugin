@@ -2,6 +2,7 @@
  * The settings a function reads for a repository of an installation: what was saved, and for a
  * section nothing was saved for, what the Worker's variables say about the operator's repositories.
  */
+import { E2E_WORKFLOW_PATH } from '../filing/e2e-run.ts';
 import type { Env } from '../index.ts';
 import { Budget } from './budget.ts';
 import { FUNCTIONS, getRepositories, type FunctionName, type Mapping } from './store.ts';
@@ -24,7 +25,7 @@ export function legacySections(env: Env, fullName: string): Partial<Record<Funct
   const is = (variable: string | undefined) => variable?.trim().toLowerCase() === name;
   const sections: Partial<Record<FunctionName, unknown>> = {};
   if (env.RETEST_TARGET && env.RETEST_SOURCES?.split(',').some(is)) sections.retest = { target: env.RETEST_TARGET };
-  if (is(env.FILING_REPOSITORY)) sections.filing = { mode: env.PLUS_FILING };
+  if (is(env.FILING_REPOSITORY)) sections.filing = { workflow: E2E_WORKFLOW_PATH, mode: env.PLUS_FILING, format: 1 };
   if (is(env.PROPOSAL_REPOSITORY)) sections.notion = { pageId: env.NOTION_PAGE_ID, assignee: env.PROPOSAL_ASSIGNEE };
   if (is(env.SENTRY_TARGET)) sections.sentry = { projectSlug: env.SENTRY_PROJECT_SLUG };
   return sections;

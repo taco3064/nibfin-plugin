@@ -8,6 +8,7 @@ import { legsMarked, remember, wrote } from './context.ts';
 import {
   commentsPath,
   containsAll,
+  runText,
   issuesPath,
   labelNames,
   MAX_BODY,
@@ -36,6 +37,8 @@ export interface Chosen {
   login: string;
   /** The login the subject named, when it could not be assigned. */
   notAssignable?: string;
+  /** Who was assigned instead, as the decision's reason names them. */
+  fallbackName?: string;
 }
 
 /**
@@ -44,7 +47,8 @@ export interface Chosen {
  */
 async function assigneeFor(ctx: FilingContext, { assignee }: Subject): Promise<Chosen> {
   if (!assignee || assignee === ctx.assignee) return { login: ctx.assignee };
-  const fallback = { login: ctx.assignee, notAssignable: assignee };
+  const fallbackName = ctx.setter ? 'the admin who set up the workflow' : 'the owner';
+  const fallback = { login: ctx.assignee, notAssignable: assignee, fallbackName };
   if (!LOGIN.test(assignee)) return fallback;
   try {
     await ctx.gh.rest('GET', `/repos/${ctx.repository}/assignees/${assignee}`);
@@ -84,7 +88,9 @@ export const markersOf = (legs: Legs, platforms: readonly string[]) => platforms
 
 /** The text for exactly `platforms`, in that order. */
 export function legText(legs: Legs, platforms: readonly string[]): string {
-  const found = legs.texts.find(
+  const { sections } = legs;
+  if (sections) return platforms.map((p) => `### ${p}\n\n${sections[p] as string}`).join('\n\n');
+  const found = legs.texts?.find(
     (t) => t.platforms.length === platforms.length && t.platforms.every((p, i) => p === platforms[i]),
   );
   if (!found) throw new Error(`no leg text for ${platforms.join(', ')}`);
@@ -120,7 +126,7 @@ export async function commentOnce(
 ): Promise<{ decision: 'commented' | 'already commented'; issue: RequestIssue }> {
   const comments = await ctx.gh.list<Comment>(`${commentsPath(ctx.repository, issue.number)}?${sinceQuery(ctx.run)}`);
   let decision: 'commented' | 'already commented' = 'already commented';
-  if (!comments.some((c) => (c.body ?? '').includes(ctx.run.marker))) {
+  if (!comments.some((c) => runText(c.body, ctx.run.marker))) {
     await postComment(ctx, ctx.repository, issue.number, comment);
     wrote(ctx, { title: issue.title, number: issue.number, created: false, legs: [] });
     decision = 'commented';
@@ -219,7 +225,7 @@ export function result(
   }
   if (assigned?.notAssignable !== undefined) {
     filed.notAssignable = assigned.notAssignable;
-    filed.reason += `; ${assigned.notAssignable} cannot be assigned; assigned the owner`;
+    filed.reason += `; ${assigned.notAssignable} cannot be assigned; assigned ${assigned.fallbackName}`;
   }
   return filed;
 }

@@ -425,7 +425,8 @@ test('a final file uploaded before the report last started is stale: it is not f
   upload('requests', doc([plain('from the earlier attempt')]), { created_at: BEFORE });
   await run('write', { attempt: 2 });
   assert.deepEqual(states(), { requests: 'stale' });
-  assert.deepEqual(downloads, []);
+  // Read once, to learn which version it is: a version 2 list is never stale.
+  assert.deepEqual(downloads, [1]);
   assert.deepEqual(titles(), ['Job failed: report']);
   assert.match(issues()[0]?.body ?? '', /uploaded before the job's last start \(stale\)/);
 });

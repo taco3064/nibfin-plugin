@@ -132,7 +132,7 @@ test('a requests file longer than a chunk is stored in pieces and filed whole', 
     storage.alarm = null;
     await job.alarm();
   }
-  assert.deepEqual(stored('read:0'), { state: 'usable', problem: null, marker: runMarker(String(RUN)), count: 2, chunks: 3 });
+  assert.deepEqual(stored('read:0'), { state: 'usable', problem: null, marker: runMarker(String(RUN)), count: 2, chunks: 3, version: 1 });
   for (const k of [0, 1, 2]) assert.ok(typeof storage.data.get(`subjects:0:${k}`) === 'string');
   assert.ok((storage.data.get('subjects:0:0') as string).length <= CHUNK);
   assert.equal(storage.data.has('subjects:0:3'), false);

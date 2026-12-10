@@ -46,7 +46,7 @@ test('the variables are the operator\'s settings until a stored section replaces
     SENTRY_PROJECT_SLUG: 'site',
   });
   assert.deepEqual(legacySections(env, 'o/web'), { retest: { target: 'o/e2e' }, sentry: { projectSlug: 'site' } });
-  assert.deepEqual(legacySections(env, 'O/E2E'), { filing: { mode: 'write' }, notion: { pageId: 'page', assignee: 'o' } });
+  assert.deepEqual(legacySections(env, 'O/E2E'), { filing: { workflow: '.github/workflows/e2e.yml', mode: 'write', format: 1 }, notion: { pageId: 'page', assignee: 'o' } });
   assert.deepEqual(legacySections(env, 'x/web'), {});
   assert.deepEqual(legacySections(environment(objects, { RETEST_TARGET: 'o/e2e' }), 'o/core'), {});
   assert.deepEqual(legacySections(environment(objects, { RETEST_SOURCES: 'o/core' }), 'o/core'), {});

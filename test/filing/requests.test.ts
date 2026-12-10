@@ -78,7 +78,7 @@ test('subjects are filed in order and answered in input order', async () => {
 
 test('a leg subject without the text for its missing legs fails, naming the platforms', async () => {
   const draft = legSubject(TITLE, ['linux', 'macos'])('42');
-  legsOf(draft).texts = legsOf(draft).texts.filter((t) => t.platforms.length === 1);
+  legsOf(draft).texts = legsOf(draft).texts?.filter((t) => t.platforms.length === 1);
   for (const gh of [new FakeGate(), covered()]) {
     const f = await file(gh, '42', draft);
     assert.equal(f.decision, 'failed');

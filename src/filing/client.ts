@@ -27,6 +27,9 @@ export type FilingClient = {
   list<T = unknown>(path: string, key?: string): Promise<T[]>;
 };
 
+/** Whether GitHub's answer says it did not apply a write: a client error. */
+export const refused = (status: number | null) => status !== null && status >= 400 && status < 500;
+
 /** A call that was given up. `failure` holds what is safe to log about it. */
 export class CallFailed extends Error {
   readonly failure: Failure;

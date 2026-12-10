@@ -11,7 +11,7 @@
  * answers give the same calls in the same order.
  */
 import { githubRequest, type Failure } from '../github/app.ts';
-import { failedCall, listPages, type FilingClient } from './client.ts';
+import { failedCall, listPages, refused, type FilingClient } from './client.ts';
 
 /**
  * How many times a write is sent in all, as many as `githubRequest` attempts a call. Only a send
@@ -82,6 +82,11 @@ function trimBody(body: string): string {
 export function project(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(project);
   if (value === null || typeof value !== 'object') return value;
+  // A collaborator's permission: of the account only the id is read, to tell it from a namesake.
+  if ('permission' in value) {
+    const { permission, user } = value as { permission: unknown; user?: { id?: unknown } | null };
+    return { permission, user: { id: user?.id } };
+  }
   const out: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(value)) {
     if (!KEPT.has(key)) continue;
@@ -99,9 +104,6 @@ export type JournaledClient = {
   /** Settles with the first thing that ends the unit early; never settles when none does. */
   halted: Promise<Halt>;
 };
-
-/** Whether GitHub's answer says it did not apply the write: a client error. */
-const refused = (status: number | null) => status !== null && status >= 400 && status < 500;
 
 /**
  * A `FilingClient` over `journal`, which it extends in place. At most `budget` live calls are

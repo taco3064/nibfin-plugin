@@ -4,14 +4,27 @@
  * is written for a subject; the modules it imports do the reads, the writes and the covering lookup.
  */
 
-import { wrote } from './context.ts';
+import { CallFailed, refused } from './client.ts';
+import { legsMarked, mayWrite, wrote } from './context.ts';
 import { coveringIssues, coverLegs, SCENARIO_FAILED } from './cover.ts';
-import { readIssue, type Filed, type FilingContext, type Legs, type Subject } from './types.ts';
+import {
+  commentsPath,
+  readIssue,
+  sinceQuery,
+  type Comment,
+  type CommentTarget,
+  type Filed,
+  type FilingContext,
+  type Legs,
+  type Subject,
+} from './types.ts';
 import { alreadyFiled, commentOnce, create, legText, markersOf, postComment, result } from './write.ts';
 
 /**
  * Where `fileLegs` would file a new request: for a `Scenario failed` subject, first looks for a
- * covering Issue and comments there instead (Proposal R8.20). Without one, or when the lookup or
+ * covering Issue and comments there instead (Proposal R8.20). A subject of a public list, built
+ * from `sections`, has no such lookup: its workflow names where to comment.
+ * Without one, or when the lookup or
  * the comment cannot be completed, files the request as before and says why in the reason.
  */
 async function fileOrCover(
@@ -23,7 +36,7 @@ async function fileOrCover(
 ): Promise<Filed> {
   let file = [...missing];
   let why = '';
-  if (subject.title.startsWith(SCENARIO_FAILED)) {
+  if (!legs.sections && subject.title.startsWith(SCENARIO_FAILED)) {
     const lookup = await coveringIssues(ctx, subject.title);
     if ('unreadable' in lookup) {
       why = `the Origin chain could not be read (${lookup.unreadable}); `;
@@ -68,14 +81,53 @@ async function fileLegs(ctx: FilingContext, subject: Subject, legs: Legs): Promi
 }
 
 /**
+ * Comments a subject on the Issue it names, once per run and platform. When Plus may not write
+ * there, the Issue cannot be read, or GitHub refuses the comment, the subject is filed under its
+ * title instead, so that no failure is dropped. A comment whose outcome is unknown (no answer, or
+ * a 5xx) may be on the Issue already: the subject is then `failed`, not filed a second time.
+ */
+async function commentOnTarget(ctx: FilingContext, subject: Subject, target: CommentTarget): Promise<Filed> {
+  const { repository, number, marker } = target;
+  const name = `${repository}#${number}`;
+  const instead = async (why: string): Promise<Filed> => {
+    const filed = await fileSubject(ctx, { ...subject, commentOn: undefined });
+    return { ...filed, reason: `${why}; ${filed.reason}` };
+  };
+  if (!(await mayWrite(ctx, repository))) return instead(`Plus may not write to ${name}`);
+  const { legs } = subject;
+  let decision: Filed['decision'] = 'already commented';
+  let sending = false;
+  try {
+    const comments = await ctx.gh.list<Comment>(`${commentsPath(repository, number)}?${sinceQuery(ctx.run)}`);
+    const ours = comments.map((c) => c.body ?? '').filter((text) => text.includes(marker));
+    const marked = legsMarked(ours, [subject]);
+    const missing = legs?.platforms.filter((p) => !marked.has(p)) ?? [];
+    if (legs ? missing.length : !ours.length) {
+      const text = legs ? legText(legs, missing) : subject.body;
+      sending = true;
+      await postComment(ctx, repository, number, text, [marker, ...(legs ? markersOf(legs, missing) : [])]);
+      decision = 'commented';
+    }
+  } catch (error) {
+    if (sending && !(error instanceof CallFailed && refused(error.failure.status))) throw error;
+    return instead(`commenting on ${name} failed (${(error as Error).message})`);
+  }
+  const issue = await readIssue(ctx, number, repository);
+  const reason = `${decision} on ${name}, which the entry names`;
+  return { title: subject.title, decision, number, url: issue.html_url, reason };
+}
+
+/**
  * Files one subject: reuses the open `request` with the same title by commenting once per
  * run, which leaves its assignees alone, otherwise creates it with the label and the assignee in
  * one call, then reads it back. Safe to redo: a re-run attempt of the same run recognizes its marker, and an
  * Issue this run already filed under the title stays the filing even after it was closed.
- * A subject with `legs` is filed per leg (see `fileLegs`).
+ * A subject with `legs` is filed per leg (see `fileLegs`), and one with `commentOn` becomes a
+ * comment there (see `commentOnTarget`).
  */
 export async function fileSubject(ctx: FilingContext, subject: Subject): Promise<Filed> {
   try {
+    if (subject.commentOn) return await commentOnTarget(ctx, subject, subject.commentOn);
     if (subject.legs) return await fileLegs(ctx, subject, subject.legs);
     const open = ctx.open.get(subject.title);
     if (open && (open.body ?? '').includes(ctx.run.marker)) {

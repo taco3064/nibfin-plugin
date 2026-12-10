@@ -10,6 +10,7 @@ import {
   labelNames,
   readIssue,
   REQUEST_LABEL,
+  runText,
   sinceQuery,
   type Carried,
   type Carry,
@@ -56,7 +57,7 @@ async function runIssueTexts({ gh, repository, run }: Target, wanted: ReadonlySe
   for (const issue of await gh.list<RequestIssue>(`${issuesPath(repository)}?state=all&${sinceQuery(run)}`)) {
     if (issue.pull_request || !wanted.has(issue.title)) continue;
     const comments = await gh.list<Comment>(`${commentsPath(repository, issue.number)}?${sinceQuery(run)}`);
-    const texts = [issue.body ?? '', ...comments.map((c) => c.body ?? '')].filter((t) => t.includes(run.marker));
+    const texts = [issue.body ?? '', ...comments.map((c) => c.body ?? '')].filter((t) => runText(t, run.marker));
     if (texts.length) out.push({ issue, texts });
   }
   return out;
@@ -92,6 +93,37 @@ export async function readShared(target: Target, titles: readonly string[]): Pro
     open: [...open.values()].filter((issue) => wanted.has(issue.title)),
     issues: await runIssueTexts(target, wanted),
   };
+}
+
+/**
+ * Whether filing may comment on an Issue of `repository`. The filing repository was checked when
+ * the run was taken up, and without a setter (the Worker variables' setting) any repository the
+ * token reaches may be written. Otherwise it must be a repository of the same account, which an
+ * installation is bound to, that the token can read and the setter is still admin of: GitHub sends
+ * no event for a lost permission. A check that fails counts as no.
+ */
+export function mayWrite(ctx: FilingContext, repository: string): Promise<boolean> {
+  const name = repository.toLowerCase();
+  const home = ctx.repository.toLowerCase();
+  const { setter } = ctx;
+  if (!setter || name === home) return Promise.resolve(true);
+  if (name.split('/')[0] !== home.split('/')[0]) return Promise.resolve(false);
+  ctx.writable ??= new Map();
+  let answer = ctx.writable.get(name);
+  if (!answer) {
+    answer = (async () => {
+      try {
+        await ctx.gh.rest('GET', `/repos/${repository}`);
+        const path = `/repos/${repository}/collaborators/${encodeURIComponent(setter.login)}/permission`;
+        const { data } = await ctx.gh.rest<{ permission?: unknown; user?: { id?: unknown } | null } | null>('GET', path);
+        return data?.permission === 'admin' && data.user?.id === setter.id;
+      } catch {
+        return false;
+      }
+    })();
+    ctx.writable.set(name, answer);
+  }
+  return answer;
 }
 
 export function remember(known: FilingContext['known'], title: string, number: number): void {

@@ -5,6 +5,7 @@ import { beforeEach, mock, test, type Mock } from 'node:test';
 import { ATTEMPT_TIMEOUT_MS, githubRequest } from '../src/github/app.ts';
 import { verifySignature } from '../src/github/webhook.ts';
 import worker, { type Env } from '../src/index.ts';
+import { putSection } from '../src/settings/store.ts';
 import { MemoryObjects } from './settings/fake.ts';
 
 const { privateKey } = generateKeyPairSync('rsa', {
@@ -508,12 +509,22 @@ test('GET /github returns 404', async () => {
   assert.equal(response.status, 404);
 });
 
-const filingEnv: Env = { ...env, FILING_REPOSITORY: 'taco3064/nibfin-e2e', PLUS_FILING: 'write' };
+const filingEnv: Env = {
+  ...env,
+  FILING_REPOSITORY: 'taco3064/nibfin-e2e',
+  PLUS_FILING: 'write',
+  // The store is fresh for each test.
+  get INSTALLATIONS() {
+    return env.INSTALLATIONS;
+  },
+};
 
 function completed(over: { action?: string; repository?: string; owner?: unknown; run?: Record<string, unknown> } = {}) {
   return JSON.stringify({
     action: over.action ?? 'completed',
+    installation: { id: 7 },
     repository: {
+      id: 70,
       full_name: over.repository ?? 'taco3064/nibfin-e2e',
       owner: 'owner' in over ? over.owner : { login: 'taco3064' },
     },
@@ -583,6 +594,10 @@ test('a completed e2e run is answered with 202 and handed to its job, without a 
     },
     assignee: 'taco3064',
     mode: 'write',
+    installationId: 7,
+    repositoryId: 70,
+    workflow: '.github/workflows/e2e.yml',
+    format: 1,
   });
   assert.equal(output.mock.callCount(), 0);
   assert.ok(!handoffs[0]?.body.includes(privateKey));
@@ -650,21 +665,16 @@ test('a handoff that fails is logged with a fixed reason', async () => {
   }
 });
 
-test('workflow_run events that are not a completed e2e run to file are ignored', async () => {
+test('workflow_run events that are not of a completed run hand nothing off and log nothing', async () => {
   const cases: Options[] = [
     { body: 'null' },
     { body: completed({ action: 'requested' }) },
     { body: completed({ action: 'in_progress' }) },
-    { body: completed({ repository: 'taco3064/other' }) },
     { body: JSON.stringify({ action: 'completed' }) },
     { body: JSON.stringify({ action: 'completed', repository: { full_name: 'taco3064/nibfin-e2e' } }) },
-    { body: completed({ run: { path: '.github/workflows/ci.yml' } }) },
     { body: completed({ run: { id: 0 } }) },
     { body: completed({ run: { id: '500' } }) },
     { body: completed({ run: { run_attempt: undefined } }) },
-    { env: { ...filingEnv, FILING_REPOSITORY: undefined } },
-    { env: { ...filingEnv, PLUS_FILING: undefined } },
-    { env: { ...filingEnv, PLUS_FILING: 'Write' } },
     { event: 'issues' },
   ];
   const { jobs, handoffs } = namespace(() => new Response('accepted', { status: 202 }));
@@ -679,19 +689,42 @@ test('workflow_run events that are not a completed e2e run to file are ignored',
   assert.equal(output.mock.callCount(), 0);
 });
 
-test('a completed run without a start time or an owner is logged and dropped', async () => {
-  const cases = [
-    completed({ run: { run_started_at: undefined, created_at: 'never' } }),
-    completed({ owner: undefined }),
-    completed({ owner: { login: '' } }),
+test('a completed run no setting names is accepted, and then left without a handoff or a log line', async () => {
+  const cases: Options[] = [
+    { body: completed({ repository: 'taco3064/other' }) },
+    { body: completed({ run: { path: '.github/workflows/ci.yml' } }) },
+    { env: { ...filingEnv, FILING_REPOSITORY: undefined } },
+    { env: { ...filingEnv, PLUS_FILING: undefined } },
+    { env: { ...filingEnv, PLUS_FILING: 'Write' } },
   ];
-  for (const body of cases) {
-    const { response, pending } = await runEvent({ body });
-    assert.equal(response.status, 200);
-    assert.equal(pending.length, 0);
+  const { jobs, handoffs } = namespace(() => new Response('accepted', { status: 202 }));
+  for (const options of cases) {
+    const { response } = await runEvent({ ...options, env: { ...(options.env ?? filingEnv), FILING_JOB: jobs } });
+    assert.equal(response.status, 202, JSON.stringify(options));
   }
+  assert.equal(handoffs.length, 0);
   assert.equal(sent.length, 0);
-  assert.deepEqual(logs(), cases.map(() => ({ ...filingLine('filing-event-unusable'), run: null })));
+  assert.equal(output.mock.callCount(), 0);
+});
+
+test('a completed run without a start time or an owner is logged and dropped', async () => {
+  const { jobs, handoffs } = namespace(() => new Response('accepted', { status: 202 }));
+  const env = { ...filingEnv, FILING_JOB: jobs };
+  const noStart = completed({ run: { run_started_at: undefined, created_at: 'never' } });
+  const first = await runEvent({ body: noStart, env });
+  assert.equal(first.response.status, 200);
+  assert.equal(first.pending.length, 0);
+  // Of another repository, such a run says nothing.
+  const other = completed({ repository: 'taco3064/other', run: { run_started_at: undefined, created_at: 'never' } });
+  assert.equal(await (await runEvent({ body: other, env })).response.text(), 'ignored');
+  for (const owner of [undefined, { login: '' }]) await runEvent({ body: completed({ owner }), env });
+  assert.equal(handoffs.length, 0);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(logs(), [
+    { ...filingLine('filing-event-unusable'), run: null },
+    filingLine('filing-event-unusable'),
+    filingLine('filing-event-unusable'),
+  ]);
 });
 
 test('missing App configuration or job binding drops a completed run with a log line', async () => {
@@ -700,6 +733,7 @@ test('missing App configuration or job binding drops a completed run with a log 
     { GITHUB_APP_ID: undefined, FILING_JOB: jobs },
     { GITHUB_APP_PRIVATE_KEY: undefined, FILING_JOB: jobs },
     { FILING_JOB: undefined },
+    { INSTALLATIONS: undefined, FILING_JOB: jobs },
   ];
   for (const incomplete of broken) {
     const { response, pending } = await runEvent({ env: { ...filingEnv, ...incomplete } });
@@ -708,6 +742,66 @@ test('missing App configuration or job binding drops a completed run with a log 
   }
   assert.equal(sent.length, 0);
   assert.deepEqual(logs(), broken.map(() => filingLine('app-config-missing')));
+});
+
+/** Saves a filing setting for repository 70 of `installation`, set by `login`. */
+async function saveFiling(installation: number, login: string, over: Record<string, unknown> = {}): Promise<void> {
+  await putSection(installation, (env.INSTALLATIONS as MemoryObjects).store(), { id: 70, fullName: 'acme/site' }, 'filing', {
+    workflow: '.github/workflows/ci.yml',
+    mode: 'write',
+    format: 2,
+    setBy: { id: installation, login },
+    setAt: '2026-12-10T00:00:00.000Z',
+    ...over,
+  });
+}
+
+const ownRun = (installation: number, run: Record<string, unknown> = {}) => {
+  const payload = JSON.parse(completed({
+    repository: 'acme/site',
+    run: { path: '.github/workflows/ci.yml', head_repository: { id: 70 }, ...run },
+  }));
+  return JSON.stringify({ ...payload, installation: { id: installation } });
+};
+
+test('two installations each file only by their own setting, with their own setter', async () => {
+  await saveFiling(1, 'ann');
+  await saveFiling(2, 'bob', { mode: 'log', format: 1 });
+  const { jobs, handoffs, names } = namespace(() => new Response('accepted', { status: 202 }));
+  for (const installation of [1, 2, 3]) {
+    const { response } = await runEvent({ body: ownRun(installation), env: { ...filingEnv, FILING_JOB: jobs } });
+    assert.equal(response.status, 202);
+  }
+  assert.deepEqual(names, ['inst:1:70#500#1', 'inst:2:70#500#1']);
+  const inputs = handoffs.map((h) => JSON.parse(h.body));
+  assert.deepEqual(inputs.map((i) => [i.installationId, i.assignee, i.setter, i.mode, i.format]), [
+    [1, 'ann', { id: 1, login: 'ann' }, 'write', 2],
+    [2, 'bob', { id: 2, login: 'bob' }, 'log', 1],
+  ]);
+  assert.equal(sent.length, 0);
+  assert.equal(output.mock.callCount(), 0);
+});
+
+test('a saved setting files only its workflow, never a fork\'s run, and replaces the variables', async () => {
+  await saveFiling(1, 'ann');
+  const { jobs, handoffs } = namespace(() => new Response('accepted', { status: 202 }));
+  const options = { env: { ...filingEnv, FILING_JOB: jobs, FILING_REPOSITORY: 'acme/site' } };
+  await runEvent({ ...options, body: ownRun(1, { path: '.github/workflows/e2e.yml' }) });
+  await runEvent({ ...options, body: ownRun(1, { head_repository: { id: 71 } }) });
+  assert.equal(output.mock.callCount(), 0);
+  await runEvent({ ...options, body: ownRun(1, { head_repository: null }) });
+  assert.deepEqual(logs(), [{ ...filingLine('filing-event-unusable'), repository: 'acme/site' }]);
+  await saveFiling(1, 'ann', { mode: 'off' });
+  await runEvent({ ...options, body: ownRun(1) });
+  assert.equal(handoffs.length, 0);
+});
+
+test('settings that cannot be read drop the run, whatever the variables say', async () => {
+  (env.INSTALLATIONS as MemoryObjects).failing.add('* get-repositories');
+  const { jobs, handoffs } = namespace(() => new Response('accepted', { status: 202 }));
+  await runEvent({ env: { ...filingEnv, FILING_JOB: jobs } });
+  assert.equal(handoffs.length, 0);
+  assert.deepEqual(logs(), [filingLine('filing-settings-unreadable')]);
 });
 
 test('a call is bounded by the short time limit unless it names another', async () => {

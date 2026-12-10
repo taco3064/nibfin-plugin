@@ -57,7 +57,7 @@ test('an installation page reads its admin repositories with one object call', a
   const text = await answer.text();
   assert.equal(answer.status, 200);
   assert.deepEqual(objects.sent, [{ id: 1, command: 'get-repositories' }, { id: 1, command: 'list-notion-auths' }]);
-  assert.match(text, /&lt;b&gt;.*\(saved\)/);
+  assert.match(text, /Mode: &lt;b&gt;<\/li>/);
   assert.match(text, /site.*\(from Worker variables\)/);
   assert.match(text, /Verification notice \/ retest: beta\/one, set by alice/);
   assert.match(text, /Not set/);
@@ -79,7 +79,8 @@ test('each admin repository shows where its notice goes, with a form to map it',
     assert.ok(block.includes(`name="source" value="${id}"`));
   }
   assert.ok(!text.includes('<option value="retest">'));
-  assert.ok(text.includes('<option value="filing">'));
+  // Every function has a block of its own, so there is no general mapping form.
+  assert.ok(!text.includes('Save a mapping') && !text.includes('<select name="function">'));
 
   env.RETEST_SOURCES = undefined;
   const unset = await (await send(env, '/settings?installation=1')).text();
@@ -96,7 +97,7 @@ test('a user without admin sees names only, and nothing is read', async () => {
   github.add(4, 'delta', [40, 'one', false]);
   const text = await (await send(env, '/settings?installation=4')).text();
   assert.match(text, /delta\/one/);
-  assert.ok(!text.includes('Save a mapping'));
+  assert.ok(!text.includes('<section>'));
   assert.equal(objects.sent.length, 0);
 });
 

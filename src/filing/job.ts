@@ -1,26 +1,32 @@
 /*
- * The durable job that files one completed nibfin-e2e run attempt. The `workflow_run` webhook only
+ * The durable job that files one completed run attempt of a filing workflow. The `workflow_run` webhook only
  * hands the run over; the job then advances one persisted step per alarm, so that no single
  * invocation has to read the whole run and file every batch within one invocation's limits. The
  * steps are those of `fileE2eRun`: read the run, read each artifact, decide the `Job failed`
  * requests, file each batch, finish. A batch is filed in steps too: what its subjects share is read
  * once for the run, and each subject is filed by its own steps, each making a bounded number of
  * GitHub calls however many subjects and earlier requests the run has.
+ *
+ * The batches are one per version 1 artifact, in artifact order, then the version 1 `Job failed`
+ * requests, then one batch with what the version 2 lists of the run and its rules ask for.
  */
 import {
   artifactLine,
+  E2E_WORKFLOW_PATH,
   failedJobs,
   logBatch,
   logDecision,
   MAX_ARTIFACT_BYTES,
   planRun,
   readRunArtifact,
+  runMarker,
   type Artifact,
   type Batch,
   type E2eLine,
   type E2eRun,
   type FilingMode,
   type Job,
+  type ListVersion,
   type Plan,
   type Read,
   type ReadSummary,
@@ -29,8 +35,16 @@ import { fileSubject } from './file.ts';
 import { loadContext, readShared, saveContext, type SavedContext } from './context.ts';
 import { CallFailed, filingClient, filingProblem, startFiling, type Carry, type Filed, type Subject } from './index.ts';
 import { journaledClient, type Halt, type JournalEntry } from './journal.ts';
-import type { SharedReads } from './types.ts';
-import { downloadArtifact, installationToken, type AppCredentials, type Failure } from '../github/app.ts';
+import { failedJob, listFailure, listMarker, mergeLists, type Listed, type ListEntry } from './list.ts';
+import type { Setter, SharedReads } from './types.ts';
+import {
+  downloadArtifact,
+  installationToken,
+  installationWideToken,
+  type AppCredentials,
+  type Failure,
+} from '../github/app.ts';
+import { stillAdmin } from '../settings/mapping.ts';
 
 /** How many invocations of one step may start before the job gives up on it. */
 export const MAX_TRIES = 5;
@@ -50,7 +64,7 @@ export const MAX_STEP_CALLS = 8;
  * that the filing rules (`file.ts` and the modules it imports), `client.ts` or `journal.ts` make, what `project` keeps of an answer, or the shape
  * of that stored state: a step that finds another format starts the batch over, which is safe.
  */
-export const STATE_FORMAT = 3;
+export const STATE_FORMAT = 4;
 
 /** What the webhook hands over. It holds no credential. */
 export type JobInput = {
@@ -59,6 +73,15 @@ export type JobInput = {
   run: E2eRun;
   assignee: string;
   mode: FilingMode;
+  /** The ids of the event; a job handed over before they were passed lacks them. */
+  installationId?: number;
+  repositoryId?: number;
+  /** The path of the workflow file. */
+  workflow?: string;
+  /** The list version the setting declares; absent means 1. */
+  format?: ListVersion;
+  /** The admin who saved the setting; absent for the Worker variables' setting. */
+  setter?: Setter;
 };
 
 type Cursor =
@@ -96,7 +119,18 @@ export type JobState = { storage: JobStorage };
 
 export type JobEnv = { GITHUB_APP_ID?: string; GITHUB_APP_PRIVATE_KEY?: string };
 
-type ReadMeta = { state: Read['state']; problem: string | null; marker: string | null; count: number; chunks: number };
+type ReadMeta = {
+  state: Read['state'];
+  problem: string | null;
+  marker: string | null;
+  count: number;
+  chunks: number;
+  /** The version of a usable file; absent means 1. */
+  version?: ListVersion;
+};
+
+/** The run's plan, with the jobs that did not succeed. */
+type StoredPlan = Plan & { failed?: Job[] };
 
 /** Which key holds what; every key but `job` goes when the job finishes. */
 const JOB = 'job';
@@ -104,7 +138,9 @@ const PLAN = 'run';
 const FAILURES = 'failures';
 const CARRY = 'carry';
 const meta = (index: number) => `read:${index}`;
-const chunk = (index: number, k: number) => `subjects:${index}:${k}`;
+const chunk = (index: number | 'merged', k: number) => `subjects:${index}:${k}`;
+/** The count and pieces of the batch merged from the version 2 lists, under the prefixes of the reads. */
+const MERGED = 'read:merged';
 const SHARED = 'shared';
 const CTX = 'ctx';
 const JOURNAL = 'journal';
@@ -291,19 +327,27 @@ export class FilingJob {
     // repositories may cover requests, so it is not limited to this repository.
     let minted: Promise<string> | undefined;
     const token = () => minted ??= (async () => {
-      const result = credentials
-        ? await installationToken(credentials as AppCredentials, repository, { permissions: { issues: 'write', actions: 'read' } })
-        : { ok: false, reason: 'app-key-invalid', step: null, status: null } as const;
+      const permissions = { issues: 'write', actions: 'read' } as const;
+      const result = !credentials
+        ? { ok: false, reason: 'app-key-invalid', step: null, status: null } as const
+        : input.setter
+          ? await installationWideToken(credentials as AppCredentials, input.installationId as number, permissions)
+          : await installationToken(credentials as AppCredentials, repository, { permissions });
       if (!result.ok) throw new CallFailed('GitHub App token could not be minted', result);
       return result.data;
     })();
     const client = async () => filingClient(await token());
     const log = this.lineOf(input);
-    const plan = async () => await storage.get<Plan>(PLAN) as Plan;
+    const plan = async () => await storage.get<StoredPlan>(PLAN) as StoredPlan;
+    const format = input.format ?? 1;
 
     switch (cursor.step) {
       case 'read-run': {
         const path = `/repos/${repository}/actions/runs/${run.id}`;
+        if (input.setter && !(await this.setterIsAdmin(input, credentials as AppCredentials, await token()))) {
+          this.log('filing-setting-inactive', input);
+          return { done: true };
+        }
         const gh = await client();
         const artifacts = await gh.list<Artifact>(`${path}/artifacts`, 'artifacts');
         const jobs = await gh.list<Job>(`${path}/jobs?filter=latest`, 'jobs');
@@ -314,13 +358,19 @@ export class FilingJob {
           return { done: true };
         }
         const planned = planRun(artifacts, jobs);
-        const items = planned.items.map(({ name, artifact, job }) => ({
+        // A version 2 workflow owes no file: only what it uploaded is read.
+        const items = planned.items.filter((item) => format === 1 || item.artifact).map(({ name, artifact, job }) => ({
           name,
           artifact: artifact && trimArtifact(artifact),
           job: job && trimJob(job),
         }));
+        const stored: StoredPlan = {
+          owed: format === 1 && planned.owed,
+          items,
+          failed: jobs.filter(failedJob).map(trimJob),
+        };
         const carry: Carry = { records: [] };
-        return { put: { [PLAN]: { owed: planned.owed, items }, [CARRY]: carry }, next: items.length ? { step: 'read-artifact', index: 0 } : { step: 'failed-jobs' } };
+        return { put: { [PLAN]: stored, [CARRY]: carry }, next: items.length ? { step: 'read-artifact', index: 0 } : { step: 'failed-jobs' } };
       }
       case 'read-artifact': {
         const { index } = cursor;
@@ -333,29 +383,59 @@ export class FilingJob {
           }
           return archive;
         };
-        const read = await readRunArtifact({ run, download }, artifact, job);
+        const read = await readRunArtifact({ run, download }, artifact, job, format);
         log(artifactLine(name, read));
-        const subjects = read.state === 'usable' ? slices(JSON.stringify(read.file.requests)) : [];
+        // A version 1 file's requests, or a version 2 list's entries, which are merged later.
+        const content = read.state !== 'usable' ? [] : read.version === 1 ? read.file.requests : read.entries;
+        const subjects = read.state === 'usable' ? slices(JSON.stringify(content)) : [];
         const stored: ReadMeta = {
           state: read.state,
           problem: read.state === 'usable' ? null : read.problem,
-          marker: read.state === 'usable' ? read.file.marker : null,
-          count: read.state === 'usable' ? read.file.requests.length : 0,
+          marker: read.state === 'usable' && read.version === 1 ? read.file.marker : null,
+          count: content.length,
           chunks: subjects.length,
+          version: read.state === 'usable' ? read.version : undefined,
         };
         const put: Record<string, unknown> = { [meta(index)]: stored };
         for (const [k, text] of subjects.entries()) put[chunk(index, k)] = text;
         return { put, next: index + 1 < items.length ? { step: 'read-artifact', index: index + 1 } : { step: 'failed-jobs' } };
       }
       case 'failed-jobs': {
-        const { items, owed } = await plan();
+        const { items, owed, failed = [] } = await plan();
         const reads: ReadSummary[] = [];
+        const lists: Listed[] = [];
+        const versions = new Set<ListVersion>();
         for (const [index, { name, job }] of items.entries()) {
-          const { state, problem } = await storage.get<ReadMeta>(meta(index)) as ReadMeta;
+          const stored = await storage.get<ReadMeta>(meta(index)) as ReadMeta;
+          const { state, problem } = stored;
           reads.push({ name, job, state, problem });
+          if (state !== 'usable') continue;
+          versions.add(stored.version ?? 1);
+          if (stored.version === 2) lists.push({ artifact: name, entries: await this.content<ListEntry>(index, stored.chunks) });
         }
-        const batch = await failedJobs({ client, repository, run, owed, log }, reads);
-        return { put: { [FAILURES]: batch.entries }, next: await this.nextBatch(items.length, 0, batch.entries.length) };
+        // The rules for what left no usable list follow the usable files, else what the setting declares.
+        const rules: ListVersion = versions.has(1) ? 1 : versions.has(2) ? 2 : format;
+        const failures = rules === 1 ? (await failedJobs({ client, repository, run, owed, log }, reads)).entries : [];
+        const merged = mergeLists(lists, run.id, log);
+        if (rules === 2) {
+          const failure = await listFailure({
+            client,
+            repository,
+            // A job handed over before the path was passed is one of the e2e workflow.
+            workflow: (input.workflow ?? E2E_WORKFLOW_PATH).split('/').pop() as string,
+            run,
+            usable: lists.length > 0,
+            problems: reads.flatMap((r) => (r.state === 'unusable' ? [{ artifact: r.name, problem: r.problem as string }] : [])),
+            jobs: failed,
+            log,
+          });
+          if (failure) merged.push(failure);
+        }
+        const parts = slices(JSON.stringify(merged));
+        const put: Record<string, unknown> = { [FAILURES]: failures, [MERGED]: { count: merged.length, chunks: parts.length } };
+        for (const [k, text] of parts.entries()) put[chunk('merged', k)] = text;
+        const counts = { failures: failures.length, merged: merged.length };
+        return { put, next: await this.nextBatch(items.length, 0, counts) };
       }
       case 'file-batch': {
         const { index } = cursor;
@@ -392,15 +472,28 @@ export class FilingJob {
     if (await this.staleFormat(at !== 'start')) return this.restartBatch(input, index, 'format');
 
     const subjects = batch.entries.map((e) => e.subject);
-    const target = { repository: input.repository, assignee: input.assignee, run: { marker: batch.marker, since: input.run.since } };
+    const target = {
+      repository: input.repository,
+      assignee: input.assignee,
+      run: { marker: batch.marker, since: input.run.since },
+      setter: input.setter,
+    };
+    // The merged batch has its own marker, so what was read under the earlier one does not serve it.
+    const merged = items.length + 1;
+    const leaving = async (next: Cursor) =>
+      next.step === 'file-batch' && next.index === merged && index !== merged
+        ? this.keysWithPrefixes([`${SHARED}:`])
+        : [];
     const journalKeys = () => this.keysWithPrefixes([`${JOURNAL}:`]);
     /** The batch is over with these decisions: the next batch is next. */
-    const ended = async (filed: Filed[], extra: { put?: Record<string, unknown>; del?: string[] } = {}): Promise<StepResult> => ({
-      put: extra.put,
-      del: [...(extra.del ?? []), ...(await journalKeys())],
-      next: await this.nextBatch(items.length, index + 1),
-      after: () => filed.forEach((decision, i) => logDecision(batch.entries[i] as Batch['entries'][number], decision, log)),
-    });
+    const ended = async (filed: Filed[]): Promise<StepResult> => {
+      const next = await this.nextBatch(items.length, index + 1);
+      return {
+        del: [...(await journalKeys()), ...(await leaving(next))],
+        next,
+        after: () => filed.forEach((decision, i) => logDecision(batch.entries[i] as Batch['entries'][number], decision, log)),
+      };
+    };
 
     if (at === 'start') {
       const problem = filingProblem({ ...target, subjects });
@@ -438,7 +531,7 @@ export class FilingJob {
 
     if (at === 'start') {
       let read = shared?.value;
-      const titles = read ? [] : await this.runTitles(input, items);
+      const titles = read ? [] : await this.runTitles(input, items, index);
       const gh = client;
       const outcome = await attempt(() => startFiling(
         { client: gh, ...target, subjects, carry },
@@ -464,13 +557,16 @@ export class FilingJob {
     const { ctx, filed } = outcome.result;
     const put: Record<string, unknown> = { [CARRY]: carry };
     const del = await journalKeys();
+    const last = at + 1 >= subjects.length;
+    const next: Cursor = last ? await this.nextBatch(items.length, index + 1) : { step: 'file-batch', index, at: at + 1 };
+    const dropped = await leaving(next);
+    del.push(...dropped);
     // The earlier requests this subject read are shared with the rest of the run.
-    if (ctx.settled && 'ok' in ctx.settled && !sharedReads.earlier) {
+    if (!dropped.length && ctx.settled && 'ok' in ctx.settled && !sharedReads.earlier) {
       const writes = blobWrites(SHARED, { ...sharedReads, earlier: [...ctx.settled.map] }, sharedChunks);
       Object.assign(put, writes.values);
       del.push(...writes.keys);
     }
-    const last = at + 1 >= subjects.length;
     if (last) del.push(...await this.keysWithPrefixes([`${CTX}:`]));
     else {
       const writes = blobWrites(CTX, saveContext(ctx), contextChunks);
@@ -480,7 +576,7 @@ export class FilingJob {
     return {
       put,
       del,
-      next: last ? await this.nextBatch(items.length, index + 1) : { step: 'file-batch', index, at: at + 1 },
+      next,
       after: () => logDecision(entry, filed, log),
     };
   }
@@ -498,41 +594,86 @@ export class FilingJob {
     return { del: await this.keysWithPrefixes(STATE_PREFIXES), next: { step: 'file-batch', index, at: 'start' } };
   }
 
-  /** Every title that the run's batches file. */
-  private async runTitles(input: JobInput, items: Plan['items']): Promise<string[]> {
+  /**
+   * Every title filed under the marker of the batch at `index`: those of the merged batch, or of
+   * all the batches before it.
+   */
+  private async runTitles(input: JobInput, items: Plan['items'], index: number): Promise<string[]> {
     const { storage } = this.state;
+    const batches: number[] = [];
+    if (index === items.length + 1) batches.push(index);
+    else {
+      for (let at = 0; at < items.length; at += 1) {
+        const { count, version } = await storage.get<ReadMeta>(meta(at)) as ReadMeta;
+        if (count && version !== 2) batches.push(at);
+      }
+      batches.push(items.length);
+    }
     const titles = new Set<string>();
-    for (let index = 0; index <= items.length; index += 1) {
-      if (index < items.length && !(await storage.get<ReadMeta>(meta(index)) as ReadMeta).count) continue;
-      for (const { subject } of (await this.loadBatch(input, items, index)).entries) titles.add(subject.title);
+    for (const at of batches) {
+      for (const { subject } of (await this.loadBatch(input, items, at)).entries) titles.add(subject.title);
     }
     return [...titles];
   }
 
-  /** The batch at `index`: a usable file's requests for an artifact, and the `Job failed` requests after the last. */
+  /** What an artifact's read, or the merge, stored in pieces. */
+  private async content<T>(index: number | 'merged', chunks: number): Promise<T[]> {
+    let text = '';
+    for (let k = 0; k < chunks; k += 1) text += await this.state.storage.get<string>(chunk(index, k));
+    return JSON.parse(text) as T[];
+  }
+
+  /**
+   * The batch at `index`: a version 1 file's requests for an artifact, then the `Job failed`
+   * requests of the version 1 rules, then the merged batch of the version 2 lists and rules.
+   */
   private async loadBatch(input: JobInput, items: Plan['items'], index: number): Promise<Batch> {
     const { storage } = this.state;
     if (index === items.length) {
       const entries = await storage.get<Batch['entries']>(FAILURES) as Batch['entries'];
-      return { marker: `<!-- nibfin-e2e:run ${input.run.id} -->`, entries };
+      return { marker: runMarker(input.run.id), entries };
+    }
+    if (index > items.length) {
+      const { chunks } = await storage.get<{ chunks: number }>(MERGED) as { chunks: number };
+      return { marker: listMarker(input.run.id), entries: await this.content('merged', chunks) };
     }
     const stored = await storage.get<ReadMeta>(meta(index)) as ReadMeta;
-    let text = '';
-    for (let k = 0; k < stored.chunks; k += 1) text += await storage.get<string>(chunk(index, k));
-    const subjects = JSON.parse(text) as Subject[];
+    const subjects = await this.content<Subject>(index, stored.chunks);
     const name = (items[index] as Plan['items'][number]).name;
     return { marker: stored.marker as string, entries: subjects.map((subject) => ({ artifact: name, subject })) };
   }
 
-  /** The step after the batches before `from`: the next batch with requests in it, or the end. */
-  private async nextBatch(artifacts: number, from: number, failures?: number): Promise<Cursor> {
+  /**
+   * The step after the batches before `from`: the next batch with requests in it, or the end.
+   * `counts` gives the sizes of the last two batches before they are stored.
+   */
+  private async nextBatch(artifacts: number, from: number, counts?: { failures: number; merged: number }): Promise<Cursor> {
     const { storage } = this.state;
     for (let index = from; index < artifacts; index += 1) {
       const stored = await storage.get<ReadMeta>(meta(index)) as ReadMeta;
-      if (stored.count) return { step: 'file-batch', index };
+      if (stored.count && stored.version !== 2) return { step: 'file-batch', index };
     }
-    if (from > artifacts) return { step: 'finish' };
-    const count = failures ?? (await storage.get<unknown[]>(FAILURES) as unknown[]).length;
-    return count ? { step: 'file-batch', index: artifacts } : { step: 'finish' };
+    if (from <= artifacts) {
+      const failures = counts?.failures ?? (await storage.get<unknown[]>(FAILURES) as unknown[]).length;
+      if (failures) return { step: 'file-batch', index: artifacts };
+    }
+    if (from <= artifacts + 1) {
+      const merged = counts?.merged ?? (await storage.get<{ count: number }>(MERGED))?.count;
+      if (merged) return { step: 'file-batch', index: artifacts + 1 };
+    }
+    return { step: 'finish' };
+  }
+
+  /** Whether the admin who saved the setting is still admin of the workflow's repository. */
+  private async setterIsAdmin(input: JobInput, credentials: AppCredentials, token: string): Promise<boolean> {
+    const repository = {
+      installationId: input.installationId as number,
+      repositoryId: input.repositoryId as number,
+      fullName: input.repository,
+    };
+    const checked = await stillAdmin(credentials, repository, input.setter as Setter, token);
+    if (checked.ok) return true;
+    if (checked.reason === 'inactive') return false;
+    throw new CallFailed('the setter\'s permission could not be read', checked);
   }
 }

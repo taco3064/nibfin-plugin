@@ -1,6 +1,6 @@
 /*
- * The settings page and the routes that save and delete a mapping, a Sentry connection or a Notion
- * page mapping, and revoke a Notion connection. What the user may see and change
+ * The settings page and the routes that save and delete a mapping, a filing setting, a Sentry
+ * connection or a Notion page mapping, and revoke a Notion connection. What the user may see and change
  * is read live with the user's own token on every request; ids the browser sends are never trusted
  * without that check.
  */
@@ -97,8 +97,37 @@ function mappingRow(mapping: Mapping): Html {
 <button>Delete mapping</button></form></li>`;
 }
 
-/** The functions without a form of their own, whose mappings the general form saves. */
-const NOT_MOVED = FUNCTIONS.filter((name) => name !== 'retest' && name !== 'sentry' && name !== 'notion');
+const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/;
+const FORMAT_README = 'https://github.com/taco3064/nibfin-plugin#filing-a-workflows-failures';
+
+/** A repository's filing setting, as it is saved or as the Worker variables give it. */
+type Filing = { workflow: string; mode?: string; format: number; setBy?: { login: string }; setAt?: string };
+
+/** What files a repository's workflow failures, with the form that saves the setting. */
+function filingBlock(installation: number, { id, sections }: RepositorySettings): Html {
+  const section = sections.filing;
+  const value = section?.value as Filing | undefined;
+  let state = html`<p>Not set.</p>`;
+  if (value && section?.source === 'variables') {
+    state = html`<p>${value.workflow}, mode ${value.mode ?? 'off'}, list version ${value.format} (from Worker variables)</p>`;
+  } else if (value) {
+    state = html`<ul><li>Workflow: ${value.workflow}</li><li>Mode: ${value.mode ?? 'off'}</li><li>List version: ${value.format}</li>
+<li>Set by ${value.setBy?.login ?? 'unknown'} at ${value.setAt ?? 'unknown'}</li></ul>
+<form method="post" action="/settings/filing/delete">
+<input type="hidden" name="installation" value="${installation}">
+<input type="hidden" name="repository" value="${id}">
+<button>Delete filing setting</button></form>`;
+  }
+  return html`<h4>${TITLES.filing}</h4>${state}
+<form method="post" action="/settings/filing">
+<input type="hidden" name="installation" value="${installation}">
+<input type="hidden" name="repository" value="${id}">
+<label>Workflow file <input name="workflow" placeholder=".github/workflows/ci.yml" required></label>
+<label>Mode <select name="mode"><option value="log">log</option><option value="write">write</option></select></label>
+<label>List version <select name="format"><option value="2">version 2</option><option value="1">version 1 (deprecated, accepted for one release cycle)</option></select></label>
+<button>Save</button></form>
+<p>The workflow uploads its requests in the <a href="${FORMAT_README}">public list format</a>. The list version decides only what is filed for a run without a usable list, since each file carries its own version. A new request is assigned to the person its entry names, else to the admin who saves this. A saved setting replaces the Worker variables for this repository.</p>`;
+}
 
 /** Where a repository's verification notice goes, with the form that saves its mapping. */
 function retestBlock(installation: number, { id, sections, mappings }: RepositorySettings): Html {
@@ -207,27 +236,14 @@ function connectionList(installation: number, { all, own }: Connections): Html {
 
 function repositoryBlock(repository: RepositorySettings, place: Place, connections: Connections): Html {
   const { id, fullName, sections, mappings } = repository;
-  const blocks = FUNCTIONS.filter((name) => name !== 'retest').map((name) => {
-    const section = sections[name];
-    if (name === 'sentry') return sentryBlock(section, id, place);
-    if (name === 'notion') return notionBlock(place.installation, repository, connections);
-    if (!section) return html`<h4>${TITLES[name]}</h4><p>Not set.</p>`;
-    const from = section.source === 'stored' ? 'saved' : 'from Worker variables';
-    return html`<h4>${TITLES[name]}</h4><p><code>${JSON.stringify(section.value)}</code> (${from})</p>`;
-  });
+  const blocks = [
+    filingBlock(place.installation, repository),
+    notionBlock(place.installation, repository, connections),
+    sentryBlock(sections.sentry, id, place),
+  ];
   const others = mappings.filter((mapping) => mapping.function !== 'retest');
   const rows = others.length ? html`<h4>Mappings</h4><ul>${others.map(mappingRow)}</ul>` : '';
   return html`<section><h3>${fullName}</h3>${retestBlock(place.installation, repository)}${blocks}${rows}</section>`;
-}
-
-function mappingForm(installation: number, repositories: RepositorySettings[]): Html {
-  return html`<h3>Save a mapping</h3><p>A mapping saved here takes effect when its function moves onto stored settings.</p>
-<form method="post" action="/settings/mapping">
-<input type="hidden" name="installation" value="${installation}">
-<label>Function <select name="function">${NOT_MOVED.map((name) => html`<option value="${name}">${TITLES[name]}</option>`)}</select></label>
-<label>Source <select name="source">${repositories.map(({ id, fullName }) => html`<option value="${id}">${fullName}</option>`)}</select></label>
-<label>Target repository <input name="target" placeholder="owner/repo" required></label>
-<button>Save</button></form>`;
 }
 
 export async function settings(request: Request, env: Env): Promise<Response> {
@@ -273,7 +289,6 @@ export async function settings(request: Request, env: Env): Promise<Response> {
 ${repositories.truncated ? CUT_SHORT : ''}
 ${known.length ? connectionList(installation.id, connections) : ''}
 ${known.map((repository) => repositoryBlock(repository, { origin, installation: installation.id }, connections))}
-${known.length ? mappingForm(installation.id, known) : ''}
 ${others.length ? html`<h3>Without admin permission</h3><ul>${others.map((item) => html`<li>${item.fullName}</li>`)}</ul>` : ''}`);
 }
 
@@ -400,7 +415,7 @@ export async function removeMapping(request: Request, env: Env): Promise<Respons
 
 type ConnectionChange = Visit & { form: URLSearchParams; installation: number; repository: number };
 
-/** The checks a connection change starts with, as `change` makes them for a mapping. */
+/** The checks a change to a repository's section starts with, as `change` makes them for a mapping. */
 async function connectionChange(request: Request, env: Env): Promise<ConnectionChange | Response> {
   const context = await open(request, env);
   if (context instanceof Response) return context;
@@ -413,10 +428,14 @@ async function connectionChange(request: Request, env: Env): Promise<ConnectionC
 }
 
 /** The repository, read live with the user's token, if the user is its admin; or the refusal. */
-async function connectionTarget(input: ConnectionChange, budget: Budget): Promise<RepositoryRef | Response> {
+async function connectionTarget(
+  input: ConnectionChange,
+  budget: Budget,
+  refusal: 'sentry-connection-refused' | 'filing-setting-refused' = 'sentry-connection-refused',
+): Promise<RepositoryRef | Response> {
   const { session, installation, repository } = input;
   const refuse = (text: string) => {
-    log('sentry-connection-refused', { installation });
+    log(refusal, { installation });
     return message(403, text);
   };
   const notInstalled = 'Plus is not installed on the repository, or you cannot reach it.';
@@ -636,4 +655,50 @@ export async function revokeNotion(request: Request, env: Env): Promise<Response
   log('notion-connection-revoked', { installation });
   if (atNotion) return redirect(`/settings?installation=${installation}`);
   return message(200, 'The connection was deleted here, but Notion could not be told. Also remove the connection in Notion.');
+}
+
+export async function saveFiling(request: Request, env: Env): Promise<Response> {
+  const input = await connectionChange(request, env);
+  if (input instanceof Response) return input;
+  const { session, objects, form, installation, repository } = input;
+  const workflow = form.get('workflow')?.trim() ?? '';
+  const mode = form.get('mode');
+  const format = form.get('format');
+  if (!WORKFLOW.test(workflow)) return message(400, 'The workflow must be a .yml or .yaml file in .github/workflows/.');
+  if (mode !== 'log' && mode !== 'write') return message(400, 'The mode must be log or write.');
+  if (format !== '1' && format !== '2') return message(400, 'The list version must be 1 or 2.');
+
+  const budget = new Budget();
+  const target = await connectionTarget(input, budget, 'filing-setting-refused');
+  if (target instanceof Response) return target;
+  const setting = {
+    workflow,
+    mode,
+    format: Number(format),
+    setBy: { id: session.userId, login: session.login },
+    setAt: new Date().toISOString(),
+  };
+  try {
+    await putSection(installation, { objects, budget }, { id: repository, fullName: target.fullName }, 'filing', setting);
+  } catch {
+    return storeFailed(installation);
+  }
+  log('filing-setting-saved', { installation, repositories: [repository] });
+  return redirect(`/settings?installation=${installation}`);
+}
+
+export async function removeFiling(request: Request, env: Env): Promise<Response> {
+  const input = await connectionChange(request, env);
+  if (input instanceof Response) return input;
+  const { objects, installation, repository } = input;
+  const budget = new Budget();
+  const target = await connectionTarget(input, budget, 'filing-setting-refused');
+  if (target instanceof Response) return target;
+  try {
+    await deleteSection(installation, { objects, budget }, repository, 'filing');
+  } catch {
+    return storeFailed(installation);
+  }
+  log('filing-setting-deleted', { installation, repositories: [repository] });
+  return redirect(`/settings?installation=${installation}`);
 }
