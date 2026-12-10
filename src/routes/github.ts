@@ -2,6 +2,7 @@ import { E2E_WORKFLOW_PATH, type E2eRun } from '../filing/e2e-run.ts';
 import type { JobInput } from '../filing/job.ts';
 import {
   installationToken,
+  installationTokenFor,
   readNibfinConfig,
   repositoryDispatch,
   type AppCredentials,
@@ -9,9 +10,12 @@ import {
 } from '../github/app.ts';
 import { verifySignature } from '../github/webhook.ts';
 import type { Context, Env } from '../index.ts';
+import { Budget } from '../settings/budget.ts';
+import { repositorySettings, type RepositorySettings } from '../settings/index.ts';
 import { log as settingsLog } from '../settings/log.ts';
+import { sideActive } from '../settings/mapping.ts';
 import { removeData } from '../settings/removal.ts';
-import type { Scope } from '../settings/store.ts';
+import type { Mapping, Scope } from '../settings/store.ts';
 
 /** The commit status Nibfin writes once a commit has passed its repository's verification line. */
 const VERIFY_CONTEXT = 'Nibfin · verify';
@@ -20,13 +24,15 @@ const VERIFY_CONTEXT = 'Nibfin · verify';
 type Subject =
   | { repository: string; issue: number; sha?: undefined }
   | { repository: string; sha: string; issue?: undefined };
-type Trigger = Subject & { delivery: string | null };
+/** The ids the signed payload gives for the repository and its installation. */
+type Origin = { installationId: number; repositoryId: number };
+type Trigger = Subject & Origin & { delivery: string | null };
 
 /** The fields read from a webhook payload; the different events fill different ones. */
 type Payload = {
   action?: unknown;
   issue?: { number?: unknown; labels?: unknown };
-  repository?: { full_name?: unknown; default_branch?: unknown; owner?: { login?: unknown } };
+  repository?: { id?: unknown; full_name?: unknown; default_branch?: unknown; owner?: { login?: unknown } };
   sha?: unknown;
   context?: unknown;
   state?: unknown;
@@ -54,10 +60,13 @@ function log(
     | 'app-config-missing'
     | 'retest-dispatched'
     | 'retest-left-to-other-trigger'
+    | 'retest-unmapped'
+    | 'retest-mapping-inactive'
+    | 'retest-settings-unreadable'
     | 'filing-event-unusable'
     | 'filing-job-unreachable'
     | Failure['reason'],
-  event: { delivery: string | null; repository?: string; issue?: number; sha?: string; run?: number },
+  event: { delivery: string | null; repository?: string; issue?: number; sha?: string; run?: number; target?: string },
   failure?: Failure,
 ): void {
   console.log(JSON.stringify({
@@ -69,30 +78,35 @@ function log(
     issue: event.issue ?? null,
     sha: event.sha ?? null,
     run: event.run ?? null,
+    // Only a dispatch through a saved mapping names its target.
+    ...(event.target === undefined ? {} : { target: event.target }),
   }));
 }
 
-/** Whether `repository` is one of the comma-separated `sources`, without regard to case. */
-function isListed(repository: string, sources: string): boolean {
-  return sources.split(',').map((source) => source.trim().toLowerCase()).includes(repository.toLowerCase());
+/** The installation and repository ids of the event; null when the payload lacks either. */
+function origin(payload: Payload | null): Origin | null {
+  const installationId = payload?.installation?.id;
+  const repositoryId = payload?.repository?.id;
+  return isPositive(installationId) && isPositive(repositoryId) ? { installationId, repositoryId } : null;
 }
 
-/** Returns the repository and number when the event closes a delivered Issue in a listed repository. */
-function deliveredIssue(payload: Payload | null, sources: string): Subject | null {
+/** Returns the repository and number when the event closes a delivered Issue. */
+function deliveredIssue(payload: Payload | null): (Subject & Origin) | null {
   const repository = payload?.repository?.full_name;
   const issue = payload?.issue?.number;
   const labels = payload?.issue?.labels;
   if (payload?.action !== 'closed' || typeof repository !== 'string') return null;
   if (typeof issue !== 'number' || !Number.isInteger(issue) || issue <= 0) return null;
   if (!Array.isArray(labels) || !labels.some((label) => label?.name === 'delivered')) return null;
-  return isListed(repository, sources) ? { repository, issue } : null;
+  const ids = origin(payload);
+  return ids && { repository, issue, ...ids };
 }
 
 /**
- * Returns the repository and commit when the event reports that a commit on the default branch of
- * a listed repository passed verification. GitHub names at most 10 branches holding the commit.
+ * Returns the repository and commit when the event reports that a commit on the default branch
+ * passed verification. GitHub names at most 10 branches holding the commit.
  */
-function verifiedCommit(payload: Payload | null, sources: string): Subject | null {
+function verifiedCommit(payload: Payload | null): (Subject & Origin) | null {
   if (payload?.context !== VERIFY_CONTEXT || payload.state !== 'success') return null;
   const { sha, branches } = payload;
   const repository = payload.repository?.full_name;
@@ -100,28 +114,92 @@ function verifiedCommit(payload: Payload | null, sources: string): Subject | nul
   if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/.test(sha)) return null;
   if (typeof repository !== 'string' || typeof main !== 'string') return null;
   if (!Array.isArray(branches) || !branches.some((branch) => branch?.name === main)) return null;
-  return isListed(repository, sources) ? { repository, sha } : null;
+  const ids = origin(payload);
+  return ids && { repository, sha, ...ids };
 }
 
 /**
- * Asks `target` to retest, if the trigger is the one the source repository's mode uses: a verified
- * commit when its `.nibfin.json` declares a verification line, a delivered Issue otherwise, so that
- * one change never triggers twice. A failure is logged and the event dropped.
+ * Whether the event is the trigger the source repository's mode uses: a verified commit when its
+ * `.nibfin.json` declares a verification line, a delivered Issue otherwise, so that one change
+ * never triggers twice. Logs why when it is not, or when the mode cannot be read.
  */
-async function retest(credentials: AppCredentials, target: string, event: Trigger): Promise<void> {
+async function isTrigger(token: string, event: Trigger): Promise<boolean> {
+  const line = await readNibfinConfig(token, event.repository);
+  if (!line.ok) log(line.reason, event, line);
+  else if (line.data !== (event.sha !== undefined)) log('retest-left-to-other-trigger', event);
+  else return true;
+  return false;
+}
+
+/** Sends the retest dispatch; `logged` is what the log line names. */
+async function dispatch(
+  token: string,
+  target: string,
+  event: Trigger,
+  logged: Trigger & { target?: string } = event,
+): Promise<void> {
+  const { repository, issue, sha } = event;
+  // JSON leaves out whichever of `issue` and `sha` the trigger does not have.
+  const sent = await repositoryDispatch(token, target, 'issue-delivered', { repository, issue, sha });
+  if (!sent.ok) return log(sent.reason, logged, sent);
+  log('retest-dispatched', logged);
+}
+
+/**
+ * Asks the target named by the Worker variables to retest, with tokens of the installations found
+ * by repository name. A failure is logged and the event dropped.
+ */
+async function retestListed(credentials: AppCredentials, target: string, event: Trigger): Promise<void> {
   const source = await installationToken(credentials, event.repository);
   if (!source.ok) return log(source.reason, event, source);
-  const line = await readNibfinConfig(source.data, event.repository);
-  if (!line.ok) return log(line.reason, event, line);
-  if (line.data !== (event.sha !== undefined)) return log('retest-left-to-other-trigger', event);
+  if (!await isTrigger(source.data, event)) return;
 
   const token = await installationToken(credentials, target);
   if (!token.ok) return log(token.reason, event, token);
-  const { repository, issue, sha } = event;
-  // JSON leaves out whichever of `issue` and `sha` the trigger does not have.
-  const sent = await repositoryDispatch(token.data, target, 'issue-delivered', { repository, issue, sha });
-  if (!sent.ok) return log(sent.reason, event, sent);
-  log('retest-dispatched', event);
+  await dispatch(token.data, target, event);
+}
+
+/**
+ * Asks the target of a saved mapping to retest, once its setter proves to be still admin of both
+ * repositories (Proposal R13.11). Each token reaches one repository, named by id. A failure is
+ * logged and the event dropped.
+ */
+async function retestMapped(credentials: AppCredentials, mapping: Mapping, event: Trigger): Promise<void> {
+  const source = await installationTokenFor(credentials, event.installationId, [event.repositoryId]);
+  if (!source.ok) return log(source.reason, event, source);
+  if (!await isTrigger(source.data, event)) return;
+
+  const from = await sideActive(credentials, mapping, 'source', source.data);
+  const to = from.ok ? await sideActive(credentials, mapping, 'target') : from;
+  if (!to.ok) {
+    return to.reason === 'inactive' ? log('retest-mapping-inactive', event) : log(to.reason, event, to);
+  }
+  const target = mapping.target.fullName;
+  await dispatch(to.token, target, event, { ...event, target });
+}
+
+/**
+ * Sends the event where its repository's settings say: to the target of the mapping saved in the
+ * event's own installation, else to `RETEST_TARGET` for a repository listed in `RETEST_SOURCES`.
+ * Settings that cannot be read send nothing, since a saved mapping may exist.
+ */
+async function notify(env: Env, credentials: AppCredentials, event: Trigger): Promise<void> {
+  let settings: RepositorySettings;
+  try {
+    const repository = { id: event.repositoryId, fullName: event.repository };
+    // One object call and no GitHub call.
+    const read = await repositorySettings(env, event.installationId, [repository], new Budget(0, 1));
+    settings = read[0] as RepositorySettings;
+  } catch {
+    return log('retest-settings-unreadable', event);
+  }
+  const mapping = settings.mappings.find((saved) => saved.function === 'retest');
+  if (mapping) return retestMapped(credentials, mapping, event);
+  if (settings.sections.retest?.source !== 'variables') return log('retest-unmapped', event);
+
+  const target = env.RETEST_TARGET;
+  if (!target || !/^[\w.-]+\/[\w.-]+$/.test(target)) return log('app-config-missing', event);
+  await retestListed(credentials, target, event);
 }
 
 const isPositive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
@@ -250,15 +328,15 @@ export async function github(request: Request, env: Env, ctx: Context): Promise<
   const removal = removedData(name, payload);
   if (removal) return remove(removal, delivery, env);
   const filter = name === 'issues' ? deliveredIssue : name === 'status' ? verifiedCommit : null;
-  const subject = filter?.(payload, env.RETEST_SOURCES ?? '');
+  const subject = filter?.(payload);
   if (!subject) return new Response('ignored');
 
   const event = { delivery, ...subject };
-  const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, RETEST_TARGET } = env;
-  if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY || !RETEST_TARGET || !/^[\w.-]+\/[\w.-]+$/.test(RETEST_TARGET)) {
+  const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, INSTALLATIONS } = env;
+  if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY || !INSTALLATIONS) {
     log('app-config-missing', event);
     return new Response('dropped');
   }
-  ctx.waitUntil(retest({ GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY }, RETEST_TARGET, event));
+  ctx.waitUntil(notify(env, { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY }, event));
   return new Response('accepted', { status: 202 });
 }

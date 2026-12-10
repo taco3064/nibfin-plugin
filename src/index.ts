@@ -19,9 +19,12 @@ export type Env = {
   GITHUB_WEBHOOK_SECRET?: string;
   GITHUB_APP_ID?: string;
   GITHUB_APP_PRIVATE_KEY?: string;
-  /** Comma-separated `owner/repo` names whose delivered Issues trigger a retest. */
+  /**
+   * Comma-separated `owner/repo` names whose verified commits or delivered Issues trigger a retest
+   * while they have no saved retest mapping.
+   */
   RETEST_SOURCES?: string;
-  /** The `owner/repo` that receives the retest dispatch. */
+  /** The `owner/repo` that receives the retest dispatch of those repositories. */
   RETEST_TARGET?: string;
   /** The token Notion signs its webhooks with; while unset, the route only accepts Notion's handshake. */
   NOTION_VERIFICATION_TOKEN?: string;

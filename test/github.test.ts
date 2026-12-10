@@ -4,6 +4,7 @@ import { beforeEach, mock, test, type Mock } from 'node:test';
 
 import { verifySignature } from '../src/github/webhook.ts';
 import worker, { type Env } from '../src/index.ts';
+import { MemoryObjects } from './settings/fake.ts';
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -60,6 +61,8 @@ let output: Mock<typeof console.log>;
 /** A fake GitHub: each route answers with its queued answers in turn, repeating the last one. */
 beforeEach(() => {
   mock.restoreAll();
+  // Nothing is saved, so every event goes by the Worker variables.
+  env.INSTALLATIONS = new MemoryObjects();
   answers = {
     [INSTALLATION]: [json(200, { id: 42, note: BODY_MARKER })],
     [ACCESS]: [json(201, { token: TOKEN })],
@@ -96,7 +99,8 @@ function delivered(overrides: { action?: string; labels?: unknown; repository?: 
       body: BODY_MARKER,
       labels: 'labels' in overrides ? overrides.labels : [{ name: 'bug' }, { name: 'delivered' }],
     },
-    repository: { full_name: overrides.repository ?? 'taco3064/nibfin-core' },
+    repository: { id: 100, full_name: overrides.repository ?? 'taco3064/nibfin-core' },
+    installation: { id: 7 },
   });
 }
 
@@ -195,12 +199,12 @@ test('signed events that do not match are ignored', async () => {
     { body: delivered({ action: 'reopened' }) },
     { body: delivered({ labels: [{ name: 'bug' }, null] }) },
     { body: delivered({ labels: undefined }) },
-    { body: delivered({ repository: 'someone/else' }) },
+    { body: JSON.stringify({ ...JSON.parse(delivered()), installation: undefined }) },
+    { body: JSON.stringify({ ...JSON.parse(delivered()), repository: { full_name: 'taco3064/nibfin-core' } }) },
     { body: delivered({ number: 0 }) },
     { body: delivered({ number: 1.5 }) },
     { body: delivered({ number: '7' }) },
     { body: JSON.stringify({ action: 'closed' }) },
-    { env: { ...env, RETEST_SOURCES: undefined } },
   ];
   for (const options of cases) {
     const { response, pending } = await deliver(options);
@@ -215,8 +219,7 @@ test('missing or malformed App configuration drops the event with a log line', a
   const broken: Env[] = [
     { ...env, GITHUB_APP_ID: undefined },
     { ...env, GITHUB_APP_PRIVATE_KEY: undefined },
-    { ...env, RETEST_TARGET: undefined },
-    { ...env, RETEST_TARGET: 'taco3064/nibfin-e2e,taco3064/other' },
+    { ...env, INSTALLATIONS: undefined },
   ];
   for (const incomplete of broken) {
     const { response, pending } = await deliver({ env: incomplete });
@@ -226,6 +229,22 @@ test('missing or malformed App configuration drops the event with a log line', a
   assert.equal(sent.length, 0);
   assert.deepEqual(logs(), broken.map(() => dropped('app-config-missing', null, null)));
   assertNothingSensitiveLogged();
+});
+
+test('an invalid RETEST_TARGET drops a listed repository\'s event with a log line', async () => {
+  const { response } = await deliver({ env: { ...env, RETEST_TARGET: 'taco3064/nibfin-e2e,taco3064/other' } });
+  assert.equal(response.status, 202);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(logs(), [dropped('app-config-missing', null, null)]);
+});
+
+test('a repository neither mapped nor listed with a target dispatches nothing', async () => {
+  for (const over of [{ RETEST_SOURCES: undefined }, { RETEST_TARGET: undefined }]) {
+    output.mock.resetCalls();
+    await deliver({ env: { ...env, ...over } });
+    assert.deepEqual(logs(), [dropped('retest-unmapped', null, null)]);
+  }
+  assert.equal(sent.length, 0);
 });
 
 test('a delivered Issue is answered with 202 and dispatched to the target', async () => {
@@ -366,7 +385,8 @@ function status(over: Record<string, unknown> & { repository?: string } = {}): s
     state: 'success',
     description: BODY_MARKER,
     branches: [{ name: 'release' }, { name: 'trunk' }],
-    repository: { full_name: repository ?? 'taco3064/nibfin-core', default_branch: 'trunk' },
+    repository: { id: 100, full_name: repository ?? 'taco3064/nibfin-core', default_branch: 'trunk' },
+    installation: { id: 7 },
     ...fields,
   });
 }
@@ -400,7 +420,7 @@ test('other statuses are ignored without a GitHub call', async () => {
     status({ branches: [{ name: 'release' }, null] }),
     status({ branches: [] }),
     status({ branches: undefined }),
-    status({ repository: 'someone/else' }),
+    JSON.stringify({ ...JSON.parse(status()), installation: { id: 0 } }),
     status({ sha: SHA.slice(1) }),
     status({ sha: SHA.toUpperCase() }),
     status({ sha: undefined }),
@@ -413,8 +433,6 @@ test('other statuses are ignored without a GitHub call', async () => {
     assert.equal(await response.text(), 'ignored', body);
     assert.equal(pending.length, 0);
   }
-  const unlisted = await verified({ env: { ...env, RETEST_SOURCES: undefined } });
-  assert.equal(await unlisted.response.text(), 'ignored');
   assert.equal(sent.length, 0);
   assert.equal(output.mock.callCount(), 0);
 });

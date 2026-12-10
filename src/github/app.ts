@@ -8,8 +8,10 @@ export const ATTEMPTS = 4;
 const CONFIG_ATTEMPTS = 2;
 /**
  * Bounds each attempt. Background work gets 30 seconds after the Worker has
- * answered, and a retest makes six calls in it (two for a source token, config
- * read, two for a target token, dispatch) with up to 22 attempts, 44 seconds. When
+ * answered, and a retest makes six GitHub calls in it with up to 22 attempts, 44
+ * seconds: through a saved mapping, the source token, config read, source
+ * permission, target token, target permission and dispatch; through the Worker
+ * variables, two for each token, config read and dispatch. When
  * calls answer in time this is far inside the limit; in an outage the work can be
  * cancelled before it writes its log line.
  */
