@@ -116,6 +116,19 @@ test('platforms become sections of one Issue, and a redo adds only the sections 
   assert.deepEqual(issuesOf(gate)[0]?.comments.map((c) => c.body.includes('on macos') && !c.body.includes('on linux')), [true]);
 });
 
+test('lists are merged in artifact name order, so `requests` decides a title before `requests-<x>`', async () => {
+  const gate = setUp();
+  gate.addIssue(REPO, { title: 'tracking', labels: [] });
+  hub.override.set(`GET /repos/${REPO}/assignees/ann`, () => new Response(null, { status: 204 }));
+  hub.jobs = { jobs: [jobOf()] };
+  upload('requests-linux', list([{ ...plain('one', 'on linux'), platform: 'linux' }]));
+  upload('requests', list([{ ...plain('one', 'whole run'), assignee: 'ann', commentOn: `${REPO}#1` }]));
+  await run();
+  assert.equal(issuesOf(gate).length, 1);
+  assert.deepEqual(issuesOf(gate)[0]?.comments.map((c) => c.body.includes('whole run')), [true]);
+  assert.deepEqual(logs().filter((l) => l.reason === 'filing-entry-dropped').map((l) => l.artifact), ['requests-linux']);
+});
+
 test('entries naming an Issue are comments there, each once, and leave a request of that Issue\'s title to its own entry', async () => {
   const gate = setUp();
   gate.addIssue(REPO, { title: 'target', labels: ['request'] });

@@ -85,8 +85,8 @@ const entryMarker = (runId: number, title: string) =>
 export type Listed = { artifact: string; entries: readonly ListEntry[] };
 
 /**
- * The subjects of a run's version 2 lists, in the order of `lists`: one per title. The first entry
- * of a title decides whether it is a platform entry, and its comment target and assignee. Later
+ * The subjects of a run's version 2 lists, read in artifact name order (in which `requests` comes
+ * before `requests-<anything>`): one per title. The first entry of a title decides whether it is a platform entry, and its comment target and assignee. Later
  * entries of the title add a section for a new platform; any other is dropped and logged.
  */
 export function mergeLists(
@@ -96,7 +96,9 @@ export function mergeLists(
 ): { artifact: string; subject: Subject }[] {
   type Group = { artifact: string; first: ListEntry; sections: Map<string, string> };
   const groups = new Map<string, Group>();
-  for (const { artifact, entries } of lists) {
+  const byName = new Map(lists.map((list) => [list.artifact, list.entries]));
+  for (const artifact of [...byName.keys()].sort()) {
+    const entries = byName.get(artifact) as readonly ListEntry[];
     for (const entry of entries) {
       const { title, platform, body } = entry;
       const group = groups.get(title);
