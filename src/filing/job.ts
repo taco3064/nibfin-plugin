@@ -50,7 +50,7 @@ export const MAX_STEP_CALLS = 8;
  * that the filing rules (`file.ts` and the modules it imports), `client.ts` or `journal.ts` make, what `project` keeps of an answer, or the shape
  * of that stored state: a step that finds another format starts the batch over, which is safe.
  */
-export const STATE_FORMAT = 2;
+export const STATE_FORMAT = 3;
 
 /** What the webhook hands over. It holds no credential. */
 export type JobInput = {

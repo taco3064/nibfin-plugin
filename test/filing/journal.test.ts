@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { beforeEach, mock, test, type Mock } from 'node:test';
 
 import { CallFailed } from '../../src/filing/client.ts';
-import { journaledClient, MAX_SENDS, project, type Halt, type JournalEntry } from '../../src/filing/journal.ts';
+import { journaledClient, MAX_SENDS, project, WRITE_TIMEOUT_MS, type Halt, type JournalEntry } from '../../src/filing/journal.ts';
+import { ATTEMPT_TIMEOUT_MS } from '../../src/github/app.ts';
 
 const SECRET = 'a-response-body-that-must-not-be-kept';
 const answers: (() => Response)[] = [];
@@ -137,8 +138,8 @@ test('after a failed send the earlier send is looked for before another is made'
   assert.equal(sent.filter((s) => s.method === 'POST').length, 1);
 });
 
-test('a send is repeated while its effect is not found, at most four times, then the write fails with the last status', async () => {
-  answers.push(bad(500), bad(502), bad(503), bad(504));
+test('a send that GitHub refused is repeated while its effect is not found, at most four times', async () => {
+  answers.push(bad(422), bad(403), bad(429), bad(404));
   const { client, journal, saved } = make({ budget: 20 });
   let checks = 0;
   await assert.rejects(
@@ -146,12 +147,48 @@ test('a send is repeated while its effect is not found, at most four times, then
       checks += 1;
       return undefined;
     }),
-    (error: Error) => error instanceof CallFailed && error.failure.status === 504 && /returned 504/.test(error.message),
+    (error: Error) => error instanceof CallFailed && error.failure.status === 404 && /returned 404/.test(error.message),
   );
   assert.equal(sent.length, MAX_SENDS);
   assert.equal(checks, MAX_SENDS);
   assert.deepEqual(journal.map((e) => e.kind), ['failed']);
-  assert.deepEqual(saved.map((s) => (JSON.parse(s) as { sends: number }[])[0]?.sends), [1, 2, 3, 4]);
+  // Each saved entry counts the send about to be made, and carries no earlier answer.
+  assert.deepEqual(
+    saved.map((s) => (JSON.parse(s) as { sends: number; status: number | null }[])[0]).map((e) => [e?.sends, e?.status]),
+    [[1, null], [2, null], [3, null], [4, null]],
+  );
+});
+
+test('a send of unknown effect is looked for once and never repeated', async () => {
+  const lost = () => {
+    throw new TypeError('connection lost');
+  };
+  for (const [answer, status] of [[bad(500), 500], [bad(504), 504], [lost, null], [() => new Response('not JSON', { status: 201 }), 201]] as const) {
+    answers.push(answer);
+    const before = sent.length;
+    const { client, journal } = make();
+    let checks = 0;
+    await assert.rejects(
+      client.rest('POST', '/w', {}, async () => {
+        checks += 1;
+        return undefined;
+      }),
+      (error: Error) => error instanceof CallFailed && error.failure.status === status,
+    );
+    assert.equal(sent.length - before, 1);
+    assert.equal(checks, 1);
+    assert.deepEqual(journal.map((e) => e.kind), ['failed']);
+  }
+});
+
+test('a write send gets the longer time limit, and a read keeps the short one', async () => {
+  const timeout = mock.method(AbortSignal, 'timeout');
+  answers.push(ok([]), ok({ number: 1 }, 201));
+  const { client } = make();
+  await client.rest('GET', '/r');
+  await client.rest('POST', '/w', {}, async () => undefined);
+  assert.deepEqual(timeout.mock.calls.map((c) => c.arguments[0]), [ATTEMPT_TIMEOUT_MS, WRITE_TIMEOUT_MS]);
+  assert.ok(WRITE_TIMEOUT_MS > 10_000);
 });
 
 test('a check that cannot be read gives the write up with the last status', async () => {
@@ -164,22 +201,26 @@ test('a check that cannot be read gives the write up with the last status', asyn
   assert.equal(sent.length, 1);
 });
 
-test('a pending write found on replay is looked for first, and sent again only if it has no effect', async () => {
-  const pending = (sends: number): JournalEntry => ({ method: 'POST', path: '/w', kind: 'pending', sends, status: null });
-  const found = make({ journal: [pending(1)] });
+test('a pending write found on replay is looked for first, and sent again only if GitHub had refused it', async () => {
+  const pending = (status: number | null): JournalEntry => ({ method: 'POST', path: '/w', kind: 'pending', sends: 1, status });
+  const found = make({ journal: [pending(null)] });
   assert.deepEqual(await found.client.rest('POST', '/w', {}, async () => ({ number: 5 })), { status: 200, data: { number: 5 } });
+
+  // The step was cut off during the send, so its effect is unknown.
+  const cut = make({ journal: [pending(null)] });
+  await assert.rejects(cut.client.rest('POST', '/w', {}, async () => undefined), /got no response/);
   assert.equal(fetchMock.mock.callCount(), 0);
 
   answers.push(ok({ number: 6 }, 201));
-  const none = make({ journal: [pending(1)] });
-  assert.deepEqual(await none.client.rest('POST', '/w', {}, async () => undefined), { status: 201, data: { number: 6 } });
+  const refused = make({ journal: [pending(422)] });
+  assert.deepEqual(await refused.client.rest('POST', '/w', {}, async () => undefined), { status: 201, data: { number: 6 } });
   assert.equal(fetchMock.mock.callCount(), 1);
-  assert.deepEqual(none.saved.map((s) => (JSON.parse(s) as { sends: number }[])[0]?.sends), [2]);
+  assert.deepEqual(refused.saved.map((s) => (JSON.parse(s) as { sends: number }[])[0]?.sends), [2]);
 });
 
 test('the reads of an earlier check are replayed, and dropped once another send begins', async () => {
   const journal: JournalEntry[] = [
-    { method: 'POST', path: '/w', kind: 'pending', sends: 1, status: null },
+    { method: 'POST', path: '/w', kind: 'pending', sends: 1, status: 422 },
     { method: 'GET', path: '/check', kind: 'done', status: 200, data: [] },
   ];
   answers.push(ok({ number: 8 }, 201));

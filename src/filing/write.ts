@@ -26,6 +26,11 @@ import {
 /** What a login may be made of; anything else is never put in an API path. */
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 
+/** The newest Issues read to find where the numbering ends. */
+const NEWEST = 10;
+/** The most Issue numbers read one by one above the newest page. */
+const WALK = 10;
+
 /** Who a new request is assigned to. */
 export interface Chosen {
   login: string;
@@ -124,19 +129,45 @@ export async function commentOnce(
 }
 
 /**
- * The Issue an earlier attempt of a create made, if it did: one updated since the run started, not
- * known under this title before, with the title and every marker the create writes. The label is
- * not required, since GitHub may drop it silently.
+ * The Issue an earlier attempt of a create made, if it is found: one not known under this title
+ * before, with the title and every marker the create writes. The label is not required, since
+ * GitHub may drop it silently.
+ *
+ * The list of Issues updated since the run started is read first. It can lag behind a create, so a
+ * client that sets `findsByNumber` then reads the newest Issues, and after them single Issues by
+ * number, upward from the highest of those until a number answers 404 (the end of the numbering,
+ * or a gap), at most `WALK` numbers. A newest page that lags only starts the walk lower. These
+ * reads can find the Issue; finding none never proves that it was not created.
  */
 async function createdBySend(
   ctx: FilingContext,
   title: string,
   markers: readonly string[],
 ): Promise<RequestIssue | undefined> {
-  const list = await ctx.gh.list<RequestIssue>(`${issuesPath(ctx.repository)}?state=all&${sinceQuery(ctx.run)}`);
-  return list.find(
-    (i) => !i.pull_request && !ctx.known.get(title)?.has(i.number) && i.title === title && containsAll(i.body, markers),
-  );
+  const made = (i: RequestIssue) =>
+    !i.pull_request && !ctx.known.get(title)?.has(i.number) && i.title === title && containsAll(i.body, markers);
+  const path = issuesPath(ctx.repository);
+  const listed = (await ctx.gh.list<RequestIssue>(`${path}?state=all&${sinceQuery(ctx.run)}`)).find(made);
+  if (listed || !ctx.gh.findsByNumber) return listed;
+
+  const { data: newest } = await ctx.gh.rest<RequestIssue[]>('GET', `${path}?state=all&sort=created&direction=desc&per_page=${NEWEST}`);
+  const found = newest.find(made);
+  if (found) return found;
+
+  // Pull requests share the numbering, so they count towards the highest number.
+  const highest = Math.max(0, ...newest.map((i) => i.number));
+  for (let number = highest + 1; number <= highest + WALK; number += 1) {
+    try {
+      const { data } = await ctx.gh.rest<RequestIssue>('GET', `${path}/${number}`);
+      if (made(data)) return data;
+    } catch (error) {
+      const status = error instanceof CallFailed && error.failure.status;
+      if (status === 404) break;
+      // A deleted Issue answers 410; the numbering goes on above it.
+      if (status !== 410) throw error;
+    }
+  }
+  return undefined;
 }
 
 /** Creates a request with its labels and assignee in one call; returns the re-read Issue. */
