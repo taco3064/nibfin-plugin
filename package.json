@@ -1,5 +1,6 @@
 {
   "name": "nibfin-plugin",
+  "license": "FSL-1.1-ALv2",
   "private": true,
   "type": "module",
   "engines": {
