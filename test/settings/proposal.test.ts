@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { beforeEach, mock, test, type Mock } from 'node:test';
+
+import type { Env } from '../../src/index.ts';
+import { environment, FakeGitHub, MemoryObjects, cookie, send } from './fake.ts';
+
+let objects: MemoryObjects;
+let env: Env;
+let output: Mock<typeof console.log>;
+
+beforeEach(() => {
+  mock.restoreAll();
+  output = mock.method(console, 'log', () => {});
+  const github = new FakeGitHub();
+  github.install();
+  github.add(1, 'Acme', [10, 'one'], [12, 'readonly', false]);
+  objects = new MemoryObjects();
+  env = environment(objects);
+});
+
+const form = (over: Record<string, string> = {}) => ({ installation: '1', repository: '10', ...over });
+const turnOn = async (over: Record<string, string> = {}, as = {}) =>
+  send(env, '/settings/proposal', { form: form(over), cookie: await cookie(as) });
+const turnOff = (over: Record<string, string> = {}) => send(env, '/settings/proposal/delete', { form: form(over) });
+const stored = () => objects.storage(1).data.get('repo:10') as { sections: { proposal?: { setBy: unknown } } } | undefined;
+const pageText = async () => (await send(env, '/settings?installation=1')).text();
+const reasons = () => output.mock.calls.map((call) => (JSON.parse(call.arguments[0] as string) as { reason: string }).reason);
+
+test('an admin turns the sync on, another takes it over, and it is turned off', async () => {
+  const off = await pageText();
+  assert.match(off, /<h4>Spec sync \/ Worker Proposal<\/h4><p>Off<\/p>/);
+  assert.ok(!off.includes('action="/settings/proposal/delete"'));
+  assert.equal((await turnOn()).status, 303);
+  assert.deepEqual(stored()?.sections.proposal?.setBy, { id: 5, login: 'alice' });
+  const on = await pageText();
+  assert.match(on, /<p>On, set by alice at 2/);
+  assert.match(on, /action="\/settings\/proposal\/delete"/);
+  await turnOn({}, { userId: 6, login: 'bob' });
+  assert.deepEqual(stored()?.sections.proposal?.setBy, { id: 6, login: 'bob' });
+  assert.equal((await turnOff()).status, 303);
+  assert.equal(stored(), undefined);
+  assert.deepEqual(reasons(), ['proposal-setting-saved', 'proposal-setting-saved', 'proposal-setting-deleted']);
+});
+
+test('only an admin of the repository, from this site and signed in, changes it', async () => {
+  for (const change of [turnOn, turnOff]) {
+    const answer = await change({ repository: '12' });
+    assert.equal(answer.status, 403);
+    assert.match(await answer.text(), /admin permission/);
+  }
+  assert.equal((await send(env, '/settings/proposal', { form: form(), origin: 'https://evil.example' })).status, 403);
+  assert.equal((await send(env, '/settings/proposal', { form: form(), cookie: '' })).status, 403);
+  assert.equal((await turnOn({ installation: 'x' })).status, 400);
+  assert.equal(objects.sent.length, 0);
+  assert.ok(reasons().includes('proposal-setting-refused'));
+});
+
+test('a failing object is reported, and a missing binding answers 503', async () => {
+  objects.failing.add('1 put-section');
+  assert.equal((await turnOn()).status, 500);
+  objects.failing = new Set(['1 delete-section']);
+  assert.equal((await turnOff()).status, 500);
+  env = { ...env, INSTALLATIONS: undefined };
+  assert.equal((await turnOn()).status, 503);
+  assert.equal((await turnOff()).status, 503);
+});

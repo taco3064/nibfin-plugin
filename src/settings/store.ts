@@ -10,7 +10,7 @@
  */
 import type { Budget } from './budget.ts';
 
-export const FUNCTIONS = ['retest', 'filing', 'notion', 'sentry'] as const;
+export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry'] as const;
 export type FunctionName = (typeof FUNCTIONS)[number];
 
 export type RepositoryRef = { installationId: number; repositoryId: number; fullName: string };
@@ -68,6 +68,12 @@ export type NotionTarget = { fullName: string; section: NotionSection; auth: Not
 export type NotionTokens = Pick<NotionAuth, 'accessToken' | 'refreshToken'>;
 
 export type NotionUse = { repositoryId: number; section: NotionSection };
+
+/** The `proposal` section of a repository: Worker Proposal sync is on, and who turned it on. */
+export type ProposalSection = {
+  setBy: { id: number; login: string };
+  setAt: string;
+};
 
 /** The ids that name one entry of a Notion workspace's page index. */
 export type PageKey = { pageId: string; installationId: number; repositoryId: number };

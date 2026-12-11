@@ -19,6 +19,10 @@ The routes are `src/routes/notion-oauth.ts` (connect), `src/routes/settings.ts` 
 
 ## Filing
 
+The same job also files a Worker Proposal version, handed to it by the GitHub webhook (`src/routes/github.ts`), one job for each repository, project and version. Its `read` step takes 1 object call and 2 GitHub calls: it checks that the repository has Worker Proposal sync on (`proposal-sync-off`) and that the admin who turned it on is still its admin (`proposal-sync-inactive`). Its `file` step is the same.
+
+For a page event:
+
 The workspace object hands an event to one `SpecSyncJob` for each entry of its page, at most 40 in one alarm. A job runs one persisted step per alarm, at most 5 tries a step:
 
 1. `read`: `notion-target` checks that the repository's section still names the workspace and page and that its setter owns the connection; the setter's admin permission is checked; the changed blocks are read, with at most 6 Notion calls. A block that cannot be read is listed by its id.

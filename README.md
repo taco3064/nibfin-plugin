@@ -5,19 +5,19 @@ Nibfin Plus is an optional GitHub App and the Cloudflare Worker (`nibfin-plus`) 
 The Worker serves:
 
 - `GET /health`: a liveness check.
-- `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. It tells a source repository's target repository to retest what the source delivered, as described below. When a workflow run completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and reads the installation's settings; a run of the workflow its repository's filing setting names is handed to a durable filing job, which files what the run uploaded, as described below. The webhook itself makes no GitHub call. Other signed events are ignored. A GitHub call that still fails after 3 retries (1 retry for reading `.nibfin/settings.json`) is logged with a fixed reason and the status, and the event is dropped.
+- `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. It tells a source repository's target repository to retest what the source delivered, as described below. When a workflow run completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and reads the installation's settings; a run of the workflow its repository's filing setting names is handed to a durable filing job, which files what the run uploaded, as described below. The webhook itself makes no GitHub call. A `repository_dispatch` `nibfin-proposal-updated` from a Nibfin App bot files the Worker Proposal version it reports, as described in [Filing Worker Proposal versions](#filing-worker-proposal-versions). Other signed events are ignored. A GitHub call that still fails after 3 retries (1 retry for reading `.nibfin/settings.json`) is logged with a fixed reason and the status, and the event is dropped.
 - `POST /notion`: the webhook of the operator's own Notion connection, for the Nibfin Proposal page, until a saved page mapping takes over. While `NOTION_VERIFICATION_TOKEN` is unset, only Notion's verification request is accepted, and its token is logged. Afterwards a request whose `X-Notion-Signature` does not match its body gets 401, and one without the expected fields gets 400. A `page.content_updated` or `page.properties_updated` event of the page in `NOTION_PAGE_ID` is answered with 200 and then opens or updates the single open "Spec updated" `request` in `PROPOSAL_REPOSITORY`, listing block ids only (see `src/proposal/README.md`). Once a saved mapping of that page names `PROPOSAL_REPOSITORY`, the route files nothing for it (`notion-legacy-superseded`). It checks at most 5 mappings of the page; with more, it logs `notion-legacy-check-cut`. Other signed events are ignored. Because the event is acknowledged before the work, Notion does not send it again: an event whose GitHub calls still fail after 3 retries, or whose work is cut short, is dropped and not redelivered, with a log line for a failure the Worker can report (Proposal R13.7). The App needs read and write access to Issues on its installation in `PROPOSAL_REPOSITORY`.
 - `POST /notion/events`: the webhook of the public Notion connection, for the mapped pages of every user. It is verified like `/notion`, with `NOTION_EVENTS_VERIFICATION_TOKEN`, and answers 200 only after the event is recorded, so that Notion sends it again otherwise. See [`src/notion/`](src/notion/README.md).
 - `GET /notion/connect` and `GET /notion/oauth/callback`: connecting the signed-in user's Notion to an installation.
 - `POST /sentry`: the webhook of a Sentry internal integration. `POST /sentry?installation=<id>&repository=<id>` is that of a connection saved on the settings page (see [Filing a Sentry project's errors](#filing-a-sentry-projects-errors)); without a query it is the operator's integration set in the variables, which files in `SENTRY_TARGET` and assigns `taco3064`. A request whose `Sentry-Hook-Signature` does not match its body gets 401, as does one for a repository with no connection. For a `created` or `unresolved` `issue` event of the integration's project, the Worker answers 200 and then files the `request` `Website error: <shortId>` in its repository, or comments on the open one with that title. A request that is not verified against a deployed build also gets `pause`, and new requests are capped at 5 per UTC day in each repository. Other signed events are ignored. A GitHub call that still fails after 3 retries is logged with a fixed reason and the status, and the event is dropped. See [`src/sentry/`](src/sentry/README.md).
 - `GET /login`, `GET /login/callback` and `POST /logout`: sign-in with GitHub through the App's user authorization, and sign-out.
-- `GET /settings`, `POST /settings/mapping`, `POST /settings/mapping/delete`, `POST /settings/filing`, `POST /settings/filing/delete`, `POST /settings/sentry`, `POST /settings/sentry/delete`, `POST /settings/notion`, `POST /settings/notion/delete` and `POST /settings/notion/revoke`: the settings page and its forms, as described below.
+- `GET /settings`, `POST /settings/mapping`, `POST /settings/mapping/delete`, `POST /settings/filing`, `POST /settings/filing/delete`, `POST /settings/proposal`, `POST /settings/proposal/delete`, `POST /settings/sentry`, `POST /settings/sentry/delete`, `POST /settings/notion`, `POST /settings/notion/delete` and `POST /settings/notion/revoke`: the settings page and its forms, as described below.
 
 ## Per-installation settings
 
 Anyone can install the App. Each installation has its own settings and data, which are read and written only under that installation. Nothing is placed in users' repositories.
 
-- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing and spec sync have their forms.
+- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing and spec sync (from Notion and from the Worker Proposal) have their forms.
 - A mapping from a source to a target repository can be saved only by a user who is admin of both, with Plus installed on both. It records who saved it. The retest function acts on its mappings; a mapping of another function takes effect when that function moves onto stored settings. A function does not act on a mapping whose setter has since lost admin permission.
 - The variables below are the operator's settings until settings are saved on the page. Error filing for the operator's integration still reads the variables until a connection is saved and the webhook is moved to it; run filing reads them only for `FILING_REPOSITORY` while it has no saved setting; retest reads them only for a listed repository without a saved mapping; spec sync reads them until a saved page mapping names `PROPOSAL_REPOSITORY`.
 - Spec sync: each admin connects their own Notion and maps a page to a repository they administer. Only the owner of a connection can revoke it; other admins can delete a repository's mapping.
@@ -184,6 +184,26 @@ A durable job (the `FilingJob` Durable Object, one per installation's repository
 
 The token for filing reaches the installation's repositories, with only `issues: write` and `actions: read`.
 
+## Filing Worker Proposal versions
+
+Each new version of a project's Worker Proposal is filed in the repository's single "Spec updated" `request`, which Notion changes share.
+
+Setup: install the Nibfin Plus App on the repository, sign in at `https://<worker>/settings`, open the installation, and in the repository's **Spec sync / Worker Proposal** section choose **Turn on**. Only an admin of the repository can turn it on or off. Turning it on again replaces the admin who new requests are assigned to. **Turn off**, removing the repository from the App or uninstalling it deletes the setting.
+
+For the operator: subscribe the Plus App to the **Repository dispatch** event. It needs read access to Contents, which the App already has.
+
+The Nibfin App reports a version with a `repository_dispatch` of type `nibfin-proposal-updated`. Anyone who can write to a repository can send one, so only those whose sender is a login in `PROPOSAL_SENDERS` are acted on; any other sender is logged (`proposal-sender-refused`) and ignored. The `client_payload` is:
+
+```json
+{"project":{"id":"<id>","name":"<name>"},"version":7,"previous":6,"added":[],"changed":[],"deleted":[],"text":false,"truncated":false}
+```
+
+The Worker answers 202, reads the installation's settings and hands the version to a durable job; the webhook makes no GitHub call. A repository without the setting files nothing (`proposal-sync-off`). When the admin who turned it on is no longer admin of the repository, nothing is filed (`proposal-sync-inactive`).
+
+The request lists the added, changed and deleted rule ids and the project, and points to the Nibfin MCP version diff from the previous version to the new one. It says when content without rule ids changed and when the lists were cut. The payload carries no time, so the event time is when Plus received it. A second delivery of the same version writes nothing new while the first one's writes are less than an hour older; a later redelivery may add one comment.
+
+A version whose handoff is cut short is dropped and not resent: redeliver it from the App's settings. See [`src/proposal/`](src/proposal/README.md).
+
 ## Configuration
 
 | Name | Kind | Value |
@@ -197,6 +217,7 @@ The token for filing reaches the installation's repositories, with only `issues:
 | `NOTION_CLIENT_ID` | secret | The public Notion connection's client id. |
 | `NOTION_CLIENT_SECRET` | secret | The public Notion connection's client secret. |
 | `NOTION_EVENTS_VERIFICATION_TOKEN` | secret | The token of the public connection's webhook subscription. |
+| `PROPOSAL_SENDERS` | variable in `wrangler.jsonc` | Comma-separated logins of the Nibfin App bots (production and staging) whose `nibfin-proposal-updated` dispatches are filed. While unset they are dropped. |
 | `SENTRY_PROJECT_SLUG` | variable in `wrangler.jsonc` | The Sentry project whose new errors are filed. |
 | `SENTRY_TARGET` | variable in `wrangler.jsonc` | The `owner/repo` the "Website error" requests are filed in. |
 | `SENTRY_CLIENT_SECRET` | secret | The Sentry internal integration's client secret. |

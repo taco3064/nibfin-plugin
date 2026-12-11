@@ -1,7 +1,8 @@
 /*
- * The durable job that files one page event into one repository, one job for each pair, so that
- * what is read with one installation's connection is never kept where another's is served. It
- * advances one persisted step per alarm: `read` checks the mapping and reads what changed, and
+ * The durable job that files one spec change event, of a Notion page or of the Worker Proposal,
+ * into one repository, one job for each pair, so that what is read with one installation's
+ * connection is never kept where another's is served. It advances one persisted step per alarm:
+ * `read` checks the mapping or setting and, for a page, reads what changed, and
  * `file` writes the request through a journaled client, in as many steps as its GitHub calls need.
  * A step that fails runs again, at most `MAX_TRIES` times. The job keeps nothing once it ends.
  */
@@ -9,15 +10,15 @@ import { CallFailed } from '../filing/client.ts';
 import { blobWrites, commit, MAX_STEP_CALLS, MAX_TRIES, readBlob, type JobStorage } from '../filing/job.ts';
 import { journaledClient, type JournalEntry } from '../filing/journal.ts';
 import { installationTokenFor, type AppCredentials } from '../github/app.ts';
-import { specUpdated, type Changes } from '../proposal/index.ts';
+import { specUpdated, type Changes, type ProposalEvent } from '../proposal/index.ts';
 import { Budget } from '../settings/budget.ts';
 import { log as settingsLog } from '../settings/log.ts';
 import { adminStillFor } from '../settings/mapping.ts';
-import { notionTarget, type ObjectNamespace } from '../settings/store.ts';
+import { getRepositories, notionTarget, type ObjectNamespace, type ProposalSection } from '../settings/store.ts';
 import { MAX_NOTION_READS, NotionCalls } from './budget.ts';
 import { describeChanges } from './changes.ts';
 import { NotionConnection, revokeConnection, type Stores } from './connection.ts';
-import type { SpecSyncInput } from './workspace.ts';
+import type { NotionSyncInput, SpecSyncInput, WorkerSyncInput } from './workspace.ts';
 
 export type SpecSyncStorage = JobStorage & { deleteAll(): Promise<void> };
 
@@ -30,7 +31,8 @@ export type SpecSyncEnv = {
   NOTION_WORKSPACES?: ObjectNamespace;
 };
 
-type Found = { fullName: string; assignee: string; changes: Changes };
+/** What the `read` step found; only a page event has changes to read. */
+type Found = { fullName: string; assignee: string; changes?: Changes };
 
 type JobRecord = {
   input: SpecSyncInput;
@@ -74,8 +76,9 @@ export class SpecSyncJob {
     await commit(this.storage, { [JOB]: { ...job, tries } });
     this.busy = true;
     try {
-      if (job.step === 'read') await this.read(job);
-      else await this.file(job);
+      if (job.step === 'file') await this.file(job);
+      else if (job.input.source === 'worker') await this.readSetting(job.input);
+      else await this.read(job.input);
     } catch (error) {
       if (tries >= MAX_TRIES) return this.giveUp(job);
       this.log('spec-sync-retried', job.input, { step: job.step });
@@ -104,8 +107,32 @@ export class SpecSyncJob {
     return { installations: { objects: INSTALLATIONS, budget }, workspaces: { objects: NOTION_WORKSPACES, budget } };
   }
 
-  private async read(job: JobRecord): Promise<void> {
-    const { input } = job;
+  /** Persists the `file` step and sets the alarm that runs it. */
+  private async toFile(input: SpecSyncInput, found: Found): Promise<void> {
+    const next: JobRecord = { input, step: 'file', tries: 0, restarts: 0, ...found };
+    await commit(this.storage, { [JOB]: next });
+    await this.storage.setAlarm(Date.now());
+  }
+
+  /** Checks that the repository still has Worker Proposal sync on, set by one who is still its admin. */
+  private async readSetting(input: WorkerSyncInput): Promise<void> {
+    const { installationId, repositoryId } = input;
+    const { INSTALLATIONS } = this.env;
+    if (!INSTALLATIONS) throw new Error('a Durable Object binding is missing');
+    const store = { objects: INSTALLATIONS, budget: new Budget(0, 1) };
+    const entry = (await getRepositories(installationId, store, [repositoryId])).repositories[repositoryId];
+    const section = entry?.sections.proposal as ProposalSection | undefined;
+    if (!entry || !section) return this.finish('proposal-sync-off', input);
+    const { fullName } = entry;
+    const admin = await adminStillFor(this.credentials(), { installationId, repositoryId, fullName }, section.setBy);
+    if (!admin.ok) {
+      if (admin.reason === 'inactive') return this.finish('proposal-sync-inactive', input);
+      throw new CallFailed('the setter\'s permission could not be read', admin);
+    }
+    await this.toFile(input, { fullName, assignee: section.setBy.login });
+  }
+
+  private async read(input: NotionSyncInput): Promise<void> {
     const { workspaceId, pageId, installationId, repositoryId, event } = input;
     const stores = this.stores();
     const target = await notionTarget(installationId, stores.installations, repositoryId, workspaceId, pageId);
@@ -130,14 +157,12 @@ export class SpecSyncJob {
       settingsLog('notion-authorization-revoked', { installation: installationId });
       return this.finish('notion-mapping-stale', input);
     }
-    const next: JobRecord = { input, step: 'file', tries: 0, restarts: 0, fullName, assignee: section.setBy.login, changes };
-    await commit(this.storage, { [JOB]: next });
-    await this.storage.setAlarm(Date.now());
+    await this.toFile(input, { fullName, assignee: section.setBy.login, changes });
   }
 
   private async file(job: Extract<JobRecord, { step: 'file' }>): Promise<void> {
     const { input, fullName, assignee, changes } = job;
-    const { installationId, repositoryId, event } = input;
+    const { installationId, repositoryId } = input;
     const stored = await readBlob<JournalEntry[]>(this.storage, JOURNAL);
     const journal = stored?.value ?? [];
     let saved = stored?.chunks ?? 0;
@@ -153,13 +178,14 @@ export class SpecSyncJob {
     };
     // The request's body is read, widened and written back, so a read of one Issue keeps all of it.
     const { client, halted } = journaledClient({ token, journal, budget: MAX_STEP_CALLS, persist, wholeIssueBody: true });
-    const { id, pageId, blockIds, timestamp } = event;
-    const filing = specUpdated({
-      client,
-      repository: fullName,
-      assignee,
-      event: { id, pageId, blockIds, timestamp, changes },
-    });
+    let event: ProposalEvent;
+    if (input.source === 'worker') {
+      event = input.event;
+    } else {
+      const { id, pageId, blockIds, timestamp } = input.event;
+      event = { id, pageId, blockIds, timestamp, changes };
+    }
+    const filing = specUpdated({ client, repository: fullName, assignee, event });
     const outcome = await Promise.race([filing.then((filed) => ({ filed })), halted]);
     if ('filed' in outcome) {
       const { decision, number, reason } = outcome.filed;
@@ -186,9 +212,12 @@ export class SpecSyncJob {
     await this.storage.deleteAll();
   }
 
-  /** One JSON line of fixed reasons and ids: never a token or text from Notion. */
+  /** One JSON line of fixed reasons, ids and version numbers: never a token or text of a spec. */
   private log(reason: string, input: SpecSyncInput, fields: Record<string, unknown> = {}): void {
-    const { installationId: installation, repositoryId: repository, event } = input;
-    console.log(JSON.stringify({ reason, event: event.id, installation, repository, ...fields }));
+    const { installationId: installation, repositoryId: repository } = input;
+    const event = input.source === 'worker'
+      ? { project: input.event.project.id, version: input.event.version }
+      : { event: input.event.id };
+    console.log(JSON.stringify({ reason, ...event, installation, repository, ...fields }));
   }
 }

@@ -14,11 +14,13 @@ import {
   removeFiling,
   removeMapping,
   removePage,
+  removeProposal,
   revokeNotion,
   saveConnection,
   saveFiling,
   saveMapping,
   savePage,
+  saveProposal,
   settings,
 } from './routes/settings.ts';
 import type { ObjectNamespace } from './settings/store.ts';
@@ -49,6 +51,11 @@ export type Env = {
   PROPOSAL_REPOSITORY?: string;
   /** The login assigned to a new request filed from these variables. */
   PROPOSAL_ASSIGNEE?: string;
+  /**
+   * Comma-separated logins of the Nibfin App bots whose `nibfin-proposal-updated` dispatches are
+   * filed; the dispatches of anyone else are ignored.
+   */
+  PROPOSAL_SENDERS?: string;
   /** The Sentry internal integration's client secret, which signs its webhooks. */
   SENTRY_CLIENT_SECRET?: string;
   /** Reads an error's latest event to verify it; without it every request is unverified. */
@@ -75,7 +82,7 @@ export type Env = {
   NOTION_EVENTS_VERIFICATION_TOKEN?: string;
   /** The Durable Object binding of the page index, one object per Notion workspace. */
   NOTION_WORKSPACES?: ObjectNamespace;
-  /** The Durable Object binding of the job that files one page event into one repository. */
+  /** The Durable Object binding of the job that files one change event into one repository. */
   SPEC_SYNC_JOB?: JobNamespace;
 };
 
@@ -108,6 +115,8 @@ const routes = new Map<string, Handler>([
   ['POST /settings/notion/revoke', revokeNotion],
   ['POST /settings/filing', saveFiling],
   ['POST /settings/filing/delete', removeFiling],
+  ['POST /settings/proposal', saveProposal],
+  ['POST /settings/proposal/delete', removeProposal],
 ]);
 
 export default {

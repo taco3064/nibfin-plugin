@@ -1,13 +1,25 @@
 /*
- * The "Spec updated" request: one open `request` Issue that collects the change events of the Notion
- * page mapped to a repository (Proposal R13.5, R8.13). Ported from `src/gate/proposal.ts` of
+ * The "Spec updated" request: one open `request` Issue that collects the change events of a
+ * repository's spec, from its mapped Notion page or from the Worker Proposal (Proposal R13.5, R8.13).
+ * Ported from `src/gate/proposal.ts` of
  * taco3064/nibfin-e2e at commit 39f3cdde49963f1ac0fcad879abe02b66c21686f.
  */
 import type { FilingClient } from '../filing/client.ts';
 import { filingContext } from '../filing/context.ts';
 import { fileSubject } from '../filing/file.ts';
-import { fence, readIssue, REQUEST_LABEL, type Filed, type FilingContext, type RequestIssue } from '../filing/types.ts';
+import {
+  commentsPath,
+  fence,
+  readIssue,
+  REQUEST_LABEL,
+  sinceQuery,
+  type Comment,
+  type Filed,
+  type FilingContext,
+  type RequestIssue,
+} from '../filing/types.ts';
 import { alreadyFiled, commentOnce, readBackProblems } from '../filing/write.ts';
+import type { WorkerEvent } from './payload.ts';
 
 export const SPEC_TITLE = 'Spec updated';
 /** The title requests had before; an open one still counts as the repository's open request. */
@@ -32,8 +44,8 @@ export interface Changes {
   properties: boolean;
 }
 
-/** One change of a page. */
-export interface ProposalEvent {
+/** One change of a Notion page. */
+export interface NotionEvent {
   /** Notion's event id; it goes into a hidden marker, so the caller admits only letters, digits and hyphens. */
   id: string;
   pageId: string;
@@ -43,6 +55,9 @@ export interface ProposalEvent {
   /** Absent when the page is not read. Its texts must hold no HTML comment opening. */
   changes?: Changes;
 }
+
+/** One change of a spec, from either source; only the Worker's form has a `version`. */
+export type ProposalEvent = NotionEvent | WorkerEvent;
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
@@ -114,7 +129,36 @@ function changeText({ rules, sections, blocks, properties }: Changes): string[] 
   ];
 }
 
+const RULE_ID = /^R\d+\.\d+$/;
+
+/** The listing of one Worker Proposal version; text from the payload is only ever inside a fence. */
+function versionText(event: WorkerEvent): string[] {
+  const { project, version, previous } = event;
+  // A comment opening in the name could pass for one of the hidden markers.
+  const name = project.name.replace(/\s+/g, ' ').replaceAll('<!--', '<! --');
+  let others = 0;
+  const rules = (title: string, ids: string[]) => {
+    const known = ids.filter((id) => RULE_ID.test(id));
+    others += ids.length - known.length;
+    return listed(title, known);
+  };
+  const lists = [
+    ...rules('Added rules', event.added),
+    ...rules('Changed rules', event.changed),
+    ...rules('Deleted rules', event.deleted),
+  ];
+  return [
+    `Version ${previous} → ${version}: read it in the Nibfin MCP version diff from version ${previous} to version ${version}.`,
+    ...listed('Project name and id', [name, project.id]),
+    ...lists,
+    ...(others ? ['', `${others} entries that are not rule ids.`] : []),
+    ...(event.text ? ['', 'Content without rule ids changed.'] : []),
+    ...(event.truncated ? ['', 'The Worker cut the id lists; the version diff has them all.'] : []),
+  ];
+}
+
 function eventText(event: ProposalEvent): string {
+  if ('version' in event) return [`Event time: ${event.timestamp}`, ...versionText(event)].join('\n');
   return [
     `Event time: ${event.timestamp}`,
     `Notion event: ${event.id}`,
@@ -127,8 +171,11 @@ function eventText(event: ProposalEvent): string {
 }
 
 function newBody(event: ProposalEvent, state: ProposalState): string {
+  const intro = 'version' in event
+    ? 'The Worker Proposal of the project below changed. To read the text before and after each change, use the Nibfin MCP version diff between the versions listed in each event.'
+    : 'The Notion page mapped to this repository changed. To read the text before and after each change, compare the page in Notion\'s version history between the previous handled update and the latest change event below.';
   return [
-    'The Notion page mapped to this repository changed. To read the text before and after each change, compare the page in Notion\'s version history between the previous handled update and the latest change event below.',
+    intro,
     '',
     stateBlock(state),
     '',
@@ -197,16 +244,36 @@ function openRequest(ctx: FilingContext): RequestIssue | undefined {
   return found.sort((a, b) => a.number - b.number)[0];
 }
 
+/**
+ * The event with the time that its earlier write, `written`, recorded. The Worker's payload carries
+ * no time, so a second delivery has a later one, which must not widen the request's times.
+ */
+function asRecorded(event: ProposalEvent, written: unknown): ProposalEvent {
+  if (!('version' in event)) return event;
+  const time = eventTime(/^Event time: (\S+)$/m.exec(String(written))?.[1] ?? '');
+  return time ? { ...event, timestamp: time } : event;
+}
+
+/** For a Worker event this run already commented, the event with the time that comment recorded. */
+async function asCommented(ctx: FilingContext, number: number, event: ProposalEvent): Promise<ProposalEvent> {
+  if (!('version' in event)) return event;
+  const path = `${commentsPath(ctx.repository, number)}?${sinceQuery(ctx.run)}`;
+  const comments = await ctx.gh.list<Comment>(path);
+  return asRecorded(event, comments.find((comment) => comment.body?.includes(ctx.run.marker))?.body);
+}
+
 async function fileOrUpdate(ctx: FilingContext, event: ProposalEvent): Promise<Filed> {
   for (let open = openRequest(ctx); open; open = openRequest(ctx)) {
     if ((open.body ?? '').includes(ctx.run.marker)) {
       // An earlier delivery of this event created the request: only bring the times up to date.
-      const patched = await patchState(ctx, await readIssue(ctx, open.number), event);
+      const issue = await readIssue(ctx, open.number);
+      const patched = await patchState(ctx, issue, asRecorded(event, issue.body));
       return check(ctx, patched.issue, 'already filed', `this event filed #${open.number}`);
     }
     const done = await commentOnce(ctx, open, `## Another event\n\n${eventText(event)}`);
     if (done.issue.state === 'open') {
-      const patched = await patchState(ctx, done.issue, event);
+      const handled = done.decision === 'already commented' ? await asCommented(ctx, open.number, event) : event;
+      const patched = await patchState(ctx, done.issue, handled);
       return check(
         ctx,
         patched.issue,
@@ -240,7 +307,9 @@ export type ProposalFiling = {
  */
 export async function specUpdated({ client, repository, assignee, event }: ProposalFiling): Promise<Filed> {
   const run = {
-    marker: `<!-- nibfin-plus:notion-event ${event.id} -->`,
+    marker: 'version' in event
+      ? `<!-- nibfin-plus:proposal-version ${event.project.id} ${event.version} -->`
+      : `<!-- nibfin-plus:notion-event ${event.id} -->`,
     // Every write for an event comes after the change it reports; the margin absorbs clock differences.
     since: new Date(Date.parse(event.timestamp) - SINCE_MARGIN_MS).toISOString(),
   };
