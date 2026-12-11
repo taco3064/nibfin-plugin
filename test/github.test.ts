@@ -32,7 +32,7 @@ const DISPATCH = 'POST /repos/taco3064/nibfin-e2e/dispatches';
 const SOURCE_TOKEN = 'test-source-token';
 const SOURCE_INSTALLATION = 'GET /repos/taco3064/nibfin-core/installation';
 const SOURCE_ACCESS = 'POST /app/installations/7/access_tokens';
-const CONFIG = 'GET /repos/taco3064/nibfin-core/contents/.nibfin.json';
+const CONFIG = 'GET /repos/taco3064/nibfin-core/contents/.nibfin/settings.json';
 /** The calls that learn the source repository's mode, before anything is sent to the target. */
 const SOURCE = [SOURCE_INSTALLATION, SOURCE_ACCESS, CONFIG];
 const SHA = '0123456789abcdef0123456789abcdef01234567';
@@ -50,7 +50,7 @@ const timedOut: Answer = () => {
   throw new DOMException(BODY_MARKER, 'TimeoutError');
 };
 
-/** The contents API's answer for a `.nibfin.json` holding `text`, base64 with line breaks. */
+/** The contents API's answer for a `.nibfin/settings.json` holding `text`, base64 with line breaks. */
 const file = (text: string) =>
   json(200, { encoding: 'base64', content: Buffer.from(text).toString('base64').replace(/.{20}/g, '$&\n') });
 const WITH_LINE = file(JSON.stringify({ verify: { test: { workflow: 'ci.yml' } }, note: `${BODY_MARKER} · é` }));
@@ -73,7 +73,7 @@ beforeEach(() => {
     [SOURCE_ACCESS]: [json(201, { token: SOURCE_TOKEN })],
     [CONFIG]: [noFile],
     'GET /repos/Taco3064/GH-Nibfin/installation': [json(200, { id: 7 })],
-    'GET /repos/Taco3064/GH-Nibfin/contents/.nibfin.json': [noFile],
+    'GET /repos/Taco3064/GH-Nibfin/contents/.nibfin/settings.json': [noFile],
   };
   sent = [];
   mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
@@ -156,7 +156,7 @@ const verifiedLine = (reason: string, step: string | null = null, status: number
   sha: SHA,
 });
 
-/** The routes of a retest for a source without `.nibfin.json`, whose read is attempted twice. */
+/** The routes of a retest for a source without `.nibfin/settings.json`, whose read is attempted twice. */
 const NO_FILE = [...SOURCE, CONFIG];
 
 test('a missing, malformed or wrong signature gets 401 and no effect', async () => {
@@ -215,6 +215,12 @@ test('signed events that do not match are ignored', async () => {
   }
   assert.equal(sent.length, 0);
   assert.equal(output.mock.callCount(), 0);
+});
+
+test('a verification line in the old root file is not read', async () => {
+  answers['GET /repos/taco3064/nibfin-core/contents/.nibfin.json'] = [WITH_LINE];
+  await deliver();
+  assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, INSTALLATION, ACCESS, DISPATCH]);
 });
 
 test('missing or malformed App configuration drops the event with a log line', async () => {
@@ -402,7 +408,7 @@ test('a verified commit of a repository with a verification line is dispatched w
   assert.equal(callsAtAnswer, 0);
   assert.deepEqual(sent.map((call) => call.route), [...SOURCE, INSTALLATION, ACCESS, DISPATCH]);
   assert.deepEqual(JSON.parse(sent[1]?.body as string), { repositories: ['nibfin-core'] });
-  assert.equal(sent[2]?.url, 'https://api.github.com/repos/taco3064/nibfin-core/contents/.nibfin.json');
+  assert.equal(sent[2]?.url, 'https://api.github.com/repos/taco3064/nibfin-core/contents/.nibfin/settings.json');
   assert.equal(sent[2]?.headers.get('Authorization'), `Bearer ${SOURCE_TOKEN}`);
   assert.equal(sent.at(-1)?.headers.get('Authorization'), `Bearer ${TOKEN}`);
   assert.deepEqual(JSON.parse(sent.at(-1)?.body as string), {
