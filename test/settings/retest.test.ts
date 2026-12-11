@@ -7,7 +7,7 @@ import { mappingKey, putMapping } from '../../src/settings/store.ts';
 import { environment, FakeGitHub, mapping, MemoryObjects, send } from './fake.ts';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
-const CONFIG = 'GET /repos/Acme/one/contents/.nibfin.json';
+const CONFIG = 'GET /repos/Acme/one/contents/.nibfin/settings.json';
 const DISPATCH = 'POST /repos/beta/one/dispatches';
 const SOURCE_PERMISSION = 'GET /repos/Acme/one/collaborators/alice/permission';
 const TARGET_PERMISSION = 'GET /repos/beta/one/collaborators/alice/permission';

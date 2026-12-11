@@ -122,7 +122,7 @@ function verifiedCommit(payload: Payload | null): (Subject & Origin) | null {
 
 /**
  * Whether the event is the trigger the source repository's mode uses: a verified commit when its
- * `.nibfin.json` declares a verification line, a delivered Issue otherwise, so that one change
+ * `.nibfin/settings.json` declares a verification line, a delivered Issue otherwise, so that one change
  * never triggers twice. Logs why when it is not, or when the mode cannot be read.
  */
 async function isTrigger(token: string, event: Trigger): Promise<boolean> {

@@ -215,7 +215,7 @@ export async function installationWideToken(
   return { ok: true, data: token, status: granted.status };
 }
 
-/** Whether the text of a `.nibfin.json` declares a verification line; text that is not JSON declares none. */
+/** Whether the text of a `.nibfin/settings.json` declares a verification line; text that is not JSON declares none. */
 function declaresVerificationLine(content: unknown): boolean {
   try {
     const bytes = Uint8Array.from(atob(content as string), (char) => char.charCodeAt(0));
@@ -228,7 +228,7 @@ function declaresVerificationLine(content: unknown): boolean {
 }
 
 /**
- * Reads `.nibfin.json` on the default branch of `repository` (`owner/repo`) and tells whether it
+ * Reads `.nibfin/settings.json` on the default branch of `repository` (`owner/repo`) and tells whether it
  * declares a verification line: a `verify` object without `waitForCi: true`. A missing file (404)
  * declares none; any other failed read is returned as a failure, since the mode is then unknown.
  */
@@ -236,7 +236,7 @@ export async function readNibfinConfig(token: string, repository: string): Promi
   const file = await githubRequest({
     step: 'config',
     method: 'GET',
-    path: `/repos/${repository}/contents/.nibfin.json`,
+    path: `/repos/${repository}/contents/.nibfin/settings.json`,
     bearer: token,
     attempts: CONFIG_ATTEMPTS,
   });
