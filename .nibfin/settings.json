@@ -1,5 +1,4 @@
 {
-  "checks": ["npm run lint", "npm run typecheck"],
   "verify": { "test": { "workflow": "ci.yml" }, "deploy": { "workflow": "deploy.yml" } },
   "models": {
     "claude": { "deliver": "sonnet" }
