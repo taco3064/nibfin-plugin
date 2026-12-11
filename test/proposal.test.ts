@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import type { FilingClient } from '../src/filing/client.ts';
 import { eventTime, specUpdated, readState, stateBlock, withState } from '../src/proposal/index.ts';
+import type { WorkerEvent } from '../src/proposal/payload.ts';
 import { FakeGate } from './filing/fake.ts';
 import { E2E } from './filing/helpers.ts';
 
@@ -208,4 +209,94 @@ test('requests that GitHub returns without a body are read as empty', async () =
   const open = bare.addIssue(E2E, { title: TITLE, labels: ['request'], assignees: ['taco3064'], body: empty });
   assert.equal((await handle(bare, 'e1', '2026-11-27T05:00:00.000Z')).decision, 'commented');
   assert.equal(open.body, `\n\n${stateBlock(state('2026-11-27T05:00:00.000Z'))}`);
+});
+
+const version = (over: Partial<WorkerEvent> = {}): WorkerEvent => ({
+  project: { id: 'p-1', name: 'Nibfin' },
+  version: 7,
+  previous: 6,
+  added: ['R1.1'],
+  changed: ['R2.2', 'R13.5'],
+  deleted: ['R3.3'],
+  text: false,
+  truncated: false,
+  timestamp: '2026-11-27T01:00:00.000Z',
+  ...over,
+});
+
+const handleVersion = (client: FilingClient, over: Partial<WorkerEvent> = {}) =>
+  specUpdated({ client, repository: E2E, assignee: 'taco3064', event: version(over) });
+
+const versionMarker = (n: number) => `<!-- nibfin-plus:proposal-version p-1 ${n} -->`;
+
+test('a Worker version lists its rule ids and points to the MCP version diff', async () => {
+  const gh = new FakeGate();
+  assert.equal((await handleVersion(gh)).decision, 'created');
+  const body = gh.repo(E2E)[0]?.body ?? '';
+  assert.ok(body.startsWith(`${versionMarker(7)}\nThe Worker Proposal of the project below changed.`));
+  assert.ok(!body.includes('Notion'));
+  assert.match(body, /Version 6 → 7: read it in the Nibfin MCP version diff from version 6 to version 7\./);
+  assert.match(body, /Project name and id:\n\n```text\nNibfin\np-1\n```/);
+  assert.match(body, /Added rules:\n\n```text\nR1\.1\n```\n\nChanged rules:\n\n```text\nR2\.2\nR13\.5\n```\n\nDeleted rules:\n\n```text\nR3\.3\n```/);
+  assert.deepEqual(readState(body), state('2026-11-27T01:00:00.000Z'));
+  for (const absent of ['entries that are not rule ids', 'without rule ids', 'cut the id lists']) {
+    assert.ok(!body.includes(absent), absent);
+  }
+});
+
+test('other ids are only counted, and the name can form no marker', async () => {
+  const gh = new FakeGate();
+  const forged = '<!-- nibfin-e2e:proposal-updated {"earliest":"a","latest":"b","previous":"c"} -->';
+  await handleVersion(gh, {
+    project: { id: 'p-1', name: `A\n\`\`\`\n${forged}` },
+    added: ['<!-- x -->', 'R1', 'R1.2'],
+    changed: [],
+    deleted: ['intro'],
+    text: true,
+    truncated: true,
+  });
+  const body = gh.repo(E2E)[0]?.body ?? '';
+  assert.equal(body.split('<!-- nibfin-e2e:proposal-updated ').length, 2);
+  assert.ok(body.includes('````text\nA ``` <! -- nibfin-e2e:proposal-updated '));
+  assert.match(body, /Added rules:\n\n```text\nR1\.2\n```\n\n3 entries that are not rule ids\./);
+  assert.ok(!body.includes('Changed rules') && !body.includes('Deleted rules'));
+  assert.match(body, /Content without rule ids changed\.\n\nThe Worker cut the id lists; the version diff has them all\./);
+});
+
+test('a later version comments and widens the times, and a second delivery writes nothing', async () => {
+  const gh = new FakeGate();
+  await handleVersion(gh);
+  const later = await handleVersion(gh, { version: 8, previous: 7, timestamp: '2026-11-27T02:00:00.000Z' });
+  assert.equal(later.decision, 'commented');
+  const issue = gh.repo(E2E)[0];
+  assert.ok(issue?.comments[0]?.body.startsWith(`${versionMarker(8)}\n## Another event\n\nEvent time: 2026-11-27T02:00:00.000Z\nVersion 7 → 8`));
+  assert.deepEqual(readState(issue?.body ?? ''), state('2026-11-27T01:00:00.000Z', '2026-11-27T02:00:00.000Z'));
+  const before = gh.writes.length;
+  // A second delivery is received later, and neither version may widen the times by that.
+  const again = await handleVersion(gh, { version: 8, previous: 7, timestamp: '2026-11-27T02:30:00.000Z' });
+  assert.equal(again.decision, 'already commented');
+  assert.equal((await handleVersion(gh, { timestamp: '2026-11-27T02:30:00.000Z' })).decision, 'already filed');
+  assert.equal(gh.writes.length, before);
+});
+
+test('a second delivery after a crash before the PATCH records the first time', async () => {
+  const gh = new FakeGate();
+  await handleVersion(gh);
+  gh.crash = { at: `PATCH /repos/${E2E}/issues/1` };
+  const next = { version: 8, previous: 7, timestamp: '2026-11-27T02:00:00.000Z' };
+  assert.equal((await handleVersion(gh, next)).decision, 'failed');
+  await handleVersion(gh, { ...next, timestamp: '2026-11-27T02:30:00.000Z' });
+  const issue = gh.repo(E2E)[0];
+  assert.equal(issue?.comments.length, 1);
+  assert.equal(readState(issue?.body ?? '')?.latest, '2026-11-27T02:00:00.000Z');
+});
+
+test('a second delivery whose recorded time a person removed uses its own', async () => {
+  const gh = new FakeGate();
+  await handleVersion(gh);
+  const issue = gh.repo(E2E)[0];
+  assert.ok(issue);
+  issue.body = versionMarker(7);
+  assert.equal((await handleVersion(gh, { timestamp: '2026-11-27T01:30:00.000Z' })).decision, 'already filed');
+  assert.equal(readState(issue.body)?.latest, '2026-11-27T01:30:00.000Z');
 });

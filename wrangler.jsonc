@@ -13,7 +13,7 @@
   // The class of the durable job that files an e2e run's requests. The deploy creates it from this
   // migration; no resource has to be made beforehand.
   // PlusInstallation holds one installation's settings, one object per installation.
-  // NotionWorkspace indexes the mapped pages of one Notion workspace; SpecSyncJob files one page
+  // NotionWorkspace indexes the mapped pages of one Notion workspace; SpecSyncJob files one change
   // event into one repository.
   "durable_objects": {
     "bindings": [
@@ -34,6 +34,8 @@
     "NOTION_PAGE_ID": "40006b64-4a20-80da-b1a8-c2e562f95373",
     "PROPOSAL_REPOSITORY": "taco3064/nibfin-e2e",
     "PROPOSAL_ASSIGNEE": "taco3064",
+    // The Nibfin App bots, production and staging, whose Worker Proposal events are filed.
+    "PROPOSAL_SENDERS": "nibfin[bot],nibfin-staging[bot]",
     "SENTRY_PROJECT_SLUG": "nibfin-website",
     "SENTRY_TARGET": "taco3064/gh-nibfin",
     "FILING_REPOSITORY": "taco3064/nibfin-e2e",

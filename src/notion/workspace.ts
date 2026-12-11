@@ -8,6 +8,7 @@
  * its page, at most `MAX_HANDOFFS` in one alarm.
  */
 import type { JobNamespace } from '../index.ts';
+import type { WorkerEvent } from '../proposal/payload.ts';
 import type { PageKey, Store } from '../settings/store.ts';
 import { MAX_HANDOFFS } from './budget.ts';
 
@@ -21,14 +22,27 @@ export type PageEvent = {
   blockIds: string[];
 };
 
-/** What a filing job is started with. It holds no credential. */
-export type SpecSyncInput = {
+/** What the filing job of a Notion page event is started with. */
+export type NotionSyncInput = {
+  /** Absent for Notion, so that a job record stored without it still reads as one. */
+  source?: undefined;
   workspaceId: string;
   pageId: string;
   installationId: number;
   repositoryId: number;
   event: PageEvent;
 };
+
+/** What the filing job of a Worker Proposal version is started with. */
+export type WorkerSyncInput = {
+  source: 'worker';
+  installationId: number;
+  repositoryId: number;
+  event: WorkerEvent;
+};
+
+/** What a filing job is started with. It holds no credential. */
+export type SpecSyncInput = NotionSyncInput | WorkerSyncInput;
 
 type Pending = { workspaceId: string; event: PageEvent; after: string | null };
 
@@ -122,7 +136,7 @@ export class NotionWorkspace {
     if (more || waiting.length > 1) await this.storage.setAlarm(Date.now());
   }
 
-  private async handOff(input: SpecSyncInput): Promise<void> {
+  private async handOff(input: NotionSyncInput): Promise<void> {
     const jobs = this.env.SPEC_SYNC_JOB;
     if (!jobs) throw new Error('the SPEC_SYNC_JOB binding is missing');
     const { workspaceId, installationId, repositoryId, event } = input;

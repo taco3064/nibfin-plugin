@@ -5,6 +5,7 @@ This directory holds what Plus keeps for each App installation and the rules aro
 - `store.ts` is the `PlusInstallation` Durable Object, one per installation, and the typed commands sent to it. A command addresses only the installation it is given; no code lists installations.
 - `index.ts` has `repositorySettings`: the saved sections of a repository, and for a section nothing was saved for, what the Worker's variables say about the operator's repositories (`legacySections`).
 - `mapping.ts` is the same-admin rule: `checkMapping` when a mapping is saved, `mappingActive` (or `sideActive`, one side at a time) before a function acts on one. Retest (`src/routes/github.ts`) is the first function that acts on stored mappings. Run filing keeps its setting in the repository's `filing` section (`workflow`, `mode`, `format`, `setBy`, `setAt`) and checks the setter with `stillAdmin` before filing. `setterAdminToken` is the same check of one repository, which guards a Sentry connection.
+- A repository's `proposal` section (`setBy`, `setAt`) turns on Worker Proposal sync: the repository files the Worker's versions (see [`src/proposal/`](../proposal/README.md)), and the filing job checks the setter before filing. No Worker variable stands in for it.
 - `reach.ts` reads the installations and repositories the signed-in user reaches.
 - `removal.ts` deletes what an uninstall or a repository removal leaves behind.
 - `budget.ts` bounds the calls of one request.
@@ -16,7 +17,7 @@ Only settings, mappings (the authorizations), users' Notion connections and, in 
 
 | Key | In the object of | Value |
 |---|---|---|
-| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, sentry? } }` |
+| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, proposal?, sentry? } }` |
 | `mapping:<function>:<sourceRepositoryId>` | the source's installation | `function`, `source`, `target`, `setBy`, `setAt` |
 | `link:<targetRepositoryId>:<function>:<sourceInstallationId>:<sourceRepositoryId>` | the target's installation, when it differs from the source's | the source's ids |
 

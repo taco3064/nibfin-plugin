@@ -5,7 +5,7 @@ import type { Context, Env } from '../index.ts';
 import { MAX_LEGACY_CHECKS } from '../notion/budget.ts';
 import { isKeyPart, normalizeId } from '../notion/ids.ts';
 import { listPage } from '../notion/workspace.ts';
-import { eventTime, specUpdated, type ProposalEvent } from '../proposal/index.ts';
+import { eventTime, specUpdated, type NotionEvent } from '../proposal/index.ts';
 import { Budget } from '../settings/budget.ts';
 import { notionTarget } from '../settings/store.ts';
 
@@ -143,7 +143,7 @@ export async function signedEvent(request: Request, token: string | undefined): 
  * Whether a saved mapping of the page now files into the operator's repository, so that this route
  * leaves the event to it. A check that cannot be made leaves the route filing as before.
  */
-async function superseded(env: Env, workspaceId: unknown, repository: string, event: ProposalEvent): Promise<boolean> {
+async function superseded(env: Env, workspaceId: unknown, repository: string, event: NotionEvent): Promise<boolean> {
   const { INSTALLATIONS, NOTION_WORKSPACES } = env;
   if (!INSTALLATIONS || !NOTION_WORKSPACES || !isKeyPart(workspaceId)) return false;
   const budget = new Budget(0, MAX_LEGACY_CHECKS + 1);
@@ -167,7 +167,7 @@ async function file(
   credentials: AppCredentials,
   repository: string,
   assignee: string,
-  event: ProposalEvent,
+  event: NotionEvent,
 ): Promise<void> {
   const token = await installationToken(credentials, repository);
   if (!token.ok) return log(token.reason, event.id, { step: token.step, status: token.status });

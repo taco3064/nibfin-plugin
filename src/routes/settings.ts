@@ -1,6 +1,6 @@
 /*
- * The settings page and the routes that save and delete a mapping, a filing setting, a Sentry
- * connection or a Notion page mapping, and revoke a Notion connection. What the user may see and change
+ * The settings page and the routes that save and delete a mapping, a filing setting, a Worker
+ * Proposal sync setting, a Sentry connection or a Notion page mapping, and revoke a Notion connection. What the user may see and change
  * is read live with the user's own token on every request; ids the browser sends are never trusted
  * without that check.
  */
@@ -36,6 +36,7 @@ import {
   type Mapping,
   type NotionAuthSummary,
   type NotionSection,
+  type ProposalSection,
   type ObjectNamespace,
   type RepositoryRef,
   type Store,
@@ -46,6 +47,7 @@ const TITLES: Record<FunctionName, string> = {
   retest: 'Verification notice / retest',
   filing: 'Run filing',
   notion: 'Spec sync / Notion',
+  proposal: 'Spec sync / Worker Proposal',
   sentry: 'Error filing / Sentry',
 };
 
@@ -219,6 +221,24 @@ function notionBlock(installation: number, { id, sections }: RepositorySettings,
   return html`<h4>${TITLES.notion}</h4>${current}${form}`;
 }
 
+/** Whether the repository files Worker Proposal versions, with the forms that turn this on and off. */
+function proposalBlock(installation: number, { id, sections }: RepositorySettings): Html {
+  const value = sections.proposal?.value as ProposalSection | undefined;
+  const state = value
+    ? html`<p>On, set by ${value.setBy.login} at ${value.setAt}</p>
+<form method="post" action="/settings/proposal/delete">
+<input type="hidden" name="installation" value="${installation}">
+<input type="hidden" name="repository" value="${id}">
+<button>Turn off</button></form>`
+    : html`<p>Off</p>`;
+  return html`<h4>${TITLES.proposal}</h4>${state}
+<form method="post" action="/settings/proposal">
+<input type="hidden" name="installation" value="${installation}">
+<input type="hidden" name="repository" value="${id}">
+<button>Turn on</button></form>
+<p>While on, the repository files the Worker's <code>nibfin-proposal-updated</code> events in its "Spec updated" request, and a new request is assigned to the admin who turned this on. Turning it on again replaces that admin.</p>`;
+}
+
 /** The installation's Notion connections; only their owner gets a button to revoke one. */
 function connectionList(installation: number, { all, own }: Connections): Html {
   const rows = all.map((auth) => {
@@ -239,6 +259,7 @@ function repositoryBlock(repository: RepositorySettings, place: Place, connectio
   const blocks = [
     filingBlock(place.installation, repository),
     notionBlock(place.installation, repository, connections),
+    proposalBlock(place.installation, repository),
     sentryBlock(sections.sentry, id, place),
   ];
   const others = mappings.filter((mapping) => mapping.function !== 'retest');
@@ -431,7 +452,7 @@ async function connectionChange(request: Request, env: Env): Promise<ConnectionC
 async function connectionTarget(
   input: ConnectionChange,
   budget: Budget,
-  refusal: 'sentry-connection-refused' | 'filing-setting-refused' = 'sentry-connection-refused',
+  refusal: 'sentry-connection-refused' | 'filing-setting-refused' | 'proposal-setting-refused' = 'sentry-connection-refused',
 ): Promise<RepositoryRef | Response> {
   const { session, installation, repository } = input;
   const refuse = (text: string) => {
@@ -700,5 +721,41 @@ export async function removeFiling(request: Request, env: Env): Promise<Response
     return storeFailed(installation);
   }
   log('filing-setting-deleted', { installation, repositories: [repository] });
+  return redirect(`/settings?installation=${installation}`);
+}
+
+export async function saveProposal(request: Request, env: Env): Promise<Response> {
+  const input = await connectionChange(request, env);
+  if (input instanceof Response) return input;
+  const { session, objects, installation, repository } = input;
+  const budget = new Budget();
+  const target = await connectionTarget(input, budget, 'proposal-setting-refused');
+  if (target instanceof Response) return target;
+  const setting: ProposalSection = {
+    setBy: { id: session.userId, login: session.login },
+    setAt: new Date().toISOString(),
+  };
+  try {
+    await putSection(installation, { objects, budget }, { id: repository, fullName: target.fullName }, 'proposal', setting);
+  } catch {
+    return storeFailed(installation);
+  }
+  log('proposal-setting-saved', { installation, repositories: [repository] });
+  return redirect(`/settings?installation=${installation}`);
+}
+
+export async function removeProposal(request: Request, env: Env): Promise<Response> {
+  const input = await connectionChange(request, env);
+  if (input instanceof Response) return input;
+  const { objects, installation, repository } = input;
+  const budget = new Budget();
+  const target = await connectionTarget(input, budget, 'proposal-setting-refused');
+  if (target instanceof Response) return target;
+  try {
+    await deleteSection(installation, { objects, budget }, repository, 'proposal');
+  } catch {
+    return storeFailed(installation);
+  }
+  log('proposal-setting-deleted', { installation, repositories: [repository] });
   return redirect(`/settings?installation=${installation}`);
 }
