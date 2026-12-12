@@ -1,0 +1,111 @@
+/*
+ * Captures the pages at a phone and a desktop width into .screenshots/, and fails when one is wider
+ * than its viewport. The pages come from the Worker's own handler with the fakes of the tests, and
+ * the fonts from public/: no server, network or credential is involved.
+ * Once: `npx playwright install --only-shell chromium`.
+ */
+import { mkdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { chromium } from 'playwright';
+
+import { page as answer } from '../src/routes/page.ts';
+import { putNotionAuth, putNotionSection, putSection } from '../src/settings/store.ts';
+import { MessagePage } from '../src/ui/pages/message.tsx';
+import { environment, FakeGitHub, MemoryObjects, ORIGIN, send } from '../test/settings/fake.ts';
+
+const WIDTHS = [375, 1280];
+const output = fileURLToPath(new URL('../.screenshots/', import.meta.url));
+
+const setBy = { id: 5, login: 'alice' };
+const setAt = '2026-12-10T00:00:00.000Z';
+const LONG = 'a-repository-with-a-very-long-name-that-has-to-wrap-on-a-phone-screen';
+
+// Nothing is logged: the fakes stand for GitHub.
+console.log = () => {};
+const github = new FakeGitHub();
+github.install();
+github.add(1, 'Acme', [10, 'website'], [11, LONG], [12, 'empty'], [13, `readonly-${LONG}`, false]);
+github.add(2, `an-organization-${LONG}`, [20, 'one']);
+const objects = new MemoryObjects();
+const env = environment(objects, {
+  RETEST_SOURCES: `acme/${LONG}`,
+  RETEST_TARGET: `Acme/${LONG}`,
+  FILING_REPOSITORY: `Acme/${LONG}`,
+  PLUS_FILING: 'write',
+  SENTRY_TARGET: `acme/${LONG}`,
+  SENTRY_PROJECT_SLUG: 'nibfin-website',
+});
+
+const store = objects.store();
+const website = { id: 10, fullName: 'Acme/website' };
+const workflow = `.github/workflows/${LONG}.yml`;
+await putSection(1, store, website, 'filing', { workflow, mode: 'write', format: 2, setBy, setAt });
+await putSection(1, store, website, 'proposal', { setBy, setAt });
+await putSection(1, store, website, 'sentry', {
+  organization: 'acme',
+  region: 'us',
+  projectSlug: 'website',
+  clientSecret: 'fake',
+  verification: { workflow: 'deploy.yml', sourceDir: `apps/${LONG}/src`, siteBase: 'docs' },
+  setBy,
+  setAt,
+});
+await putNotionAuth(1, store, {
+  accessToken: 'fake',
+  refreshToken: 'fake',
+  botId: 'bot',
+  workspaceId: 'workspace',
+  workspaceName: 'A Notion workspace with a long name',
+  authorizedBy: setBy,
+  authorizedAt: setAt,
+});
+await putNotionSection(1, store, website, { workspaceId: 'workspace', botId: 'bot', pageId: '40006b64-4a20-80da-b1a8-c2e562f95373', setBy, setAt });
+for (const name of ['retest', 'sentry']) {
+  await send(env, '/settings/mapping', { form: { function: name, installation: '1', source: '10', target: `Acme/${LONG}` } });
+}
+
+const PAGES: Record<string, () => Promise<Response>> = {
+  'installations': () => send(env, '/settings'),
+  'installation': () => send(env, '/settings?installation=1'),
+  'sign-in': () => send(env, '/settings', { cookie: '' }),
+  'message': async () => answer(400, createElement(MessagePage, { text: 'The workflow must be a .yml or .yaml file in .github/workflows/.' })),
+};
+
+mkdirSync(output, { recursive: true });
+const browser = await chromium.launch();
+const problems: string[] = [];
+try {
+  for (const width of WIDTHS) {
+    const tab = await browser.newPage({ viewport: { width, height: 800 } });
+    await tab.route('**/*', async (route) => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      if (pathname.startsWith('/fonts/')) {
+        return route.fulfill({ body: readFileSync(new URL(`../public${pathname}`, import.meta.url)), contentType: 'font/woff2' });
+      }
+      const name = searchParams.get('page') ?? '';
+      const response = await PAGES[name]?.();
+      if (!response) return route.fulfill({ status: 404 });
+      return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
+    });
+    for (const name of Object.keys(PAGES)) {
+      await tab.goto(`${ORIGIN}/?page=${name}`);
+      await tab.evaluate('document.fonts.ready');
+      const wide = await tab.evaluate('document.documentElement.scrollWidth') as number;
+      if (wide > width) problems.push(`${name} at ${width}px is ${wide}px wide`);
+      await tab.screenshot({ path: `${output}${name}-${width}.png`, fullPage: true });
+    }
+    // The focus outline, which a capture of an untouched page does not show.
+    await tab.goto(`${ORIGIN}/?page=installation`);
+    await tab.locator('input[name="target"]').first().focus();
+    await tab.screenshot({ path: `${output}focus-${width}.png` });
+    await tab.close();
+  }
+} finally {
+  await browser.close();
+}
+process.stdout.write(`Captured into ${output}\n`);
+if (problems.length) {
+  process.stderr.write(`${problems.join('\n')}\n`);
+  process.exitCode = 1;
+}

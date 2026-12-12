@@ -255,10 +255,29 @@ Requires Node 24 or later. Install the locked dependencies with `npm ci`.
 
 | Command | What it does |
 |---|---|
-| `npm run build` | Bundles the Worker into `dist/` with a Wrangler dry run; nothing is uploaded. |
+| `npm run build` | Compiles the stylesheet and bundles the Worker into `dist/` with a Wrangler dry run; nothing is uploaded. |
+| `npm run build:css` | Compiles `src/styles/theme.css` into `src/ui/stylesheet.ts`. |
 | `npm run typecheck` | Type-checks the sources and tests. |
 | `npm run lint` | Checks code and formatting with ESLint. |
 | `npm test` | Runs the tests with Node's test runner and requires full coverage of the source files they load. |
+| `npm run screenshots` | Captures the pages at 375 and 1280 px into `.screenshots/` and fails when one is wider than the screen. First run `npx playwright install --only-shell chromium`. |
+
+Node cannot load `.tsx` files by itself, so a single test is run with the loader:
+
+```sh
+node --import ./test/tsx.ts --test test/settings/page.test.ts
+```
+
+## The pages
+
+The sign-in and settings pages are React components in `src/ui/`, rendered to static HTML on the Worker; they send no script. Their Tailwind stylesheet is compiled at build time and inlined. `src/ui/stylesheet.ts` is generated but committed: after changing a component's classes or a file in `src/styles/`, run `npm run build:css` and commit the result (a test compares it). The fonts in `public/fonts/` are served as static assets, and everything in `public/` is readable without sign-in.
+
+The theme is that of Nibfin's Dashboard, copied from [gh-nibfin](https://github.com/taco3064/gh-nibfin) at commit `04b2362bb3fc2a395eab15eed39ce2be3ded985d`. To refresh it:
+
+1. Copy `dashboard/src/styles/tokens.css` and `bindings.css` over the files of the same name in `src/styles/`, keeping the first line that names the source, with the new commit.
+2. Carry changes of `dashboard/src/styles/theme.css` and of the components in `dashboard/src/components/ui/` into `src/styles/theme.css` and `src/ui/components/`.
+3. When the Dashboard moves to another Fontsource version, replace the files in `public/fonts/`, their version in the file names, and the rules in `src/styles/fonts.css`.
+4. Run `npm run build:css`, `npm test` and `npm run screenshots`.
 
 ## Deployment
 
