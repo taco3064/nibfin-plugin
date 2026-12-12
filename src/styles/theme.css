@@ -1,0 +1,58 @@
+/* Adapted from taco3064/gh-nibfin dashboard/src/styles/theme.css at commit
+   04b2362bb3fc2a395eab15eed39ce2be3ded985d: the Nibfin theme of the pages Plus renders.
+   scripts/stylesheet.ts compiles this file into src/ui/stylesheet.ts, which every page inlines.
+   Color values live only in tokens.css; everything here aliases them. */
+/* Only the classes of the page components are compiled, not those found anywhere else. */
+@import 'tailwindcss' source(none);
+@source '../ui/**/*.tsx';
+@import './fonts.css';
+@import './tokens.css';
+@import './bindings.css';
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+    /* Long URLs, code and names wrap, and let grid and flex items shrink below them. */
+    overflow-wrap: anywhere;
+  }
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--nf-font-heading);
+    overflow-wrap: anywhere;
+  }
+  :focus-visible {
+    outline: 3px solid var(--nf-focus);
+    outline-offset: 3px;
+  }
+
+  /* Headings, links, lists and code carry no classes, so they are styled by element. */
+  h1 {
+    @apply text-2xl font-semibold;
+  }
+  h3 {
+    @apply text-xl font-semibold;
+  }
+  h4 {
+    @apply text-base font-semibold;
+  }
+  a {
+    color: var(--nf-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  ul {
+    @apply grid grid-cols-1 gap-2;
+  }
+  code {
+    @apply rounded-sm px-1 py-0.5 text-sm;
+    background: var(--nf-code-bg);
+    color: var(--nf-code);
+  }
+}
