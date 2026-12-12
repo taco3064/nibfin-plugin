@@ -1,7 +1,7 @@
 /*
  * Decides whether a Sentry error came from a build the target repository deployed: the latest
- * event's release is a main commit with a successful `push` or `workflow_dispatch` run of the deploy workflow, and every in-app
- * frame resolved through the source maps to a file of the source directory that exists at that
+ * event's release is a main commit with a successful `push` or `workflow_dispatch` run of the
+ * deploy workflow, and every in-app frame resolved through the source maps to a file of the source directory that exists at that
  * commit. Anything else, including a missing configuration or an API error, is unverified;
  * `verify` never throws. Ported from
  * `dashboard/src/sentry-relay/file/verify.ts` of taco3064/gh-nibfin at commit
@@ -33,13 +33,13 @@ export type VerifyConfig = VerificationFields & {
   region: Region;
 };
 
+/** The events whose successful runs of the deploy workflow count as a deployment. */
+const DEPLOY_EVENTS = ['push', 'workflow_dispatch'] as const;
+
 /**
  * What the Worker's variables do not say about the operator's website, which is checked with
  * `SENTRY_API_TOKEN` until the operator saves a connection on the settings page.
  */
-/** The events whose successful runs of the deploy workflow count as a deployment. */
-const DEPLOY_EVENTS = ['push', 'workflow_dispatch'] as const;
-
 export const LEGACY_VERIFICATION = {
   organization: 'na-43k',
   region: 'de',
