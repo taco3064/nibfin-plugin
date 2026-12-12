@@ -2,34 +2,19 @@
  * What the sign-in and settings routes share: the HTML answers, the configuration they need and
  * the check against cross-site requests.
  */
+import { createElement, type ReactNode } from 'react';
 import type { Env } from '../index.ts';
 import type { Client } from '../session/oauth.ts';
 import { log } from '../settings/log.ts';
+import { renderDocument } from '../ui/document.tsx';
+import { MessagePage } from '../ui/pages/message.tsx';
 
-/** HTML that is already safe to put in a page. */
-export type Html = { html: string };
-
-const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' };
-
-type Part = Html | Html[] | string | number;
-
-/** A template in which every inserted string or number is escaped. */
-export function html(strings: TemplateStringsArray, ...parts: Part[]): Html {
-  const text = (part: Part): string => {
-    if (Array.isArray(part)) return part.map(text).join('');
-    if (typeof part === 'object') return part.html;
-    return String(part).replace(/[&<>"']/g, (char) => ESCAPES[char] as string);
-  };
-  return { html: strings.reduce((out, chunk, at) => out + text(parts[at - 1] as Part) + chunk) };
-}
-
-export function page(status: number, body: Html, headers: [string, string][] = []): Response {
-  const document = html`<!doctype html><html lang="en"><meta charset="utf-8"><title>Nibfin Plus settings</title><body>${body}</body></html>`;
-  return new Response(document.html, {
+export function page(status: number, body: ReactNode, headers: [string, string][] = []): Response {
+  return new Response(renderDocument(body), {
     status,
     headers: [
       ['Content-Type', 'text/html; charset=utf-8'],
-      ['Content-Security-Policy', 'default-src \'none\'; form-action \'self\'; style-src \'unsafe-inline\''],
+      ['Content-Security-Policy', 'default-src \'none\'; form-action \'self\'; style-src \'unsafe-inline\'; font-src \'self\''],
       ['X-Frame-Options', 'DENY'],
       ['Cache-Control', 'no-store'],
       ...headers,
@@ -38,7 +23,7 @@ export function page(status: number, body: Html, headers: [string, string][] = [
 }
 
 export const message = (status: number, text: string, headers?: [string, string][]): Response =>
-  page(status, html`<p>${text}</p><p><a href="/settings">Settings</a></p>`, headers);
+  page(status, createElement(MessagePage, { text }), headers);
 
 export function redirect(location: string, cookies: string[] = []): Response {
   return new Response(null, {

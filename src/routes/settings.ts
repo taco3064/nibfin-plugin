@@ -4,9 +4,10 @@
  * is read live with the user's own token on every request; ids the browser sends are never trusted
  * without that check.
  */
+import { createElement } from 'react';
 import { installationTokenFor, type AppCredentials, type Failure } from '../github/app.ts';
 import type { Env } from '../index.ts';
-import { parseConnection, REGIONS, type SentryConnection } from '../sentry/connection.ts';
+import { parseConnection, type SentryConnection } from '../sentry/connection.ts';
 import { listChildren, revokeToken } from '../notion/api.ts';
 import { MAX_ROUTE_GITHUB_CALLS, MAX_SAVE_NOTION_CALLS, NotionCalls } from '../notion/budget.ts';
 import { dropAndRestore, NotionConnection, revokeConnection, type Stores } from '../notion/connection.ts';
@@ -34,32 +35,26 @@ import {
   putNotionSection,
   type FunctionName,
   type Mapping,
-  type NotionAuthSummary,
   type NotionSection,
   type ProposalSection,
   type ObjectNamespace,
   type RepositoryRef,
   type Store,
 } from '../settings/store.ts';
-import { client, html, message, page, redirect, sameOrigin, type Html } from './page.ts';
-
-const TITLES: Record<FunctionName, string> = {
-  retest: 'Verification notice / retest',
-  filing: 'Run filing',
-  notion: 'Spec sync / Notion',
-  proposal: 'Spec sync / Worker Proposal',
-  sentry: 'Error filing / Sentry',
-};
+import { InstallationPage } from '../ui/pages/installation.tsx';
+import { InstallationsPage } from '../ui/pages/installations.tsx';
+import { NotFoundPage } from '../ui/pages/not-found.tsx';
+import { SignInPage } from '../ui/pages/sign-in.tsx';
+import type { Connections } from '../ui/sections/notion.tsx';
+import { client, message, page, redirect, sameOrigin } from './page.ts';
 
 const REFUSALS: Record<Refusal, string> = {
   'not-installed': 'Plus is not installed on both repositories, or you cannot reach one of them.',
   'not-admin': 'You need admin permission on both repositories.',
 };
 
-const CUT_SHORT = html`<p>The list was cut short: GitHub holds more than one request can read.</p>`;
-const signIn = () => page(200, html`<p><a href="/login">Sign in with GitHub</a></p>`);
-const notFound = (truncated: boolean) =>
-  page(404, html`<p>No such installation.</p>${truncated ? CUT_SHORT : ''}`);
+const signIn = () => page(200, createElement(SignInPage));
+const notFound = (truncated: boolean) => page(404, createElement(NotFoundPage, { truncated }));
 
 function githubFailed(failure: Failure): Response {
   log('settings-github-failed', { step: failure.step, status: failure.status });
@@ -90,183 +85,7 @@ async function open(request: Request, env: Env): Promise<Visit | Response | null
 const positive = (value: string | null): number | null =>
   value && /^[1-9]\d{0,15}$/.test(value) ? Number(value) : null;
 
-function mappingRow(mapping: Mapping): Html {
-  return html`<li>${TITLES[mapping.function]}: ${mapping.target.fullName}, set by ${mapping.setBy.login}
-<form method="post" action="/settings/mapping/delete">
-<input type="hidden" name="function" value="${mapping.function}">
-<input type="hidden" name="installation" value="${mapping.source.installationId}">
-<input type="hidden" name="source" value="${mapping.source.repositoryId}">
-<button>Delete mapping</button></form></li>`;
-}
-
 const WORKFLOW = /^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/;
-const FORMAT_README = 'https://github.com/taco3064/nibfin-plugin#filing-a-workflows-failures';
-
-/** A repository's filing setting, as it is saved or as the Worker variables give it. */
-type Filing = { workflow: string; mode?: string; format: number; setBy?: { login: string }; setAt?: string };
-
-/** What files a repository's workflow failures, with the form that saves the setting. */
-function filingBlock(installation: number, { id, sections }: RepositorySettings): Html {
-  const section = sections.filing;
-  const value = section?.value as Filing | undefined;
-  let state = html`<p>Not set.</p>`;
-  if (value && section?.source === 'variables') {
-    state = html`<p>${value.workflow}, mode ${value.mode ?? 'off'}, list version ${value.format} (from Worker variables)</p>`;
-  } else if (value) {
-    state = html`<ul><li>Workflow: ${value.workflow}</li><li>Mode: ${value.mode ?? 'off'}</li><li>List version: ${value.format}</li>
-<li>Set by ${value.setBy?.login ?? 'unknown'} at ${value.setAt ?? 'unknown'}</li></ul>
-<form method="post" action="/settings/filing/delete">
-<input type="hidden" name="installation" value="${installation}">
-<input type="hidden" name="repository" value="${id}">
-<button>Delete filing setting</button></form>`;
-  }
-  return html`<h4>${TITLES.filing}</h4>${state}
-<form method="post" action="/settings/filing">
-<input type="hidden" name="installation" value="${installation}">
-<input type="hidden" name="repository" value="${id}">
-<label>Workflow file <input name="workflow" placeholder=".github/workflows/ci.yml" required></label>
-<label>Mode <select name="mode"><option value="log">log</option><option value="write">write</option></select></label>
-<label>List version <select name="format"><option value="2">version 2</option><option value="1">version 1 (deprecated, accepted for one release cycle)</option></select></label>
-<button>Save</button></form>
-<p>The workflow uploads its requests in the <a href="${FORMAT_README}">public list format</a>. The list version decides only what is filed for a run without a usable list, since each file carries its own version. A new request is assigned to the person its entry names, else to the admin who saves this. A saved setting replaces the Worker variables for this repository.</p>`;
-}
-
-/** Where a repository's verification notice goes, with the form that saves its mapping. */
-function retestBlock(installation: number, { id, sections, mappings }: RepositorySettings): Html {
-  const mapping = mappings.find((saved) => saved.function === 'retest');
-  const listed = sections.retest?.source === 'variables' ? sections.retest.value as { target: string } : undefined;
-  const current = mapping
-    ? html`<ul>${mappingRow(mapping)}</ul>`
-    : html`<p>${listed ? `${listed.target} (from Worker variables)` : 'Not set.'}</p>`;
-  return html`<h4>${TITLES.retest}</h4>${current}
-<form method="post" action="/settings/mapping">
-<input type="hidden" name="function" value="retest">
-<input type="hidden" name="installation" value="${installation}">
-<input type="hidden" name="source" value="${id}">
-<label>Target repository <input name="target" placeholder="owner/repo" required></label>
-<button>Save</button></form>
-<p>The target gets a dispatch when this repository's verification passes, or, if it has no verification line, when a delivered Issue closes. A saved mapping replaces the Worker variables for this repository. Deleting it stops the notice, except for a repository named in <code>RETEST_SOURCES</code>, which then falls back to the variables.</p>`;
-}
-
-/** A saved connection without its secrets, which are only named as set or not. */
-function connectionDetails(connection: SentryConnection, installation: number, repository: number): Html {
-  const { organization, region, projectSlug, apiToken, verification, setBy, setAt } = connection;
-  const checked = verification
-    ? `workflow ${verification.workflow}, source directory ${verification.sourceDir}, site base ${verification.siteBase ?? 'none'}`
-    : 'not set';
-  return html`<ul><li>Organization: ${organization}</li><li>Region: ${region}</li><li>Project: ${projectSlug}</li>
-<li>Client secret: set</li><li>API token: ${apiToken ? 'set' : 'not set'}</li><li>Verification: ${checked}</li>
-<li>Set by ${setBy.login} at ${setAt}</li></ul>
-<form method="post" action="/settings/sentry/delete">
-<input type="hidden" name="installation" value="${installation}">
-<input type="hidden" name="repository" value="${repository}">
-<button>Disconnect Sentry</button></form>`;
-}
-
-/** The form is always blank: what is saved replaces the whole connection. */
-function connectionForm(installation: number, repository: number): Html {
-  return html`<form method="post" action="/settings/sentry">
-<input type="hidden" name="installation" value="${installation}">
-<input type="hidden" name="repository" value="${repository}">
-<p><label>Organization slug <input name="organization" required></label>
-<label>Region <select name="region">${REGIONS.map((region) => html`<option value="${region}">${region}</option>`)}</select></label>
-<label>Project slug <input name="project" required></label></p>
-<p><label>Client secret <input type="password" name="clientSecret" autocomplete="off" required></label>
-<label>API token (optional) <input type="password" name="apiToken" autocomplete="off"></label></p>
-<p>Verification (optional): <label>Deploy workflow file <input name="workflow" placeholder="deploy.yml"></label>
-<label>Source directory <input name="sourceDir" placeholder="src"></label>
-<label>Site base <input name="siteBase"></label></p>
-<button>Connect Sentry</button></form>`;
-}
-
-type Place = { origin: string; installation: number };
-
-function sentryBlock(section: RepositorySettings['sections']['sentry'], repository: number, place: Place): Html {
-  const { origin, installation } = place;
-  const webhook = `${origin}/sentry?installation=${installation}&repository=${repository}`;
-  let state = html`<p>Not set.</p>`;
-  if (section?.source === 'stored') state = connectionDetails(section.value as SentryConnection, installation, repository);
-  else if (section) state = html`<p><code>${JSON.stringify(section.value)}</code> (from Worker variables)</p>`;
-  return html`<h4>${TITLES.sentry}</h4>${state}<p>Webhook URL to enter in Sentry: <code>${webhook}</code></p>
-${connectionForm(installation, repository)}`;
-}
-
-/** The Notion connections of an installation, and those of them the signed-in user made. */
-type Connections = { all: NotionAuthSummary[]; own: NotionAuthSummary[] };
-
-/** The page a repository is mapped to, with the form that maps one using the user's own connection. */
-function notionBlock(installation: number, { id, sections }: RepositorySettings, { all, own }: Connections): Html {
-  const section = sections.notion;
-  let current = html`<p>Not set.</p>`;
-  if (section?.source === 'variables') {
-    current = html`<p><code>${JSON.stringify(section.value)}</code> (from Worker variables)</p>`;
-  } else if (section) {
-    const { pageId, workspaceId, setBy } = section.value as NotionSection;
-    const workspace = all.find((auth) => auth.workspaceId === workspaceId)?.workspaceName ?? String(workspaceId);
-    current = html`<p>Page <code>${String(pageId)}</code> of ${workspace}, set by ${String(setBy?.login)} (saved)</p>
-<form method="post" action="/settings/notion/delete">
-<input type="hidden" name="installation" value="${installation}">
-<input type="hidden" name="repository" value="${id}">
-<button>Delete page mapping</button></form>`;
-  }
-  const options = own.map((auth) => html`<option value="${auth.workspaceId}:${auth.botId}">${auth.workspaceName}</option>`);
-  const form = own.length
-    ? html`<form method="post" action="/settings/notion">
-<input type="hidden" name="installation" value="${installation}">
-<input type="hidden" name="repository" value="${id}">
-<label>Your Notion connection <select name="authorization">${options}</select></label>
-<label>Page <input name="page" placeholder="Page URL or id" required></label>
-<button>Save</button></form>`
-    : html`<p>Connect your Notion to map a page.</p>`;
-  return html`<h4>${TITLES.notion}</h4>${current}${form}`;
-}
-
-/** Whether the repository files Worker Proposal versions, with the forms that turn this on and off. */
-function proposalBlock(installation: number, { id, sections }: RepositorySettings): Html {
-  const value = sections.proposal?.value as ProposalSection | undefined;
-  const state = value
-    ? html`<p>On, set by ${value.setBy.login} at ${value.setAt}</p>
-<form method="post" action="/settings/proposal/delete">
-<input type="hidden" name="installation" value="${installation}">
-<input type="hidden" name="repository" value="${id}">
-<button>Turn off</button></form>`
-    : html`<p>Off</p>`;
-  return html`<h4>${TITLES.proposal}</h4>${state}
-<form method="post" action="/settings/proposal">
-<input type="hidden" name="installation" value="${installation}">
-<input type="hidden" name="repository" value="${id}">
-<button>Turn on</button></form>
-<p>While on, the repository files the Worker's <code>nibfin-proposal-updated</code> events in its "Spec updated" request, and a new request is assigned to the admin who turned this on. Turning it on again replaces that admin.</p>`;
-}
-
-/** The installation's Notion connections; only their owner gets a button to revoke one. */
-function connectionList(installation: number, { all, own }: Connections): Html {
-  const rows = all.map((auth) => {
-    const revoke = own.includes(auth)
-      ? html`<form method="post" action="/settings/notion/revoke">
-<input type="hidden" name="installation" value="${installation}">
-<input type="hidden" name="workspace" value="${auth.workspaceId}">
-<input type="hidden" name="bot" value="${auth.botId}">
-<button>Revoke</button></form>`
-      : '';
-    return html`<li>${auth.workspaceName}, connected by ${auth.authorizedBy.login}${revoke}</li>`;
-  });
-  return html`<h3>Notion connections</h3><ul>${rows}</ul><p><a href="/notion/connect?installation=${installation}">Connect Notion</a></p>`;
-}
-
-function repositoryBlock(repository: RepositorySettings, place: Place, connections: Connections): Html {
-  const { id, fullName, sections, mappings } = repository;
-  const blocks = [
-    filingBlock(place.installation, repository),
-    notionBlock(place.installation, repository, connections),
-    proposalBlock(place.installation, repository),
-    sentryBlock(sections.sentry, id, place),
-  ];
-  const others = mappings.filter((mapping) => mapping.function !== 'retest');
-  const rows = others.length ? html`<h4>Mappings</h4><ul>${others.map(mappingRow)}</ul>` : '';
-  return html`<section><h3>${fullName}</h3>${retestBlock(place.installation, repository)}${blocks}${rows}</section>`;
-}
-
 export async function settings(request: Request, env: Env): Promise<Response> {
   const context = await open(request, env);
   if (context instanceof Response) return context;
@@ -278,12 +97,8 @@ export async function settings(request: Request, env: Env): Promise<Response> {
 
   const requested = new URL(request.url).searchParams.get('installation');
   if (requested === null) {
-    const items = installations.items.map(
-      (item) => html`<li><a href="/settings?installation=${item.id}">${item.login}</a></li>`,
-    );
-    return page(200, html`<h1>Installations</h1><p>Signed in as ${login}.</p>
-<form method="post" action="/logout"><button>Sign out</button></form>
-<ul>${items}</ul>${installations.truncated ? CUT_SHORT : ''}`);
+    const { items, truncated } = installations;
+    return page(200, createElement(InstallationsPage, { login, installations: items, truncated }));
   }
 
   const installation = installations.items.find((item) => item.id === positive(requested));
@@ -306,11 +121,8 @@ export async function settings(request: Request, env: Env): Promise<Response> {
   }
   const others = repositories.items.filter((repository) => !repository.admin);
   const { origin } = new URL(request.url);
-  return page(200, html`<h1>${installation.login}</h1><p><a href="/settings">All installations</a></p>
-${repositories.truncated ? CUT_SHORT : ''}
-${known.length ? connectionList(installation.id, connections) : ''}
-${known.map((repository) => repositoryBlock(repository, { origin, installation: installation.id }, connections))}
-${others.length ? html`<h3>Without admin permission</h3><ul>${others.map((item) => html`<li>${item.fullName}</li>`)}</ul>` : ''}`);
+  const { truncated } = repositories;
+  return page(200, createElement(InstallationPage, { installation, truncated, origin, repositories: known, connections, others }));
 }
 
 type Change = Visit & { form: URLSearchParams; name: FunctionName; installation: number; source: number };

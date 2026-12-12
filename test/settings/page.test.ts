@@ -37,7 +37,7 @@ test('the page lists the installations the user reaches, with security headers',
   assert.equal(answer.status, 200);
   assert.equal(
     answer.headers.get('Content-Security-Policy'),
-    'default-src \'none\'; form-action \'self\'; style-src \'unsafe-inline\'',
+    'default-src \'none\'; form-action \'self\'; style-src \'unsafe-inline\'; font-src \'self\'',
   );
   assert.equal(answer.headers.get('X-Frame-Options'), 'DENY');
   const text = await answer.text();

@@ -2,6 +2,11 @@
   "name": "nibfin-plus",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
+  // Compiles the stylesheet the pages inline, before every deploy, dry run and `wrangler dev`.
+  "build": { "command": "node scripts/stylesheet.ts", "watch_dir": ["src/ui", "src/styles"] },
+  // The fonts of the pages. A request that matches a file here is answered without the Worker, and
+  // anything in this folder is public.
+  "assets": { "directory": "./public" },
   // Persisted Workers Logs stay off, so that the line that shows Notion's verification token
   // during setup is only seen live, with `wrangler tail`.
   "observability": { "enabled": false },

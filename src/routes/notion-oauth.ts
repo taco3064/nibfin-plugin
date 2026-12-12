@@ -3,6 +3,7 @@
  * of the installation's repositories may connect, checked live before the redirect and again when
  * Notion sends the user back.
  */
+import { createElement } from 'react';
 import type { Env } from '../index.ts';
 import { authorizeUrl, exchangeCode, type NotionClient } from '../notion/api.ts';
 import { MAX_ROUTE_GITHUB_CALLS } from '../notion/budget.ts';
@@ -21,7 +22,8 @@ import { Budget } from '../settings/budget.ts';
 import { log } from '../settings/log.ts';
 import { installationRepositories, userInstallations } from '../settings/reach.ts';
 import { putNotionAuth, type ObjectNamespace } from '../settings/store.ts';
-import { client, html, message, page, redirect } from './page.ts';
+import { SignInPage } from '../ui/pages/sign-in.tsx';
+import { client, message, page, redirect } from './page.ts';
 
 export const NOTION_STATE_COOKIE = '__Host-plus-notion-state';
 const FAILED = 'Notion connection failed, try again.';
@@ -37,7 +39,7 @@ async function visit(request: Request, env: Env): Promise<Visit | Response> {
     return new Response('not configured', { status: 503 });
   }
   const session = await openSession(app.secret, readCookie(request, SESSION_COOKIE));
-  if (!session) return page(403, html`<p><a href="/login">Sign in with GitHub</a></p>`);
+  if (!session) return page(403, createElement(SignInPage));
   return { secret: app.secret, session, notion: { id, secret }, objects };
 }
 
