@@ -7,6 +7,7 @@
 import { mock } from 'node:test';
 
 import { buildPayload, type SentryIssue } from '../../src/sentry/payload.ts';
+import { LEGACY_VERIFICATION } from '../../src/sentry/verify.ts';
 import { FakeGate, type FakeIssue } from '../filing/fake.ts';
 import { webhookIssue } from './testing.ts';
 
@@ -60,7 +61,11 @@ export function sentryEvent(frames: ReturnType<typeof frame>[], opts: { release?
 export type Sent = { method: string; url: string; auth: string | null; signal: AbortSignal };
 
 export class FakeSite extends FakeGate {
-  greenRuns = new Set<string>([SHA]);
+  /** Successful runs of the deploy workflow by commit, with the event and branch that started them. */
+  greenRuns = new Map<string, { event: string; branch: string; conclusion: string }>([
+    [SHA, { event: 'push', branch: 'main', conclusion: 'success' }],
+  ]);
+
   trees = new Map<string, { paths: string[]; truncated?: boolean }>([
     [SHA, { paths: ['dashboard/src/app/pages/index.astro', 'dashboard/src/components/diagram.tsx', 'dashboard/src/lib/format.ts'] }],
   ]);
@@ -117,10 +122,11 @@ export class FakeSite extends FakeGate {
     if (fault === 'throw') throw new TypeError(`fetch failed: ${ANSWER_DETAIL}`);
     if (fault === 'before') return failed(502);
 
-    if (path === 'actions/workflows/website.yml/runs') {
+    if (path === `actions/workflows/${LEGACY_VERIFICATION.workflow}/runs`) {
       const q = url.searchParams;
-      const green = q.get('branch') === 'main' && q.get('event') === 'push' && q.get('status') === 'success'
-        && this.greenRuns.has(q.get('head_sha') ?? '');
+      const run = this.greenRuns.get(q.get('head_sha') ?? '');
+      const green = !!run && run.branch === q.get('branch') && run.event === q.get('event')
+        && run.conclusion === q.get('status');
       return Response.json({ total_count: green ? 1 : 0, workflow_runs: [] });
     }
     const sha = /^git\/trees\/([0-9a-f]{40})$/.exec(path)?.[1];

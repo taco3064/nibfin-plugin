@@ -1,6 +1,6 @@
 /*
  * Decides whether a Sentry error came from a build the target repository deployed: the latest
- * event's release is a main commit with a green push run of the deploy workflow, and every in-app
+ * event's release is a main commit with a successful `push` or `workflow_dispatch` run of the deploy workflow, and every in-app
  * frame resolved through the source maps to a file of the source directory that exists at that
  * commit. Anything else, including a missing configuration or an API error, is unverified;
  * `verify` never throws. Ported from
@@ -37,10 +37,13 @@ export type VerifyConfig = VerificationFields & {
  * What the Worker's variables do not say about the operator's website, which is checked with
  * `SENTRY_API_TOKEN` until the operator saves a connection on the settings page.
  */
+/** The events whose successful runs of the deploy workflow count as a deployment. */
+const DEPLOY_EVENTS = ['push', 'workflow_dispatch'] as const;
+
 export const LEGACY_VERIFICATION = {
   organization: 'na-43k',
   region: 'de',
-  workflow: 'website.yml',
+  workflow: 'deploy.yml',
   sourceDir: 'dashboard/src',
   siteBase: 'gh-nibfin',
 } as const;
@@ -134,13 +137,21 @@ async function check(issue: SentryIssue, { repository, github, config }: VerifyD
   if (typeof version !== 'string' || !SHA.test(version)) return fail('release: missing or not a full commit SHA');
   const sha = version;
 
-  const runs = (await github.rest(
-    'GET',
-    `/repos/${repository}/actions/workflows/${workflow}/runs?head_sha=${sha}&branch=main&event=push&status=success&per_page=1`,
-  )).data;
-  if (!isRecord(runs) || typeof runs.total_count !== 'number' || runs.total_count < 1) {
-    return fail('release: no successful Website run on main', sha);
+  // One filtered query per accepted event: GitHub's `event` filter takes a single value, and
+  // filtering server-side keeps runs of other events (such as fork `pull_request` runs that
+  // report `main`) out of the answer. At most two calls are made.
+  let deployed = false;
+  for (const runEvent of DEPLOY_EVENTS) {
+    const runs = (await github.rest(
+      'GET',
+      `/repos/${repository}/actions/workflows/${workflow}/runs?head_sha=${sha}&branch=main&event=${runEvent}&status=success&per_page=1`,
+    )).data;
+    if (isRecord(runs) && typeof runs.total_count === 'number' && runs.total_count >= 1) {
+      deployed = true;
+      break;
+    }
   }
+  if (!deployed) return fail('release: no successful Website run on main', sha);
 
   for (const e of list(event.errors)) {
     const type = isRecord(e) && typeof e.type === 'string' ? e.type : '';

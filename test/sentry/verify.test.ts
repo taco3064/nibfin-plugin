@@ -170,3 +170,40 @@ test('maps frame paths for another source directory, with or without a site base
   // A directory whose first and last segments match is not prefixed twice.
   equal(normalizePath('a/a/x.ts', { sourceDir: 'a/a' }), 'a/a/x.ts');
 });
+
+const runsCalls = () => site.requests.filter((r) => r.url.includes('/actions/workflows/'));
+
+test('the operator default checks deploy.yml', async () => {
+  equal(LEGACY_VERIFICATION.workflow, 'deploy.yml');
+  equal((await run()).verified, true);
+  ok(runsCalls().every((r) => r.url.includes('/actions/workflows/deploy.yml/runs?')));
+});
+
+test('accepts a workflow_dispatch run on main and a push run', async () => {
+  site.greenRuns.set(SHA, { event: 'workflow_dispatch', branch: 'main', conclusion: 'success' });
+  equal((await run()).verified, true);
+  equal(runsCalls().length, 2);
+  mock.restoreAll();
+  site = new FakeSite();
+  site.install();
+  equal((await run()).verified, true);
+  equal(runsCalls().length, 1);
+});
+
+test('rejects runs of other events, other branches and unsuccessful runs', async () => {
+  const cases: [string, string, string][] = [
+    ['pull_request', 'main', 'success'],
+    ['workflow_run', 'main', 'success'],
+    ['workflow_dispatch', 'dev', 'success'],
+    ['push', 'main', 'failure'],
+  ];
+  for (const [event, branch, conclusion] of cases) {
+    mock.restoreAll();
+    site = new FakeSite();
+    site.greenRuns.set(SHA, { event, branch, conclusion });
+    site.install();
+    const v = await run();
+    equal(failure(v), 'release: no successful Website run on main', `${event} ${branch} ${conclusion}`);
+    ok(runsCalls().length <= 2);
+  }
+});

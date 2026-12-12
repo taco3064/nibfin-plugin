@@ -24,8 +24,8 @@ A delivery's writes carry the marker `<!-- nibfin-sentry-run: <Request-ID> -->`.
 
 ## Verification
 
-Anyone can send Sentry an event with chosen text through the website's public DSN. A request is *verified* only when the latest event of the Sentry issue has a full commit SHA as its release, the target has a successful push run of the deploy workflow on `main` for that commit, the event has no source map processing error, and every in-app frame resolves to a file under the source directory that exists at that commit. Otherwise the new request also gets the `pause` label, so that it waits for a person, and names the failed check, or says that verification is not configured (no API token or no verification fields).
+Anyone can send Sentry an event with chosen text through the website's public DSN. A request is *verified* only when the latest event of the Sentry issue has a full commit SHA as its release, the target has a successful run of the deploy workflow on `main` for that commit, started by `push` or `workflow_dispatch`, the event has no source map processing error, and every in-app frame resolves to a file under the source directory that exists at that commit. Otherwise the new request also gets the `pause` label, so that it waits for a person, and names the failed check, or says that verification is not configured (no API token or no verification fields).
 
-The integration of the variables checks `website.yml`, `dashboard/src/` and the `gh-nibfin` site base with `SENTRY_API_TOKEN`.
+The integration of the variables checks `deploy.yml`, `dashboard/src/` and the `gh-nibfin` site base with `SENTRY_API_TOKEN`.
 
 The Sentry title and culprit only ever appear inside code fences.

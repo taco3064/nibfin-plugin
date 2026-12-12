@@ -50,7 +50,7 @@ Before you start: install the Nibfin Plus App on the repository, with admin perm
    - **API token** (optional).
    - **Verification** (optional): the **Deploy workflow file** (for example `deploy.yml`), the **Source directory** of the website in the repository (for example `src`), and the **Site base**, the path segment the website is served under (leave blank when it is served at the root).
 
-An error is checked against the deployed build only when the connection has both the API token and the verification fields. The check needs your Sentry release to be the full commit SHA, a successful push run of the deploy workflow on `main` for that commit, and source maps in Sentry. A request that was not checked, or failed the check, gets the `pause` label: anyone can send an event through your project's public DSN, so remove `pause` once you have read it.
+An error is checked against the deployed build only when the connection has both the API token and the verification fields. The check needs your Sentry release to be the full commit SHA, a successful run of the deploy workflow on `main` for that commit, started by `push` or `workflow_dispatch`, and source maps in Sentry. A request that was not checked, or failed the check, gets the `pause` label: anyone can send an event through your project's public DSN, so remove `pause` once you have read it.
 
 A new request is assigned to the admin who saved the connection, and at most 5 are filed per repository per UTC day. If that person is no longer admin of the repository, nothing is filed until an admin saves the connection again. Saving again replaces the whole connection, so enter the secret and token each time. The page never shows them.
 
