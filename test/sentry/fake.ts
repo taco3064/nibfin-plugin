@@ -7,7 +7,6 @@
 import { mock } from 'node:test';
 
 import { buildPayload, type SentryIssue } from '../../src/sentry/payload.ts';
-import { LEGACY_VERIFICATION } from '../../src/sentry/verify.ts';
 import { FakeGate, type FakeIssue } from '../filing/fake.ts';
 import { webhookIssue } from './testing.ts';
 
@@ -122,7 +121,7 @@ export class FakeSite extends FakeGate {
     if (fault === 'throw') throw new TypeError(`fetch failed: ${ANSWER_DETAIL}`);
     if (fault === 'before') return failed(502);
 
-    if (path === `actions/workflows/${LEGACY_VERIFICATION.workflow}/runs`) {
+    if (/^actions\/workflows\/[^/]+\/runs$/.test(path)) {
       const q = url.searchParams;
       const run = this.greenRuns.get(q.get('head_sha') ?? '');
       const green = !!run && run.branch === q.get('branch') && run.event === q.get('event')
