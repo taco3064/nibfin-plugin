@@ -2,3 +2,9 @@
 /fonts/*.woff2
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
+
+# The brand images carry the gh-nibfin commit they were copied from in their names, so they may be
+# kept for good too.
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
