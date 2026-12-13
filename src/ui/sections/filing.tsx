@@ -5,27 +5,24 @@ import { Label } from '../components/label.tsx';
 import { NativeSelect } from '../components/native-select.tsx';
 import { Separator } from '../components/separator.tsx';
 import { PostForm } from '../post-form.tsx';
-import { FROM_VARIABLES, NOT_SET, setBy } from '../section-status.ts';
+import { NOT_SET, setBy } from '../section-status.ts';
 import { TITLES } from '../titles.ts';
 import { Section } from './section.tsx';
 
 const FORMAT_README = 'https://github.com/taco3064/nibfin-plugin#filing-a-workflows-failures';
 
-/** A repository's filing setting, as it is saved or as the Worker variables give it. */
+/** A repository's filing setting, as it is saved. */
 type Filing = { workflow: string; mode?: string; format: number; setBy?: { login: string }; setAt?: string };
 
 /** What files a repository's workflow failures, with the form that saves the setting. */
 export function FilingSection({ installation, repository: { id, sections } }: { installation: number; repository: RepositorySettings }) {
-  const section = sections.filing;
-  const value = section?.value as Filing | undefined;
-  const fromVariables = section?.source === 'variables';
-  const status = !value ? NOT_SET : fromVariables ? FROM_VARIABLES : setBy(value.setBy?.login);
+  const value = sections.filing as Filing | undefined;
+  const status = value ? setBy(value.setBy?.login) : NOT_SET;
   return (
     <Section status={status}>
       <h4>{TITLES.filing}</h4>
       {!value && <p>Not set.</p>}
-      {value && fromVariables && <p>{value.workflow}, mode {value.mode ?? 'off'}, list version {value.format} (from Worker variables)</p>}
-      {value && !fromVariables && (
+      {value && (
         <>
           <ul>
             <li>Workflow: {value.workflow}</li>
@@ -67,7 +64,7 @@ export function FilingSection({ installation, repository: { id, sections } }: { 
         The workflow uploads its requests in the
         {' '}
         <a href={FORMAT_README}>public list format</a>
-        . The list version decides only what is filed for a run without a usable list, since each file carries its own version. A new request is assigned to the person its entry names, else to the admin who saves this. A saved setting replaces the Worker variables for this repository.
+        . The list version decides only what is filed for a run without a usable list, since each file carries its own version. A new request is assigned to the person its entry names, else to the admin who saves this.
       </p>
     </Section>
   );

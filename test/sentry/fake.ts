@@ -121,6 +121,9 @@ export class FakeSite extends FakeGate {
     if (fault === 'throw') throw new TypeError(`fetch failed: ${ANSWER_DETAIL}`);
     if (fault === 'before') return failed(502);
 
+    // The admin who saved the connection still is one.
+    if (/^collaborators\/[^/]+\/permission$/.test(path)) return Response.json({ permission: 'admin', user: { id: 5 } });
+
     if (/^actions\/workflows\/[^/]+\/runs$/.test(path)) {
       const q = url.searchParams;
       const run = this.greenRuns.get(q.get('head_sha') ?? '');

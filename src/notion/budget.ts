@@ -12,8 +12,6 @@ export const MAX_NOTION_READS = 6;
 export const MAX_SAVE_NOTION_CALLS = 3;
 /** The filing jobs one alarm of a workspace object starts. */
 export const MAX_HANDOFFS = 40;
-/** The entries of the operator's page the legacy route checks before it files. */
-export const MAX_LEGACY_CHECKS = 5;
 
 /** What is left of one invocation's Notion calls. */
 export class NotionCalls {

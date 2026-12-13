@@ -50,15 +50,12 @@ test('an installation page reads its admin repositories with one object call', a
   await putSection(1, objects.store(), { id: 10, fullName: 'Acme/one' }, 'filing', { mode: '<b>' });
   await putSection(1, objects.store(), { id: 12, fullName: 'Acme/readonly' }, 'retest', 'hidden-value');
   await save();
-  env.SENTRY_TARGET = 'acme/two';
-  env.SENTRY_PROJECT_SLUG = 'site';
   objects.sent = [];
   const answer = await send(env, '/settings?installation=1');
   const text = await answer.text();
   assert.equal(answer.status, 200);
   assert.deepEqual(objects.sent, [{ id: 1, command: 'get-repositories' }, { id: 1, command: 'list-notion-auths' }]);
   assert.match(text, /Mode: &lt;b&gt;<\/li>/);
-  assert.match(text, /site.*\(from Worker variables\)/);
   assert.match(text, /Verification notice \/ retest: beta\/one, set by alice/);
   assert.match(text, /Not set/);
   assert.match(text, /Without admin permission<\/h3><ul><li>Acme\/readonly<\/li>/);
@@ -67,13 +64,11 @@ test('an installation page reads its admin repositories with one object call', a
 
 test('each admin repository shows where its notice goes, with a form to map it', async () => {
   await save();
-  env.RETEST_SOURCES = 'acme/one, acme/two';
-  env.RETEST_TARGET = 'beta/<listed>';
   const text = await (await send(env, '/settings?installation=1')).text();
   const [one = '', two = ''] = text.split('<section>').slice(1);
   assert.match(one, /beta\/one, set by alice/);
-  assert.ok(!one.includes('listed') && !one.includes('<h4>Mappings</h4>'));
-  assert.match(two, /beta\/&lt;listed&gt; \(from Worker variables\)/);
+  assert.ok(!one.includes('<h4>Mappings</h4>'));
+  assert.match(two, /retest<\/h4><p>Not set\./);
   for (const [block, id] of [[one, 10], [two, 11]] as const) {
     assert.ok(block.includes('name="function" value="retest"'));
     assert.ok(block.includes(`name="source" value="${id}"`));
@@ -81,10 +76,6 @@ test('each admin repository shows where its notice goes, with a form to map it',
   assert.ok(!text.includes('<option value="retest">'));
   // Every function has a block of its own, so there is no general mapping form.
   assert.ok(!text.includes('Save a mapping') && !text.includes('<select name="function">'));
-
-  env.RETEST_SOURCES = undefined;
-  const unset = await (await send(env, '/settings?installation=1')).text();
-  assert.match(unset, /retest<\/h4><p>Not set\./);
 });
 
 test('mappings of the other functions are listed apart from retest', async () => {

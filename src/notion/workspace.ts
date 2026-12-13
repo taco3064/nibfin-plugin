@@ -57,7 +57,6 @@ export type WorkspaceStorage = {
 
 type Command =
   | { command: 'put-page'; entries: PageKey[] }
-  | { command: 'list-page'; pageId: string; limit: number }
   | { command: 'drop'; entries: PageKey[] }
   | { command: 'dispatch'; workspaceId: string; event: PageEvent };
 
@@ -97,10 +96,6 @@ export class NotionWorkspace {
           })));
         }
         return null;
-      case 'list-page':
-        return [...(await this.storage.list<{ installationId: number; repositoryId: number }>(
-          { prefix: pagePrefix(command.pageId), limit: command.limit },
-        )).values()];
       case 'drop':
         for (const batch of batches(command.entries.map(pageKey))) await this.storage.delete(batch);
         return null;
@@ -157,9 +152,6 @@ async function send<T>(workspaceId: string, { objects, budget }: Store, command:
 
 export const putPages = (store: Store, workspaceId: string, entries: PageKey[]) =>
   send<null>(workspaceId, store, { command: 'put-page', entries });
-
-export const listPage = (store: Store, workspaceId: string, pageId: string, limit: number) =>
-  send<{ installationId: number; repositoryId: number }[]>(workspaceId, store, { command: 'list-page', pageId, limit });
 
 export const dropPages = (store: Store, workspaceId: string, entries: PageKey[]) =>
   send<null>(workspaceId, store, { command: 'drop', entries });

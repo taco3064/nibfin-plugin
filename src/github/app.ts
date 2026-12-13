@@ -9,11 +9,9 @@ const CONFIG_ATTEMPTS = 2;
 /**
  * Bounds each attempt. Background work gets 30 seconds after the Worker has
  * answered, and a retest makes six GitHub calls in it with up to 22 attempts, 44
- * seconds: through a saved mapping, the source token, config read, source
- * permission, target token, target permission and dispatch; through the Worker
- * variables, two for each token, config read and dispatch. When
- * calls answer in time this is far inside the limit; in an outage the work can be
- * cancelled before it writes its log line.
+ * seconds: the source token, config read, source permission, target token, target
+ * permission and dispatch. When calls answer in time this is far inside the limit;
+ * in an outage the work can be cancelled before it writes its log line.
  */
 export const ATTEMPT_TIMEOUT_MS = 2000;
 
@@ -107,14 +105,13 @@ export async function githubRequest({
 }
 
 /**
- * Gets a token of the App's installation on `repository` (`owner/repo`). Without `access` the
- * token reaches only that repository, with every permission the App was granted. With `access` it
- * reaches every repository of the installation, with no more than the permissions named.
+ * Gets a token of the App's installation on `repository` (`owner/repo`). It reaches every
+ * repository of the installation, with no more than the permissions `access` names.
  */
 export async function installationToken(
   env: AppCredentials,
   repository: string,
-  access?: { permissions: Record<string, 'read' | 'write'> },
+  access: { permissions: Record<string, 'read' | 'write'> },
 ): Promise<Result<string>> {
   let jwt: string;
   try {
@@ -140,9 +137,7 @@ export async function installationToken(
     method: 'POST',
     path: `/app/installations/${id}/access_tokens`,
     bearer: jwt,
-    body: access
-      ? { permissions: access.permissions }
-      : { repositories: [repository.slice(repository.indexOf('/') + 1)] },
+    body: { permissions: access.permissions },
   });
   if (!granted.ok) return granted;
   const token = (granted.data as { token?: unknown } | null)?.token;

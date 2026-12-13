@@ -185,31 +185,10 @@ test('a call that keeps failing is logged with its step and status', async () =>
   }
 });
 
-const variables = { RETEST_SOURCES: 'acme/one, acme/two', RETEST_TARGET: 'beta/other' };
-
-test('settings that cannot be read send nothing, whatever the variables say', async () => {
+test('settings that cannot be read send nothing', async () => {
+  await save();
   objects.failing.add('1 get-repositories');
-  await verified(1, { ...env, ...variables });
+  await verified();
   assert.deepEqual(github.calls, []);
   assert.deepEqual(reasons(), ['retest-settings-unreadable']);
-});
-
-test('a saved mapping overrides the variables for its repository only', async () => {
-  await save();
-  const both = { ...env, ...variables };
-  await verified(1, both);
-  assert.deepEqual(routes(), STORED);
-
-  // The other listed repository still goes by the variables, with tokens found by name.
-  github.calls = [];
-  github.answers.set('GET /repos/Acme/two/installation', () => new Response('{}', { status: 404 }));
-  await hook('status', {
-    sha: SHA,
-    context: 'Nibfin · verify',
-    state: 'success',
-    branches: [{ name: 'main' }],
-    repository: { id: 11, full_name: 'Acme/two', default_branch: 'main' },
-    installation: { id: 1 },
-  }, both);
-  assert.equal(routes()[0], 'GET /repos/Acme/two/installation');
 });

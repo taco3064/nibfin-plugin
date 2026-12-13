@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { createHmac, generateKeyPairSync } from 'node:crypto';
 import { beforeEach, mock, test, type Mock } from 'node:test';
 
-import { ATTEMPT_TIMEOUT_MS, githubRequest } from '../src/github/app.ts';
+import { ATTEMPT_TIMEOUT_MS, githubRequest, installationToken } from '../src/github/app.ts';
 import { verifySignature } from '../src/github/webhook.ts';
 import worker, { type Env } from '../src/index.ts';
-import { putSection } from '../src/settings/store.ts';
-import { MemoryObjects } from './settings/fake.ts';
+import { putMapping, putSection } from '../src/settings/store.ts';
+import { mapping, MemoryObjects } from './settings/fake.ts';
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -22,19 +22,19 @@ const env: Env = {
   GITHUB_WEBHOOK_SECRET: SECRET,
   GITHUB_APP_ID: '12345',
   GITHUB_APP_PRIVATE_KEY: privateKey,
-  RETEST_SOURCES: 'taco3064/nibfin-core, taco3064/gh-nibfin',
-  RETEST_TARGET: 'taco3064/nibfin-e2e',
 };
 
-const INSTALLATION = 'GET /repos/taco3064/nibfin-e2e/installation';
 const ACCESS = 'POST /app/installations/42/access_tokens';
 const DISPATCH = 'POST /repos/taco3064/nibfin-e2e/dispatches';
 const SOURCE_TOKEN = 'test-source-token';
-const SOURCE_INSTALLATION = 'GET /repos/taco3064/nibfin-core/installation';
 const SOURCE_ACCESS = 'POST /app/installations/7/access_tokens';
 const CONFIG = 'GET /repos/taco3064/nibfin-core/contents/.nibfin/settings.json';
+const SOURCE_PERMISSION = 'GET /repos/taco3064/nibfin-core/collaborators/taco3064/permission';
+const TARGET_PERMISSION = 'GET /repos/taco3064/nibfin-e2e/collaborators/taco3064/permission';
 /** The calls that learn the source repository's mode, before anything is sent to the target. */
-const SOURCE = [SOURCE_INSTALLATION, SOURCE_ACCESS, CONFIG];
+const SOURCE = [SOURCE_ACCESS, CONFIG];
+/** The calls between a trigger and its dispatch: both admin checks and the target's token. */
+const CHECKS = [SOURCE_PERMISSION, ACCESS, TARGET_PERMISSION];
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 
 type Answer = () => Response;
@@ -61,19 +61,23 @@ let sent: Sent[];
 let output: Mock<typeof console.log>;
 
 /** A fake GitHub: each route answers with its queued answers in turn, repeating the last one. */
-beforeEach(() => {
+beforeEach(async () => {
   mock.restoreAll();
-  // Nothing is saved, so every event goes by the Worker variables.
-  env.INSTALLATIONS = new MemoryObjects();
+  const objects = new MemoryObjects();
+  env.INSTALLATIONS = objects;
+  // `taco3064` maps the source repository to its target.
+  await putMapping(7, objects.store(), {
+    ...mapping([7, 100, 'taco3064/nibfin-core'], [42, 200, 'taco3064/nibfin-e2e']),
+    setBy: { id: 5, login: 'taco3064' },
+  });
+  const admin = json(200, { permission: 'admin', user: { id: 5 }, note: BODY_MARKER });
   answers = {
-    [INSTALLATION]: [json(200, { id: 42, note: BODY_MARKER })],
-    [ACCESS]: [json(201, { token: TOKEN })],
+    [ACCESS]: [json(201, { token: TOKEN, note: BODY_MARKER })],
     [DISPATCH]: [() => new Response(null, { status: 204 })],
-    [SOURCE_INSTALLATION]: [json(200, { id: 7 })],
     [SOURCE_ACCESS]: [json(201, { token: SOURCE_TOKEN })],
     [CONFIG]: [noFile],
-    'GET /repos/Taco3064/GH-Nibfin/installation': [json(200, { id: 7 })],
-    'GET /repos/Taco3064/GH-Nibfin/contents/.nibfin/settings.json': [noFile],
+    [SOURCE_PERMISSION]: [admin],
+    [TARGET_PERMISSION]: [admin],
   };
   sent = [];
   mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
@@ -150,6 +154,9 @@ const dropped = (reason: string, step: string | null, status: number | null) => 
   run: null,
 });
 
+/** A line about the dispatch itself, which also names the target. */
+const sentLine = (line: Record<string, unknown>) => ({ ...line, target: 'taco3064/nibfin-e2e' });
+
 const verifiedLine = (reason: string, step: string | null = null, status: number | null = null) => ({
   ...dropped(reason, step, status),
   issue: null,
@@ -220,7 +227,7 @@ test('signed events that do not match are ignored', async () => {
 test('a verification line in the old root file is not read', async () => {
   answers['GET /repos/taco3064/nibfin-core/contents/.nibfin.json'] = [WITH_LINE];
   await deliver();
-  assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, INSTALLATION, ACCESS, DISPATCH]);
+  assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, ...CHECKS, DISPATCH]);
 });
 
 test('missing or malformed App configuration drops the event with a log line', async () => {
@@ -239,28 +246,11 @@ test('missing or malformed App configuration drops the event with a log line', a
   assertNothingSensitiveLogged();
 });
 
-test('an invalid RETEST_TARGET drops a listed repository\'s event with a log line', async () => {
-  const { response } = await deliver({ env: { ...env, RETEST_TARGET: 'taco3064/nibfin-e2e,taco3064/other' } });
-  assert.equal(response.status, 202);
-  assert.equal(sent.length, 0);
-  assert.deepEqual(logs(), [dropped('app-config-missing', null, null)]);
-});
-
-test('a repository neither mapped nor listed with a target dispatches nothing', async () => {
-  for (const over of [{ RETEST_SOURCES: undefined }, { RETEST_TARGET: undefined }]) {
-    output.mock.resetCalls();
-    await deliver({ env: { ...env, ...over } });
-    assert.deepEqual(logs(), [dropped('retest-unmapped', null, null)]);
-  }
-  assert.equal(sent.length, 0);
-});
-
 test('a delivered Issue is answered with 202 and dispatched to the target', async () => {
   const { response, pending } = await deliver();
   assert.equal(response.status, 202);
   assert.equal(pending.length, 1);
-  assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, INSTALLATION, ACCESS, DISPATCH]);
-  const [installation, access, dispatch] = sent.slice(NO_FILE.length) as [Sent, Sent, Sent];
+  assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, ...CHECKS, DISPATCH]);
   for (const call of sent) {
     assert.ok(call.url.startsWith('https://api.github.com/'));
     assert.equal(call.headers.get('Accept'), 'application/vnd.github+json');
@@ -268,17 +258,17 @@ test('a delivered Issue is answered with 202 and dispatched to the target', asyn
     assert.equal(call.headers.get('User-Agent'), 'nibfin-plus');
     assert.ok(call.signal instanceof AbortSignal);
   }
-  const jwt = installation.headers.get('Authorization') ?? '';
+  const [access, dispatch] = [sent[NO_FILE.length + 1] as Sent, sent.at(-1) as Sent];
+  const jwt = access.headers.get('Authorization') ?? '';
   assert.match(jwt, /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
   assert.equal(JSON.parse(Buffer.from(jwt.split('.')[1] as string, 'base64url').toString()).iss, '12345');
-  assert.match(access.headers.get('Authorization') ?? '', /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
-  assert.deepEqual(JSON.parse(access.body as string), { repositories: ['nibfin-e2e'] });
+  assert.deepEqual(JSON.parse(access.body as string), { repository_ids: [200] });
   assert.equal(dispatch.headers.get('Authorization'), `Bearer ${TOKEN}`);
   assert.deepEqual(JSON.parse(dispatch.body as string), {
     event_type: 'issue-delivered',
     client_payload: { repository: 'taco3064/nibfin-core', issue: 7 },
   });
-  assert.deepEqual(logs(), [dropped('retest-dispatched', null, null)]);
+  assert.deepEqual(logs(), [sentLine(dropped('retest-dispatched', null, null))]);
   assertNothingSensitiveLogged();
 });
 
@@ -309,69 +299,62 @@ test('the webhook is answered without waiting for GitHub', async () => {
   assert.equal(output.mock.callCount(), 1);
 });
 
-test('the source repository is matched without regard to case', async () => {
-  const { response } = await deliver({ body: delivered({ repository: 'Taco3064/GH-Nibfin' }) });
-  assert.equal(response.status, 202);
-  assert.equal(JSON.parse(sent.at(-1)?.body as string).client_payload.repository, 'Taco3064/GH-Nibfin');
-});
-
 test('a call that fails twice and then succeeds goes on', async () => {
   answers[DISPATCH] = [failure, unreachable, ...(answers[DISPATCH] as Answer[])];
   await deliver();
-  assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, INSTALLATION, ACCESS, DISPATCH, DISPATCH, DISPATCH]);
-  assert.deepEqual(logs(), [dropped('retest-dispatched', null, null)]);
+  assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, ...CHECKS, DISPATCH, DISPATCH, DISPATCH]);
+  assert.deepEqual(logs(), [sentLine(dropped('retest-dispatched', null, null))]);
 });
 
-for (const [route, step, before] of [
-  [INSTALLATION, 'installation', []],
-  [ACCESS, 'token', [INSTALLATION]],
-  [DISPATCH, 'dispatch', [INSTALLATION, ACCESS]],
+for (const [route, step, before, line] of [
+  [ACCESS, 'token', [SOURCE_PERMISSION], dropped],
+  [TARGET_PERMISSION, 'permission', [SOURCE_PERMISSION, ACCESS], dropped],
+  [DISPATCH, 'dispatch', CHECKS, (...args: Parameters<typeof dropped>) => sentLine(dropped(...args))],
 ] as const) {
   test(`the ${step} call, always failing, is tried four times, logged and dropped`, async () => {
     answers[route] = [failure];
     const { response } = await deliver();
     assert.equal(response.status, 202);
     assert.deepEqual(sent.map((call) => call.route), [...NO_FILE, ...before, route, route, route, route]);
-    assert.deepEqual(logs(), [dropped('github-api-failed', step, 502)]);
+    assert.deepEqual(logs(), [line('github-api-failed', step, 502)]);
     assertNothingSensitiveLogged();
   });
 }
+
+/** The calls made before the target's token is asked for. */
+const BEFORE_TARGET = NO_FILE.length + 1;
 
 test('a network error or timeout is logged without a status', async () => {
   for (const last of [unreachable, timedOut]) {
     output.mock.resetCalls();
     sent = [];
-    answers[INSTALLATION] = [failure, failure, failure, last];
+    answers[ACCESS] = [failure, failure, failure, last];
     await deliver();
-    assert.equal(sent.length, NO_FILE.length + 4);
-    assert.deepEqual(logs(), [dropped('github-api-failed', 'installation', null)]);
+    assert.equal(sent.length, BEFORE_TARGET + 4);
+    assert.deepEqual(logs(), [dropped('github-api-failed', 'token', null)]);
     assertNothingSensitiveLogged();
   }
 });
 
 test('a successful answer that is not JSON counts as a failed attempt', async () => {
-  answers[INSTALLATION] = [() => new Response(BODY_MARKER)];
+  answers[ACCESS] = [() => new Response(BODY_MARKER)];
   await deliver();
-  assert.equal(sent.length, NO_FILE.length + 4);
-  assert.deepEqual(logs(), [dropped('github-api-failed', 'installation', 200)]);
+  assert.equal(sent.length, BEFORE_TARGET + 4);
+  assert.deepEqual(logs(), [dropped('github-api-failed', 'token', 200)]);
   assertNothingSensitiveLogged();
 });
 
 test('an answer without the expected field drops the event', async () => {
-  const cases = [
-    [INSTALLATION, 'installation', 200, 1],
-    [ACCESS, 'token', 201, 2],
-  ] as const;
-  for (const [route, step, status, calls] of cases) {
+  for (const [route, calls] of [[SOURCE_ACCESS, 1], [ACCESS, BEFORE_TARGET + 1]] as const) {
     for (const data of [null, { note: BODY_MARKER }]) {
       output.mock.resetCalls();
       sent = [];
       const original = answers[route] as Answer[];
-      answers[route] = [json(status, data)];
+      answers[route] = [json(201, data)];
       await deliver();
       answers[route] = original;
-      assert.equal(sent.length, NO_FILE.length + calls);
-      assert.deepEqual(logs(), [dropped('github-api-failed', step, status)]);
+      assert.equal(sent.length, calls);
+      assert.deepEqual(logs(), [dropped('github-api-failed', 'token', 201)]);
       assertNothingSensitiveLogged();
     }
   }
@@ -406,16 +389,16 @@ test('a verified commit of a repository with a verification line is dispatched w
   const { response, callsAtAnswer } = await verified();
   assert.equal(response.status, 202);
   assert.equal(callsAtAnswer, 0);
-  assert.deepEqual(sent.map((call) => call.route), [...SOURCE, INSTALLATION, ACCESS, DISPATCH]);
-  assert.deepEqual(JSON.parse(sent[1]?.body as string), { repositories: ['nibfin-core'] });
-  assert.equal(sent[2]?.url, 'https://api.github.com/repos/taco3064/nibfin-core/contents/.nibfin/settings.json');
-  assert.equal(sent[2]?.headers.get('Authorization'), `Bearer ${SOURCE_TOKEN}`);
+  assert.deepEqual(sent.map((call) => call.route), [...SOURCE, ...CHECKS, DISPATCH]);
+  assert.deepEqual(JSON.parse(sent[0]?.body as string), { repository_ids: [100] });
+  assert.equal(sent[1]?.url, 'https://api.github.com/repos/taco3064/nibfin-core/contents/.nibfin/settings.json');
+  assert.equal(sent[1]?.headers.get('Authorization'), `Bearer ${SOURCE_TOKEN}`);
   assert.equal(sent.at(-1)?.headers.get('Authorization'), `Bearer ${TOKEN}`);
   assert.deepEqual(JSON.parse(sent.at(-1)?.body as string), {
     event_type: 'issue-delivered',
     client_payload: { repository: 'taco3064/nibfin-core', sha: SHA },
   });
-  assert.deepEqual(logs(), [verifiedLine('retest-dispatched')]);
+  assert.deepEqual(logs(), [sentLine(verifiedLine('retest-dispatched'))]);
   assertNothingSensitiveLogged();
 });
 
@@ -466,7 +449,7 @@ for (const [name, config, reads] of [
 ] as const) {
   test(`with ${name}, the closed Issue triggers and the verified commit does not`, async () => {
     answers[CONFIG] = [config];
-    const read = [SOURCE_INSTALLATION, SOURCE_ACCESS, ...Array<string>(reads).fill(CONFIG)];
+    const read = [SOURCE_ACCESS, ...Array<string>(reads).fill(CONFIG)];
 
     await verified();
     assert.deepEqual(sent.map((call) => call.route), read);
@@ -475,12 +458,12 @@ for (const [name, config, reads] of [
     sent = [];
     output.mock.resetCalls();
     await deliver();
-    assert.deepEqual(sent.map((call) => call.route), [...read, INSTALLATION, ACCESS, DISPATCH]);
+    assert.deepEqual(sent.map((call) => call.route), [...read, ...CHECKS, DISPATCH]);
     assert.deepEqual(JSON.parse(sent.at(-1)?.body as string).client_payload, {
       repository: 'taco3064/nibfin-core',
       issue: 7,
     });
-    assert.deepEqual(logs(), [dropped('retest-dispatched', null, null)]);
+    assert.deepEqual(logs(), [sentLine(dropped('retest-dispatched', null, null))]);
     assertNothingSensitiveLogged();
   });
 }
@@ -505,7 +488,7 @@ test('a config read that fails twice drops either event as unknown mode', async 
 test('a source token that cannot be got drops the event before the config read', async () => {
   answers[SOURCE_ACCESS] = [failure];
   await verified();
-  assert.deepEqual(sent.map((call) => call.route), [SOURCE_INSTALLATION, ...Array<string>(4).fill(SOURCE_ACCESS)]);
+  assert.deepEqual(sent.map((call) => call.route), Array<string>(4).fill(SOURCE_ACCESS));
   assert.deepEqual(logs(), [verifiedLine('github-api-failed', 'token', 502)]);
   assertNothingSensitiveLogged();
 });
@@ -515,29 +498,32 @@ test('GET /github returns 404', async () => {
   assert.equal(response.status, 404);
 });
 
-const filingEnv: Env = {
-  ...env,
-  FILING_REPOSITORY: 'taco3064/nibfin-e2e',
-  PLUS_FILING: 'write',
-  // The store is fresh for each test.
-  get INSTALLATIONS() {
-    return env.INSTALLATIONS;
-  },
-};
+/** Saves a filing setting for repository 70 of `installation`, set by `login`. */
+async function saveFiling(installation: number, login: string, over: Record<string, unknown> = {}): Promise<void> {
+  await putSection(installation, (env.INSTALLATIONS as MemoryObjects).store(), { id: 70, fullName: 'acme/site' }, 'filing', {
+    workflow: '.github/workflows/ci.yml',
+    mode: 'write',
+    format: 2,
+    setBy: { id: installation, login },
+    setAt: '2026-12-10T00:00:00.000Z',
+    ...over,
+  });
+}
 
-function completed(over: { action?: string; repository?: string; owner?: unknown; run?: Record<string, unknown> } = {}) {
+/** The setting the runs of `completed` are filed by: its installation's, for the e2e workflow. */
+const saveE2eFiling = (over: Record<string, unknown> = {}) =>
+  saveFiling(7, 'taco3064', { workflow: '.github/workflows/e2e.yml', format: 1, ...over });
+
+function completed(over: { action?: string; repository?: string; run?: Record<string, unknown> } = {}) {
   return JSON.stringify({
     action: over.action ?? 'completed',
     installation: { id: 7 },
-    repository: {
-      id: 70,
-      full_name: over.repository ?? 'taco3064/nibfin-e2e',
-      owner: 'owner' in over ? over.owner : { login: 'taco3064' },
-    },
+    repository: { id: 70, full_name: over.repository ?? 'taco3064/nibfin-e2e' },
     workflow_run: {
       id: 500,
       run_attempt: 1,
       path: '.github/workflows/e2e.yml',
+      head_repository: { id: 70 },
       conclusion: 'cancelled',
       run_started_at: '2026-11-27T09:00:00Z',
       created_at: '2026-11-27T08:00:00Z',
@@ -567,8 +553,7 @@ function namespace(answer: () => Response | Promise<Response>) {
   return { jobs, handoffs, names };
 }
 
-const runEvent = (options: Options = {}) =>
-  deliver({ event: 'workflow_run', body: completed(), env: filingEnv, ...options });
+const runEvent = (options: Options = {}) => deliver({ event: 'workflow_run', body: completed(), ...options });
 
 const filingLine = (reason: string) => ({
   reason,
@@ -582,11 +567,12 @@ const filingLine = (reason: string) => ({
 });
 
 test('a completed e2e run is answered with 202 and handed to its job, without a GitHub call', async () => {
+  await saveE2eFiling();
   const { jobs, handoffs, names } = namespace(() => new Response('accepted', { status: 202 }));
-  const { response } = await runEvent({ env: { ...filingEnv, FILING_JOB: jobs } });
+  const { response } = await runEvent({ env: { ...env, FILING_JOB: jobs } });
   assert.equal(response.status, 202);
   assert.equal(sent.length, 0);
-  assert.deepEqual(names, ['taco3064/nibfin-e2e#500#1']);
+  assert.deepEqual(names, ['inst:7:70#500#1']);
   assert.deepEqual(handoffs.map((h) => h.name), ['POST']);
   assert.deepEqual(JSON.parse(handoffs[0]?.body as string), {
     repository: 'taco3064/nibfin-e2e',
@@ -599,6 +585,7 @@ test('a completed e2e run is answered with 202 and handed to its job, without a 
       title: 'e2e · manual',
     },
     assignee: 'taco3064',
+    setter: { id: 7, login: 'taco3064' },
     mode: 'write',
     installationId: 7,
     repositoryId: 70,
@@ -609,15 +596,15 @@ test('a completed e2e run is answered with 202 and handed to its job, without a 
   assert.ok(!handoffs[0]?.body.includes(privateKey));
 });
 
-test('the job is keyed by the lower-cased repository, the run and its attempt, and carries the mode', async () => {
+test('the job is keyed by the installation, repository, run and attempt, and carries the mode', async () => {
+  await saveE2eFiling({ mode: 'log' });
   const { jobs, handoffs, names } = namespace(() => new Response('accepted', { status: 202 }));
   const body = completed({
-    repository: 'Taco3064/NibFin-E2E',
     run: { run_attempt: 3, run_started_at: 'soon', display_title: undefined, html_url: undefined },
   });
-  const { response } = await runEvent({ body, env: { ...filingEnv, PLUS_FILING: 'log', FILING_JOB: jobs } });
+  const { response } = await runEvent({ body, env: { ...env, FILING_JOB: jobs } });
   assert.equal(response.status, 202);
-  assert.deepEqual(names, ['taco3064/nibfin-e2e#500#3']);
+  assert.deepEqual(names, ['inst:7:70#500#3']);
   const input = JSON.parse(handoffs[0]?.body as string);
   assert.equal(input.mode, 'log');
   // Without a start of the attempt, the run's creation bounds the filing reads.
@@ -627,6 +614,7 @@ test('the job is keyed by the lower-cased repository, the run and its attempt, a
 });
 
 test('the webhook is answered before the handoff completes', async () => {
+  await saveE2eFiling();
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -644,7 +632,7 @@ test('the webhook is answered before the handoff completes', async () => {
       headers: { 'X-GitHub-Event': 'workflow_run', 'X-Hub-Signature-256': await sign(SECRET, body) },
       body,
     }),
-    { ...filingEnv, FILING_JOB: jobs },
+    { ...env, FILING_JOB: jobs },
     { waitUntil: (promise) => void pending.push(promise) },
   );
   assert.equal(response.status, 202);
@@ -655,6 +643,7 @@ test('the webhook is answered before the handoff completes', async () => {
 });
 
 test('a handoff that fails is logged with a fixed reason', async () => {
+  await saveE2eFiling();
   const answers: (() => Response)[] = [
     () => new Response('boom', { status: 500 }),
     () => {
@@ -664,7 +653,7 @@ test('a handoff that fails is logged with a fixed reason', async () => {
   for (const answer of answers) {
     output.mock.resetCalls();
     const { jobs } = namespace(answer);
-    const { response } = await runEvent({ env: { ...filingEnv, FILING_JOB: jobs } });
+    const { response } = await runEvent({ env: { ...env, FILING_JOB: jobs } });
     assert.equal(response.status, 202);
     assert.deepEqual(logs(), [filingLine('filing-job-unreachable')]);
     assertNothingSensitiveLogged();
@@ -685,7 +674,7 @@ test('workflow_run events that are not of a completed run hand nothing off and l
   ];
   const { jobs, handoffs } = namespace(() => new Response('accepted', { status: 202 }));
   for (const options of cases) {
-    const { response, pending } = await runEvent({ ...options, env: { ...(options.env ?? filingEnv), FILING_JOB: jobs } });
+    const { response, pending } = await runEvent({ ...options, env: { ...env, FILING_JOB: jobs } });
     assert.equal(response.status, 200, JSON.stringify(options));
     assert.equal(await response.text(), 'ignored');
     assert.equal(pending.length, 0);
@@ -696,41 +685,35 @@ test('workflow_run events that are not of a completed run hand nothing off and l
 });
 
 test('a completed run no setting names is accepted, and then left without a handoff or a log line', async () => {
-  const cases: Options[] = [
-    { body: completed({ repository: 'taco3064/other' }) },
-    { body: completed({ run: { path: '.github/workflows/ci.yml' } }) },
-    { env: { ...filingEnv, FILING_REPOSITORY: undefined } },
-    { env: { ...filingEnv, PLUS_FILING: undefined } },
-    { env: { ...filingEnv, PLUS_FILING: 'Write' } },
-  ];
   const { jobs, handoffs } = namespace(() => new Response('accepted', { status: 202 }));
-  for (const options of cases) {
-    const { response } = await runEvent({ ...options, env: { ...(options.env ?? filingEnv), FILING_JOB: jobs } });
-    assert.equal(response.status, 202, JSON.stringify(options));
+  const accepted = async (body = completed()) => {
+    const { response } = await runEvent({ body, env: { ...env, FILING_JOB: jobs } });
+    assert.equal(response.status, 202, body);
+  };
+  // Nothing is saved.
+  await accepted();
+  await saveE2eFiling();
+  await accepted(completed({ run: { path: '.github/workflows/ci.yml' } }));
+  // The setting is another installation's.
+  await accepted(JSON.stringify({ ...JSON.parse(completed()), installation: { id: 8 } }));
+  for (const mode of ['off', 'Write', undefined]) {
+    await saveE2eFiling({ mode });
+    await accepted();
   }
   assert.equal(handoffs.length, 0);
   assert.equal(sent.length, 0);
   assert.equal(output.mock.callCount(), 0);
 });
 
-test('a completed run without a start time or an owner is logged and dropped', async () => {
+test('a completed run without a start time is ignored', async () => {
+  await saveE2eFiling();
   const { jobs, handoffs } = namespace(() => new Response('accepted', { status: 202 }));
-  const env = { ...filingEnv, FILING_JOB: jobs };
-  const noStart = completed({ run: { run_started_at: undefined, created_at: 'never' } });
-  const first = await runEvent({ body: noStart, env });
-  assert.equal(first.response.status, 200);
-  assert.equal(first.pending.length, 0);
-  // Of another repository, such a run says nothing.
-  const other = completed({ repository: 'taco3064/other', run: { run_started_at: undefined, created_at: 'never' } });
-  assert.equal(await (await runEvent({ body: other, env })).response.text(), 'ignored');
-  for (const owner of [undefined, { login: '' }]) await runEvent({ body: completed({ owner }), env });
+  const body = completed({ run: { run_started_at: undefined, created_at: 'never' } });
+  const { response, pending } = await runEvent({ body, env: { ...env, FILING_JOB: jobs } });
+  assert.equal(await response.text(), 'ignored');
+  assert.equal(pending.length, 0);
   assert.equal(handoffs.length, 0);
-  assert.equal(sent.length, 0);
-  assert.deepEqual(logs(), [
-    { ...filingLine('filing-event-unusable'), run: null },
-    filingLine('filing-event-unusable'),
-    filingLine('filing-event-unusable'),
-  ]);
+  assert.equal(output.mock.callCount(), 0);
 });
 
 test('missing App configuration or job binding drops a completed run with a log line', async () => {
@@ -742,25 +725,13 @@ test('missing App configuration or job binding drops a completed run with a log 
     { INSTALLATIONS: undefined, FILING_JOB: jobs },
   ];
   for (const incomplete of broken) {
-    const { response, pending } = await runEvent({ env: { ...filingEnv, ...incomplete } });
+    const { response, pending } = await runEvent({ env: { ...env, ...incomplete } });
     assert.equal(response.status, 200);
     assert.equal(pending.length, 0);
   }
   assert.equal(sent.length, 0);
   assert.deepEqual(logs(), broken.map(() => filingLine('app-config-missing')));
 });
-
-/** Saves a filing setting for repository 70 of `installation`, set by `login`. */
-async function saveFiling(installation: number, login: string, over: Record<string, unknown> = {}): Promise<void> {
-  await putSection(installation, (env.INSTALLATIONS as MemoryObjects).store(), { id: 70, fullName: 'acme/site' }, 'filing', {
-    workflow: '.github/workflows/ci.yml',
-    mode: 'write',
-    format: 2,
-    setBy: { id: installation, login },
-    setAt: '2026-12-10T00:00:00.000Z',
-    ...over,
-  });
-}
 
 const ownRun = (installation: number, run: Record<string, unknown> = {}) => {
   const payload = JSON.parse(completed({
@@ -775,7 +746,7 @@ test('two installations each file only by their own setting, with their own sett
   await saveFiling(2, 'bob', { mode: 'log', format: 1 });
   const { jobs, handoffs, names } = namespace(() => new Response('accepted', { status: 202 }));
   for (const installation of [1, 2, 3]) {
-    const { response } = await runEvent({ body: ownRun(installation), env: { ...filingEnv, FILING_JOB: jobs } });
+    const { response } = await runEvent({ body: ownRun(installation), env: { ...env, FILING_JOB: jobs } });
     assert.equal(response.status, 202);
   }
   assert.deepEqual(names, ['inst:1:70#500#1', 'inst:2:70#500#1']);
@@ -788,10 +759,10 @@ test('two installations each file only by their own setting, with their own sett
   assert.equal(output.mock.callCount(), 0);
 });
 
-test('a saved setting files only its workflow, never a fork\'s run, and replaces the variables', async () => {
+test('a saved setting files only its workflow, and never a fork\'s run', async () => {
   await saveFiling(1, 'ann');
   const { jobs, handoffs } = namespace(() => new Response('accepted', { status: 202 }));
-  const options = { env: { ...filingEnv, FILING_JOB: jobs, FILING_REPOSITORY: 'acme/site' } };
+  const options = { env: { ...env, FILING_JOB: jobs } };
   await runEvent({ ...options, body: ownRun(1, { path: '.github/workflows/e2e.yml' }) });
   await runEvent({ ...options, body: ownRun(1, { head_repository: { id: 71 } }) });
   assert.equal(output.mock.callCount(), 0);
@@ -802,10 +773,11 @@ test('a saved setting files only its workflow, never a fork\'s run, and replaces
   assert.equal(handoffs.length, 0);
 });
 
-test('settings that cannot be read drop the run, whatever the variables say', async () => {
+test('settings that cannot be read drop the run', async () => {
+  await saveE2eFiling();
   (env.INSTALLATIONS as MemoryObjects).failing.add('* get-repositories');
   const { jobs, handoffs } = namespace(() => new Response('accepted', { status: 202 }));
-  await runEvent({ env: { ...filingEnv, FILING_JOB: jobs } });
+  await runEvent({ env: { ...env, FILING_JOB: jobs } });
   assert.equal(handoffs.length, 0);
   assert.deepEqual(logs(), [filingLine('filing-settings-unreadable')]);
 });
@@ -817,4 +789,26 @@ test('a call is bounded by the short time limit unless it names another', async 
   await githubRequest(call);
   await githubRequest({ ...call, timeoutMs: 5 });
   assert.deepEqual(timeout.mock.calls.map((c) => c.arguments[0]), [ATTEMPT_TIMEOUT_MS, 5]);
+});
+
+test('an installation-wide token is found by repository name, and reaches only the permissions named', async () => {
+  const lookup = 'GET /repos/taco3064/nibfin-e2e/installation';
+  const access = { permissions: { issues: 'write' } } as const;
+  const get = (key = privateKey) =>
+    installationToken({ GITHUB_APP_ID: '12345', GITHUB_APP_PRIVATE_KEY: key }, 'taco3064/nibfin-e2e', access);
+
+  answers[lookup] = [json(200, { id: 42 })];
+  assert.deepEqual(await get(), { ok: true, data: TOKEN, status: 201 });
+  assert.deepEqual(sent.map((call) => call.route), [lookup, ACCESS]);
+  assert.deepEqual(JSON.parse(sent[1]?.body as string), access);
+
+  assert.deepEqual(await get('not-a-key'), { ok: false, reason: 'app-key-invalid', step: null, status: null });
+  answers[ACCESS] = [json(201, null)];
+  assert.deepEqual(await get(), { ok: false, reason: 'github-api-failed', step: 'token', status: 201 });
+  answers[ACCESS] = [failure];
+  assert.deepEqual(await get(), { ok: false, reason: 'github-api-failed', step: 'token', status: 502 });
+  answers[lookup] = [json(200, null)];
+  assert.deepEqual(await get(), { ok: false, reason: 'github-api-failed', step: 'installation', status: 200 });
+  answers[lookup] = [failure];
+  assert.deepEqual(await get(), { ok: false, reason: 'github-api-failed', step: 'installation', status: 502 });
 });

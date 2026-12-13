@@ -54,14 +54,10 @@ test('the form offers version 2 first and links to the format', async () => {
   assert.ok(!text.includes('action="/settings/filing/delete"'));
 });
 
-test('deleting a saved setting brings back what the Worker variables set', async () => {
-  env = { ...env, FILING_REPOSITORY: 'acme/one', PLUS_FILING: 'write' };
+test('deleting a saved setting leaves the section not set', async () => {
   await save({ format: '1' });
-  assert.ok(!(await pageText()).includes('(from Worker variables)'));
   await remove();
-  assert.match(await pageText(), /e2e\.yml, mode write, list version 1 \(from Worker variables\)/);
-  env = { ...env, PLUS_FILING: undefined };
-  assert.match(await pageText(), /mode off/);
+  assert.match(await pageText(), /Run filing<\/h4><p>Not set\./);
 });
 
 test('a setting without a setter is still shown', async () => {

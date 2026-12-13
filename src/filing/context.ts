@@ -97,8 +97,8 @@ export async function readShared(target: Target, titles: readonly string[]): Pro
 
 /**
  * Whether filing may comment on an Issue of `repository`. The filing repository was checked when
- * the run was taken up, and without a setter (the Worker variables' setting) any repository the
- * token reaches may be written. Otherwise it must be a repository of the same account, which an
+ * the run was taken up, and without a setter (a job handed over before this change) any repository
+ * the token reaches may be written. Otherwise it must be a repository of the same account, which an
  * installation is bound to, that the token can read and the setter is still admin of: GitHub sends
  * no event for a lost permission. A check that fails counts as no.
  */

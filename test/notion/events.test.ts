@@ -3,9 +3,9 @@ import { beforeEach, test } from 'node:test';
 
 import { MAX_TRIES } from '../../src/filing/job.ts';
 import { SPEC_TITLE } from '../../src/proposal/index.ts';
-import { listPage } from '../../src/notion/workspace.ts';
+import { putPages } from '../../src/notion/workspace.ts';
 import { Budget } from '../../src/settings/budget.ts';
-import { finishRemoval, notionTarget } from '../../src/settings/store.ts';
+import { notionTarget } from '../../src/settings/store.ts';
 import { APP_TOKEN } from '../settings/fake.ts';
 import { auth, blockId, EVENTS_SECRET, NOTION_SECRET, OTHER_PAGE, PAGE, TIME, World, WS } from './fake.ts';
 
@@ -290,53 +290,6 @@ test('the events route ignores other events, rejects unusable ones and fails whe
   assert.equal(world.reasons().at(-1), 'notion-dispatch-failed');
 });
 
-test('the legacy route stands down once a saved mapping names its repository', async () => {
-  Object.assign(world.env, {
-    NOTION_VERIFICATION_TOKEN: 'legacy',
-    NOTION_PAGE_ID: PAGE,
-    PROPOSAL_REPOSITORY: 'acme/ONE',
-    PROPOSAL_ASSIGNEE: 'alice',
-  });
-  world.answers.set('GET /repos/acme/ONE/installation', () => Response.json({ id: 1 }));
-  world.answers.set('POST /app/installations/1/access_tokens', () => Response.json({ token: APP_TOKEN }, { status: 201 }));
-  const legacy = (id: string, over: Record<string, unknown> = {}) => world.post('/notion', JSON.stringify({
-    id,
-    type: 'page.content_updated',
-    timestamp: TIME,
-    workspace_id: WS,
-    entity: { id: PAGE, type: 'page' },
-    ...over,
-  }), 'legacy');
-  const filings = () => world.reasons().filter((reason) => reason.startsWith('proposal-')).length;
-
-  await legacy('a');
-  await legacy('b', { workspace_id: undefined });
-  assert.equal(filings(), 2);
-
-  await world.connect(2, { authorizedBy: { id: 5, login: 'alice' } });
-  await world.map(2, 20, 'beta/one');
-  await legacy('c');
-  assert.equal(filings(), 3);
-
-  world.workspaces.failing.add('list-page');
-  await legacy('d');
-  assert.equal(filings(), 4);
-  world.workspaces.failing.clear();
-
-  await mapped();
-  await legacy('e');
-  assert.equal(filings(), 4);
-  assert.equal(world.reasons().at(-1), 'notion-legacy-superseded');
-
-  await finishRemoval(1, world.objects.store(), [10], [], [WS]);
-  for (let id = 100; id < 106; id += 1) world.index(PAGE, 1, id);
-  const before = world.objects.sent.length + world.workspaces.commands.length;
-  await legacy('f');
-  assert.ok(world.reasons().includes('notion-legacy-check-cut'));
-  assert.ok(world.objects.sent.length + world.workspaces.commands.length - before <= 6);
-  assert.equal(filings(), 5);
-});
-
 test('a token swap keeps the connection of each user apart', async () => {
   await mapped();
   await world.connect(1, { accessToken: 'access-bob', authorizedBy: { id: 6, login: 'bob' } });
@@ -347,7 +300,7 @@ test('a token swap keeps the connection of each user apart', async () => {
 test('a target needs the setter to own the connection, and a command needs a call left', async () => {
   await mapped();
   const stores = () => ({ objects: world.objects, budget: new Budget(0, 0) });
-  await assert.rejects(listPage({ objects: world.workspaces, budget: stores().budget }, WS, PAGE, 1), /budget/);
+  await assert.rejects(putPages({ objects: world.workspaces, budget: stores().budget }, WS, []), /budget/);
   assert.ok(await notionTarget(1, world.objects.store(), 10, WS, PAGE));
   world.objects.storage(1).data.set(`notion-auth:${WS}:bot-1:5`, auth({ authorizedBy: { id: 6, login: 'bob' } }));
   assert.equal(await notionTarget(1, world.objects.store(), 10, WS, PAGE), null);

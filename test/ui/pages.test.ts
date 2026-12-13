@@ -57,7 +57,7 @@ test('every kind of answer carries the inlined stylesheet, no script and the clo
   }
 });
 
-test('each section says who set it, that the variables give it, or that nothing does', async () => {
+test('each section says who set it, or that nothing does', async () => {
   const store = objects.store();
   const repository = { id: 10, fullName: 'Acme/one' };
   await putSection(1, store, repository, 'filing', { workflow: '.github/workflows/ci.yml', format: 2 });
@@ -65,14 +65,10 @@ test('each section says who set it, that the variables give it, or that nothing 
   await putNotionAuth(1, store, { accessToken: 'a', refreshToken: 'r', botId: 'bot', workspaceId: 'ws', workspaceName: 'Team', authorizedBy: setBy, authorizedAt: setAt });
   await putNotionSection(1, store, repository, { workspaceId: 'ws', botId: 'bot', pageId: 'p', setBy, setAt });
   await putSection(1, store, repository, 'sentry', { organization: 'acme', region: 'us', projectSlug: 'web', clientSecret: 's', setBy, setAt });
-  env.RETEST_SOURCES = 'acme/two';
-  env.RETEST_TARGET = 'acme/one';
-  env.SENTRY_TARGET = 'acme/two';
-  env.SENTRY_PROJECT_SLUG = 'site';
 
   const [, one = '', two = ''] = (await (await send(env, '/settings?installation=1')).text()).split('<section>');
   assert.deepEqual(badges(one), ['outline Not set', 'success Set by unknown', 'success Set by alice', 'success On, set by alice', 'success Set by alice']);
-  assert.deepEqual(badges(two), ['info From Worker variables', 'outline Not set', 'outline Not set', 'outline Off', 'info From Worker variables']);
+  assert.deepEqual(badges(two), ['outline Not set', 'outline Not set', 'outline Not set', 'outline Off', 'outline Not set']);
 });
 
 test('saving buttons are primary, removing ones destructive and signing out secondary', async () => {
@@ -116,8 +112,6 @@ test('names are escaped wherever they are shown', async () => {
   github.installations = [];
   github.add(1, '<i>"&', [10, '<img src=x>'], [11, '</style><script>', false]);
   await send(env, '/settings/mapping', { form: { function: 'retest', installation: '1', source: '10', target: 'a/b' } });
-  env.RETEST_SOURCES = '<i>"&/<img src=x>';
-  env.RETEST_TARGET = '"><script>';
   const list = await (await send(env, '/settings')).text();
   const installation = await (await send(env, '/settings?installation=1')).text();
   for (const text of [list, installation]) assert.ok(!/<(img|script|i)[ >]/.test(text));

@@ -1,13 +1,5 @@
-import { filingClient } from '../filing/client.ts';
-import { installationToken, type AppCredentials, type Failure } from '../github/app.ts';
+/* What a Notion webhook is checked and read with, for the route in `notion-events.ts`. */
 import { verifySignature } from '../github/webhook.ts';
-import type { Context, Env } from '../index.ts';
-import { MAX_LEGACY_CHECKS } from '../notion/budget.ts';
-import { isKeyPart, normalizeId } from '../notion/ids.ts';
-import { listPage } from '../notion/workspace.ts';
-import { eventTime, specUpdated, type NotionEvent } from '../proposal/index.ts';
-import { Budget } from '../settings/budget.ts';
-import { notionTarget } from '../settings/store.ts';
 
 /** The event types that report a change of a page. */
 export const ACCEPTED = new Set(['page.content_updated', 'page.properties_updated']);
@@ -21,29 +13,14 @@ type Reason =
   | 'notion-signature-invalid'
   | 'notion-body-invalid'
   | 'notion-ignored'
-  | 'app-config-missing'
-  | 'proposal-filed'
-  | 'proposal-failed'
-  | 'notion-dispatch-failed'
-  | 'notion-legacy-superseded'
-  | 'notion-legacy-check-cut'
-  | Failure['reason'];
-
-type Details = {
-  step?: Failure['step'];
-  status?: number | null;
-  decision?: string;
-  issue?: number | null;
-  /** The filing's own explanation: call names, statuses and Issue numbers. */
-  filing?: string;
-};
+  | 'notion-dispatch-failed';
 
 /**
- * Writes one JSON log line. Callers pass only fixed strings, statuses, event ids and filing
- * results: never secrets, tokens, signatures or request bodies.
+ * Writes one JSON log line. Callers pass only fixed strings and event ids: never secrets, tokens,
+ * signatures or request bodies.
  */
-export function log(reason: Reason, event: string | null, details: Details = {}): void {
-  console.log(JSON.stringify({ reason, event, ...details }));
+export function log(reason: Reason, event: string | null): void {
+  console.log(JSON.stringify({ reason, event }));
 }
 
 export const reply = (status: number) => new Response(null, { status });
@@ -137,92 +114,4 @@ export async function signedEvent(request: Request, token: string | undefined): 
     return reply(400);
   }
   return payload as Payload;
-}
-
-/**
- * Whether a saved mapping of the page now files into the operator's repository, so that this route
- * leaves the event to it. A check that cannot be made leaves the route filing as before.
- */
-async function superseded(env: Env, workspaceId: unknown, repository: string, event: NotionEvent): Promise<boolean> {
-  const { INSTALLATIONS, NOTION_WORKSPACES } = env;
-  if (!INSTALLATIONS || !NOTION_WORKSPACES || !isKeyPart(workspaceId)) return false;
-  const budget = new Budget(0, MAX_LEGACY_CHECKS + 1);
-  const pageId = normalizeId(event.pageId);
-  try {
-    const entries = await listPage({ objects: NOTION_WORKSPACES, budget }, workspaceId, pageId, MAX_LEGACY_CHECKS + 1);
-    if (entries.length > MAX_LEGACY_CHECKS) log('notion-legacy-check-cut', event.id);
-    for (const { installationId, repositoryId } of entries.slice(0, MAX_LEGACY_CHECKS)) {
-      const store = { objects: INSTALLATIONS, budget };
-      const target = await notionTarget(installationId, store, repositoryId, workspaceId, pageId);
-      if (target?.fullName.toLowerCase() === repository.toLowerCase()) return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
-}
-
-/** Files the event in `repository`. A failure is logged and the event dropped. */
-async function file(
-  credentials: AppCredentials,
-  repository: string,
-  assignee: string,
-  event: NotionEvent,
-): Promise<void> {
-  const token = await installationToken(credentials, repository);
-  if (!token.ok) return log(token.reason, event.id, { step: token.step, status: token.status });
-  const filed = await specUpdated({ client: filingClient(token.data), repository, assignee, event });
-  log(filed.decision === 'failed' ? 'proposal-failed' : 'proposal-filed', event.id, {
-    decision: filed.decision,
-    issue: filed.number ?? null,
-    filing: filed.reason,
-  });
-}
-
-/**
- * Receives the webhooks of the operator's own Notion connection, filing into the repository of the
- * Worker variables until a saved mapping takes it over. An accepted event is answered before GitHub
- * is called, so Notion does not send it again if filing then fails.
- */
-export async function notion(request: Request, env: Env, ctx: Context): Promise<Response> {
-  const payload = await signedEvent(request, env.NOTION_VERIFICATION_TOKEN);
-  if (payload instanceof Response) return payload;
-  const id = EVENT_ID.test(payload.id) ? payload.id : null;
-  const { NOTION_PAGE_ID, GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, PROPOSAL_REPOSITORY, PROPOSAL_ASSIGNEE } = env;
-  if (!NOTION_PAGE_ID) {
-    log('app-config-missing', id);
-    return reply(200);
-  }
-  const { type, entity } = payload;
-  if (
-    !ACCEPTED.has(type)
-    || entity.type !== 'page'
-    || typeof entity.id !== 'string'
-    || normalizeId(entity.id) !== normalizeId(NOTION_PAGE_ID)
-  ) {
-    log('notion-ignored', id);
-    return reply(200);
-  }
-  const timestamp = eventTime(payload.timestamp);
-  if (!id || !timestamp) {
-    log('notion-body-invalid', id);
-    return reply(400);
-  }
-  if (
-    !GITHUB_APP_ID
-    || !GITHUB_APP_PRIVATE_KEY
-    || !PROPOSAL_ASSIGNEE
-    || !PROPOSAL_REPOSITORY
-    || !/^[\w.-]+\/[\w.-]+$/.test(PROPOSAL_REPOSITORY)
-  ) {
-    log('app-config-missing', id);
-    return reply(200);
-  }
-  const event = { id, pageId: entity.id, blockIds: blockIds(payload, entity.id), timestamp };
-  const run = async () => {
-    if (await superseded(env, payload.workspace_id, PROPOSAL_REPOSITORY, event)) return log('notion-legacy-superseded', id);
-    await file({ GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY }, PROPOSAL_REPOSITORY, PROPOSAL_ASSIGNEE, event);
-  };
-  ctx.waitUntil(run());
-  return reply(200);
 }

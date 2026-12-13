@@ -80,7 +80,7 @@ export type JobInput = {
   workflow?: string;
   /** The list version the setting declares; absent means 1. */
   format?: ListVersion;
-  /** The admin who saved the setting; absent for the Worker variables' setting. */
+  /** The admin who saved the setting; absent in a job handed over before this change. */
   setter?: Setter;
 };
 
