@@ -80,7 +80,10 @@ export type JobInput = {
   workflow?: string;
   /** The list version the setting declares; absent means 1. */
   format?: ListVersion;
-  /** The admin who saved the setting; absent in a job handed over before this change. */
+  /**
+   * The admin who saved the setting; absent only in a job stored by an earlier version of Plus, which
+   * could file without a saved setting.
+   */
   setter?: Setter;
 };
 

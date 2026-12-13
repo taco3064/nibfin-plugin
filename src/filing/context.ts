@@ -97,10 +97,11 @@ export async function readShared(target: Target, titles: readonly string[]): Pro
 
 /**
  * Whether filing may comment on an Issue of `repository`. The filing repository was checked when
- * the run was taken up, and without a setter (a job handed over before this change) any repository
- * the token reaches may be written. Otherwise it must be a repository of the same account, which an
- * installation is bound to, that the token can read and the setter is still admin of: GitHub sends
- * no event for a lost permission. A check that fails counts as no.
+ * the run was taken up. Without a setter, as in a job stored by an earlier version of Plus, which
+ * could file without a saved setting, any repository the token reaches may be written. Otherwise it
+ * must be a repository of the same account, which an installation is bound to, that the token can
+ * read and the setter is still admin of: GitHub sends no event for a lost permission. A check that
+ * fails counts as no.
  */
 export function mayWrite(ctx: FilingContext, repository: string): Promise<boolean> {
   const name = repository.toLowerCase();
