@@ -147,7 +147,8 @@ export interface Target {
   run: Run;
   /**
    * The admin who saved the setting that files this run. When set, comments outside the filing
-   * repository go only where they are still its admin; unset in a job handed over before this change.
+   * repository go only where they are still its admin. It is unset only in a job stored by an
+   * earlier version of Plus, which could file without a saved setting.
    */
   setter?: Setter;
 }
