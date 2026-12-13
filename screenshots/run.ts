@@ -1,6 +1,6 @@
 /*
- * Captures the pages at a phone and a desktop width into .screenshots/, and fails when one is wider
- * than its viewport. The pages come from the Worker's own handler with the fakes of the tests, and
+ * Captures the pages at phone to wide desktop widths, in dark and light, into .screenshots/, and
+ * fails when one is wider than its viewport. The pages come from the Worker's own handler with the fakes of the tests, and
  * the fonts from public/: no server, network or credential is involved.
  * Once: `npx playwright install --only-shell chromium`.
  */
@@ -14,7 +14,8 @@ import { putNotionAuth, putNotionSection, putSection } from '../src/settings/sto
 import { MessagePage } from '../src/ui/pages/message.tsx';
 import { environment, FakeGitHub, MemoryObjects, ORIGIN, send } from '../test/settings/fake.ts';
 
-const WIDTHS = [375, 1280];
+const WIDTHS = [375, 768, 1280, 1920];
+const THEMES = ['dark', 'light'] as const;
 const output = fileURLToPath(new URL('../.screenshots/', import.meta.url));
 
 const setBy = { id: 5, login: 'alice' };
@@ -62,6 +63,7 @@ const PAGES: Record<string, () => Promise<Response>> = {
   'installations': () => send(env, '/settings'),
   'installation': () => send(env, '/settings?installation=1'),
   'sign-in': () => send(env, '/settings', { cookie: '' }),
+  'not-found': () => send(env, '/settings?installation=99'),
   'message': async () => answer(400, createElement(MessagePage, { text: 'The workflow must be a .yml or .yaml file in .github/workflows/.' })),
 };
 
@@ -70,29 +72,37 @@ const browser = await chromium.launch();
 const problems: string[] = [];
 try {
   for (const width of WIDTHS) {
-    const tab = await browser.newPage({ viewport: { width, height: 800 } });
-    await tab.route('**/*', async (route) => {
-      const { pathname, searchParams } = new URL(route.request().url());
-      if (pathname.startsWith('/fonts/')) {
-        return route.fulfill({ body: readFileSync(new URL(`../public${pathname}`, import.meta.url)), contentType: 'font/woff2' });
+    for (const colorScheme of THEMES) {
+      const tab = await browser.newPage({ viewport: { width, height: 800 }, colorScheme });
+      await tab.route('**/*', async (route) => {
+        const { pathname, searchParams } = new URL(route.request().url());
+        const type = pathname.startsWith('/fonts/') ? 'font/woff2' : pathname.startsWith('/assets/') ? 'image/png' : undefined;
+        if (type) return route.fulfill({ body: readFileSync(new URL(`../public${pathname}`, import.meta.url)), contentType: type });
+        const name = searchParams.get('page') ?? '';
+        const response = await PAGES[name]?.();
+        if (!response) return route.fulfill({ status: 404 });
+        return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
+      });
+      const capture = async (name: string, fullPage = true) => {
+        await tab.evaluate('document.fonts.ready');
+        const wide = await tab.evaluate('document.documentElement.scrollWidth') as number;
+        if (wide > width) problems.push(`${name} at ${width}px in ${colorScheme} is ${wide}px wide`);
+        await tab.screenshot({ path: `${output}${name}-${width}-${colorScheme}.png`, fullPage });
+      };
+      for (const name of Object.keys(PAGES)) {
+        await tab.goto(`${ORIGIN}/?page=${name}`);
+        await capture(name);
       }
-      const name = searchParams.get('page') ?? '';
-      const response = await PAGES[name]?.();
-      if (!response) return route.fulfill({ status: 404 });
-      return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
-    });
-    for (const name of Object.keys(PAGES)) {
-      await tab.goto(`${ORIGIN}/?page=${name}`);
-      await tab.evaluate('document.fonts.ready');
-      const wide = await tab.evaluate('document.documentElement.scrollWidth') as number;
-      if (wide > width) problems.push(`${name} at ${width}px is ${wide}px wide`);
-      await tab.screenshot({ path: `${output}${name}-${width}.png`, fullPage: true });
+      await tab.goto(`${ORIGIN}/?page=installation`);
+      await capture('first-screen', false);
+      // The focus outline, which a capture of an untouched page does not show.
+      await tab.locator('summary').first().focus();
+      await capture('focus', false);
+      // Every disclosure opened, which the page itself never does.
+      await tab.evaluate('document.querySelectorAll("details").forEach((item) => { item.open = true; })');
+      await capture('installation-open');
+      await tab.close();
     }
-    // The focus outline, which a capture of an untouched page does not show.
-    await tab.goto(`${ORIGIN}/?page=installation`);
-    await tab.locator('input[name="target"]').first().focus();
-    await tab.screenshot({ path: `${output}focus-${width}.png` });
-    await tab.close();
   }
 } finally {
   await browser.close();

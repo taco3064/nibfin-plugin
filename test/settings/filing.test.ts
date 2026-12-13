@@ -40,7 +40,7 @@ test('an admin saves the workflow, mode and list version, sees them, and deletes
   });
   const shown = await pageText();
   assert.match(shown, /Workflow: \.github\/workflows\/ci\.yml<\/li><li>Mode: write<\/li><li>List version: 2/);
-  assert.match(shown, /Set by alice at 2/);
+  assert.match(shown, /Set by alice on 2\d{3}-\d\d-\d\d \d\d:\d\d UTC/);
   assert.match(shown, /action="\/settings\/filing\/delete"/);
   assert.equal((await remove()).status, 303);
   assert.equal(stored(), undefined);
@@ -57,12 +57,12 @@ test('the form offers version 2 first and links to the format', async () => {
 test('deleting a saved setting leaves the section not set', async () => {
   await save({ format: '1' });
   await remove();
-  assert.match(await pageText(), /Run filing<\/h4><p>Not set\./);
+  assert.match(await pageText(), /Run filing<\/span><span data-slot="badge"[^>]*>Not set</);
 });
 
 test('a setting without a setter is still shown', async () => {
   await putSection(1, objects.store(), { id: 10, fullName: 'Acme/one' }, 'filing', { workflow: 'w' });
-  assert.match(await pageText(), /Mode: off.*\n<li>Set by unknown at unknown/);
+  assert.match(await pageText(), /Mode: off.*Set by unknown on unknown/);
 });
 
 test('a bad workflow path, mode or version stores nothing', async () => {

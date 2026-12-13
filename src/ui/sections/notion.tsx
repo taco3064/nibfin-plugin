@@ -6,38 +6,36 @@ import { Label } from '../components/label.tsx';
 import { NativeSelect } from '../components/native-select.tsx';
 import { Separator } from '../components/separator.tsx';
 import { PostForm } from '../post-form.tsx';
-import { NOT_SET, setBy } from '../section-status.ts';
-import { TITLES } from '../titles.ts';
-import { Section } from './section.tsx';
+import { type Status } from '../section-status.ts';
+import { SetBy } from '../set-by.tsx';
+import { Disclosure } from './disclosure.tsx';
 
 /** The Notion connections of an installation, and those of them the signed-in user made. */
 export type Connections = { all: NotionAuthSummary[]; own: NotionAuthSummary[] };
 
-type Props = { installation: number; repository: RepositorySettings; connections: Connections };
+type Props = { installation: number; repository: RepositorySettings; connections: Connections; status: Status };
 
 /** The page a repository is mapped to, with the form that maps one using the user's own connection. */
-export function NotionSection({ installation, repository: { id, sections }, connections: { all, own } }: Props) {
+export function NotionSection({ installation, repository: { id, sections }, connections: { all, own }, status }: Props) {
   const saved = sections.notion as Saved | undefined;
-  const status = saved ? setBy(saved.setBy?.login) : NOT_SET;
   const workspace = saved && (all.find((auth) => auth.workspaceId === saved.workspaceId)?.workspaceName ?? String(saved.workspaceId));
   return (
-    <Section status={status}>
-      <h4>{TITLES.notion}</h4>
-      {!saved && <p>Not set.</p>}
+    <Disclosure status={status}>
       {saved && (
         <>
-          <p>
+          <p className="text-sm font-medium">
             Page
             {' '}
             <code>{String(saved.pageId)}</code>
-            {` of ${workspace}, set by ${String(saved.setBy?.login)} (saved)`}
+            {` of ${workspace}`}
           </p>
+          <SetBy login={saved.setBy?.login} at={saved.setAt} />
           <PostForm action="/settings/notion/delete" hidden={{ installation, repository: id }} className="flex">
             <Button variant="destructive">Delete page mapping</Button>
           </PostForm>
+          <Separator />
         </>
       )}
-      <Separator />
       {own.length
         ? (
             <PostForm action="/settings/notion" hidden={{ installation, repository: id }} className="grid grid-cols-1 gap-3">
@@ -55,7 +53,7 @@ export function NotionSection({ installation, repository: { id, sections }, conn
               <Button>Save</Button>
             </PostForm>
           )
-        : <p>Connect your Notion to map a page.</p>}
-    </Section>
+        : <p className="text-sm">Connect your Notion to map a page.</p>}
+    </Disclosure>
   );
 }

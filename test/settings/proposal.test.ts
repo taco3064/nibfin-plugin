@@ -28,12 +28,13 @@ const reasons = () => output.mock.calls.map((call) => (JSON.parse(call.arguments
 
 test('an admin turns the sync on, another takes it over, and it is turned off', async () => {
   const off = await pageText();
-  assert.match(off, /<h4>Spec sync \/ Worker Proposal<\/h4><p>Off<\/p>/);
+  assert.match(off, /Worker Proposal<\/span><span data-slot="badge"[^>]*>Off</);
   assert.ok(!off.includes('action="/settings/proposal/delete"'));
   assert.equal((await turnOn()).status, 303);
   assert.deepEqual(stored()?.sections.proposal?.setBy, { id: 5, login: 'alice' });
   const on = await pageText();
-  assert.match(on, /<p>On, set by alice at 2/);
+  assert.match(on, /Worker Proposal<\/span><span data-slot="badge"[^>]*>On</);
+  assert.match(on, /Set by alice on 2\d{3}-\d\d-\d\d \d\d:\d\d UTC/);
   assert.match(on, /action="\/settings\/proposal\/delete"/);
   await turnOn({}, { userId: 6, login: 'bob' });
   assert.deepEqual(stored()?.sections.proposal?.setBy, { id: 6, login: 'bob' });

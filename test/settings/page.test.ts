@@ -37,7 +37,7 @@ test('the page lists the installations the user reaches, with security headers',
   assert.equal(answer.status, 200);
   assert.equal(
     answer.headers.get('Content-Security-Policy'),
-    'default-src \'none\'; form-action \'self\'; style-src \'unsafe-inline\'; font-src \'self\'',
+    'default-src \'none\'; form-action \'self\'; style-src \'unsafe-inline\'; font-src \'self\'; img-src \'self\'',
   );
   assert.equal(answer.headers.get('X-Frame-Options'), 'DENY');
   const text = await answer.text();
@@ -56,19 +56,20 @@ test('an installation page reads its admin repositories with one object call', a
   assert.equal(answer.status, 200);
   assert.deepEqual(objects.sent, [{ id: 1, command: 'get-repositories' }, { id: 1, command: 'list-notion-auths' }]);
   assert.match(text, /Mode: &lt;b&gt;<\/li>/);
-  assert.match(text, /Verification notice \/ retest: beta\/one, set by alice/);
+  assert.match(text, /Target: beta\/one<\/p><p [^>]*>Set by alice on \d{4}-\d\d-\d\d \d\d:\d\d UTC</);
   assert.match(text, /Not set/);
-  assert.match(text, /Without admin permission<\/h3><ul><li>Acme\/readonly<\/li>/);
+  assert.match(text, /Without admin permission<\/h2><ul [^>]*><li>Acme\/readonly<\/li>/);
   assert.ok(!text.includes('hidden-value'));
 });
 
 test('each admin repository shows where its notice goes, with a form to map it', async () => {
   await save();
   const text = await (await send(env, '/settings?installation=1')).text();
-  const [one = '', two = ''] = text.split('<section>').slice(1);
-  assert.match(one, /beta\/one, set by alice/);
-  assert.ok(!one.includes('<h4>Mappings</h4>'));
-  assert.match(two, /retest<\/h4><p>Not set\./);
+  const [one = '', two = ''] = text.split('id="repository-').slice(1);
+  assert.match(one, /Target: beta\/one<\/p><p [^>]*>Set by alice on /);
+  assert.ok(!one.includes('<h3>Mappings</h3>'));
+  assert.match(two, /retest<\/span><span data-slot="badge"[^>]*>Not set</);
+  assert.ok(!two.includes('Target:'));
   for (const [block, id] of [[one, 10], [two, 11]] as const) {
     assert.ok(block.includes('name="function" value="retest"'));
     assert.ok(block.includes(`name="source" value="${id}"`));
@@ -81,14 +82,14 @@ test('each admin repository shows where its notice goes, with a form to map it',
 test('mappings of the other functions are listed apart from retest', async () => {
   await save({ function: 'sentry' });
   const text = await (await send(env, '/settings?installation=1')).text();
-  assert.match(text, /<h4>Mappings<\/h4><ul><li>Error filing \/ Sentry: beta\/one/);
+  assert.match(text, /<h3>Mappings<\/h3><ul [^>]*><li><div [^>]*><p [^>]*>Error filing \/ Sentry: beta\/one</);
 });
 
 test('a user without admin sees names only, and nothing is read', async () => {
   github.add(4, 'delta', [40, 'one', false]);
   const text = await (await send(env, '/settings?installation=4')).text();
   assert.match(text, /delta\/one/);
-  assert.ok(!text.includes('<section>'));
+  assert.ok(!text.includes('<details'));
   assert.equal(objects.sent.length, 0);
 });
 

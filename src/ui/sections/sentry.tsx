@@ -7,9 +7,9 @@ import { Label } from '../components/label.tsx';
 import { NativeSelect } from '../components/native-select.tsx';
 import { Separator } from '../components/separator.tsx';
 import { PostForm } from '../post-form.tsx';
-import { NOT_SET, setBy } from '../section-status.ts';
-import { TITLES } from '../titles.ts';
-import { Section } from './section.tsx';
+import { type Status } from '../section-status.ts';
+import { SetBy } from '../set-by.tsx';
+import { Disclosure } from './disclosure.tsx';
 
 type Target = { installation: number; repository: number };
 
@@ -21,15 +21,15 @@ function ConnectionDetails({ connection, installation, repository }: Target & { 
     : 'not set';
   return (
     <>
-      <ul>
+      <ul className="text-sm">
         <li>Organization: {organization}</li>
         <li>Region: {region}</li>
         <li>Project: {projectSlug}</li>
         <li>Client secret: set</li>
         <li>API token: {apiToken ? 'set' : 'not set'}</li>
         <li>Verification: {checked}</li>
-        <li>Set by {connection.setBy.login} at {connection.setAt}</li>
       </ul>
+      <SetBy login={connection.setBy.login} at={connection.setAt} />
       <PostForm action="/settings/sentry/delete" hidden={{ installation, repository }} className="flex">
         <Button variant="destructive">Disconnect Sentry</Button>
       </PostForm>
@@ -88,24 +88,21 @@ function ConnectionForm({ installation, repository }: Target): ReactNode {
   );
 }
 
-type Props = { installation: number; repository: number; origin: string; section: RepositorySettings['sections']['sentry'] };
+type Props = { installation: number; repository: number; origin: string; section: RepositorySettings['sections']['sentry']; status: Status };
 
 /** A repository's Sentry connection, with the webhook URL to enter in Sentry and the form that saves it. */
-export function SentrySection({ installation, repository, origin, section }: Props) {
+export function SentrySection({ installation, repository, origin, section, status }: Props) {
   const stored = section as SentryConnection | undefined;
-  const status = stored ? setBy(stored.setBy.login) : NOT_SET;
   return (
-    <Section status={status}>
-      <h4>{TITLES.sentry}</h4>
-      {!stored && <p>Not set.</p>}
+    <Disclosure status={status}>
       {stored && <ConnectionDetails connection={stored} installation={installation} repository={repository} />}
-      <p>
+      <p className="text-sm">
         Webhook URL to enter in Sentry:
         {' '}
         <code>{`${origin}/sentry?installation=${installation}&repository=${repository}`}</code>
       </p>
       <Separator />
       <ConnectionForm installation={installation} repository={repository} />
-    </Section>
+    </Disclosure>
   );
 }

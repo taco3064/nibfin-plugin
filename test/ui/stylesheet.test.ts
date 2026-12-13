@@ -26,3 +26,19 @@ test('the font families are the ones the theme names', () => {
   const named = [...readFileSync(file('src/styles/bindings.css'), 'utf8').matchAll(/--nf-font-\w+: '([^']*)'/g)].map(([, family]) => family);
   assert.deepEqual([...new Set(declared)].sort(), named.sort());
 });
+
+test('a light preference gets the light token set, with no attribute or script', () => {
+  const tokens = readFileSync(file('src/styles/tokens.css'), 'utf8');
+  const properties = (css: string) => [...css.matchAll(/(--nf-[\w-]+):\s*([^;}]+)/g)].map(([, name, value]) => `${name}:${value}`);
+  const light = properties(/:root\[data-theme='light'\]\s*\{([^}]*)\}/.exec(tokens)?.[1] ?? '');
+  const rule = /@media \(prefers-color-scheme:light\)\{:root\{([^}]*)\}\}/.exec(stylesheet)?.[1] ?? '';
+  assert.ok(light.length > 0);
+  assert.deepEqual(properties(rule), light);
+  assert.match(rule, /;color-scheme:light$/);
+});
+
+// Tailwind ties its `dark:` variant to an attribute the pages do not set, so such a utility would
+// never apply.
+test('no page uses a dark: utility', () => {
+  assert.doesNotMatch(stylesheet, /data-theme=["']?dark/);
+});

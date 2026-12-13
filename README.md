@@ -238,7 +238,7 @@ Requires Node 24 or later. Install the locked dependencies with `npm ci`.
 | `npm run typecheck` | Type-checks the sources and tests. |
 | `npm run lint` | Checks code and formatting with ESLint. |
 | `npm test` | Runs the tests with Node's test runner and requires full coverage of the source files they load. |
-| `npm run screenshots` | Captures the pages at 375 and 1280 px into `.screenshots/` and fails when one is wider than the screen. First run `npx playwright install --only-shell chromium`. |
+| `npm run screenshots` | Captures the pages at 375, 768, 1280 and 1920 px, in dark and light, into `.screenshots/` and fails when one is wider than the screen. First run `npx playwright install --only-shell chromium`. |
 
 Node cannot load `.tsx` files by itself, so a single test is run with the loader:
 
@@ -248,7 +248,7 @@ node --import ./test/tsx.ts --test test/settings/page.test.ts
 
 ## The pages
 
-The sign-in and settings pages are React components in `src/ui/`, rendered to static HTML on the Worker; they send no script. Their Tailwind stylesheet is compiled at build time and inlined. `src/ui/stylesheet.ts` is generated but committed: after changing a component's classes or a file in `src/styles/`, run `npm run build:css` and commit the result (a test compares it). The fonts in `public/fonts/` are served as static assets, and everything in `public/` is readable without sign-in.
+The sign-in and settings pages are React components in `src/ui/`, rendered to static HTML on the Worker; they send no script. Their Tailwind stylesheet is compiled at build time and inlined. `src/ui/stylesheet.ts` is generated but committed: after changing a component's classes or a file in `src/styles/`, run `npm run build:css` and commit the result (a test compares it). The fonts in `public/fonts/` and the brand images in `public/assets/` are served as static assets, and everything in `public/` is readable without sign-in. Colors follow the system's light or dark preference: `scripts/stylesheet.ts` applies the light values of `tokens.css` under `prefers-color-scheme`, so the pages use no Tailwind `dark:` utility.
 
 The theme is that of Nibfin's Dashboard, copied from [gh-nibfin](https://github.com/taco3064/gh-nibfin) at commit `04b2362bb3fc2a395eab15eed39ce2be3ded985d`. To refresh it:
 
@@ -256,6 +256,8 @@ The theme is that of Nibfin's Dashboard, copied from [gh-nibfin](https://github.
 2. Carry changes of `dashboard/src/styles/theme.css` and of the components in `dashboard/src/components/ui/` into `src/styles/theme.css` and `src/ui/components/`.
 3. When the Dashboard moves to another Fontsource version, replace the files in `public/fonts/`, their version in the file names, and the rules in `src/styles/fonts.css`.
 4. Run `npm run build:css`, `npm test` and `npm run screenshots`.
+
+The logo and icons are copied from the same repository; `src/ui/assets.ts` names their sources and commit.
 
 ## Deployment
 

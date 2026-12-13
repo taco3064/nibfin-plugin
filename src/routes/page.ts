@@ -14,7 +14,7 @@ export function page(status: number, body: ReactNode, headers: [string, string][
     status,
     headers: [
       ['Content-Type', 'text/html; charset=utf-8'],
-      ['Content-Security-Policy', 'default-src \'none\'; form-action \'self\'; style-src \'unsafe-inline\'; font-src \'self\''],
+      ['Content-Security-Policy', 'default-src \'none\'; form-action \'self\'; style-src \'unsafe-inline\'; font-src \'self\'; img-src \'self\''],
       ['X-Frame-Options', 'DENY'],
       ['Cache-Control', 'no-store'],
       ...headers,
