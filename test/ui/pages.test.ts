@@ -9,7 +9,7 @@ import { MessagePage } from '../../src/ui/pages/message.tsx';
 import { stylesheet } from '../../src/ui/stylesheet.ts';
 import { environment, FakeGitHub, MemoryObjects, send } from '../settings/fake.ts';
 
-const CSP = 'default-src \'none\'; form-action \'self\'; style-src \'unsafe-inline\'; font-src \'self\'';
+const CSP = 'default-src \'none\'; form-action \'self\'; style-src \'unsafe-inline\'; font-src \'self\'; img-src \'self\'';
 
 let github: FakeGitHub;
 let objects: MemoryObjects;
@@ -50,14 +50,14 @@ test('every kind of answer carries the inlined stylesheet, no script and the clo
   for (const answer of answers) {
     assert.equal(answer.headers.get('Content-Security-Policy'), CSP);
     const text = await answer.text();
-    assert.ok(text.startsWith('<!doctype html><html lang="en" data-theme="dark">'));
+    assert.ok(text.startsWith('<!doctype html><html lang="en"><head>'));
     assert.ok(text.includes(`<style>${stylesheet}</style>`));
     assert.ok(text.includes('<meta name="viewport" content="width=device-width, initial-scale=1"/>'));
     assert.ok(!text.includes('<script'));
   }
 });
 
-test('each section says who set it, or that nothing does', async () => {
+test('each disclosure says whether its function is set, and who set it when', async () => {
   const store = objects.store();
   const repository = { id: 10, fullName: 'Acme/one' };
   await putSection(1, store, repository, 'filing', { workflow: '.github/workflows/ci.yml', format: 2 });
@@ -66,18 +66,27 @@ test('each section says who set it, or that nothing does', async () => {
   await putNotionSection(1, store, repository, { workspaceId: 'ws', botId: 'bot', pageId: 'p', setBy, setAt });
   await putSection(1, store, repository, 'sentry', { organization: 'acme', region: 'us', projectSlug: 'web', clientSecret: 's', setBy, setAt });
 
-  const [, one = '', two = ''] = (await (await send(env, '/settings?installation=1')).text()).split('<section>');
-  assert.deepEqual(badges(one), ['outline Not set', 'success Set by unknown', 'success Set by alice', 'success On, set by alice', 'success Set by alice']);
+  const text = await (await send(env, '/settings?installation=1')).text();
+  const [, one = '', two = ''] = text.split('id="repository-');
+  assert.deepEqual(badges(one), ['outline Not set', 'success Set', 'success Set', 'success On', 'success Set']);
   assert.deepEqual(badges(two), ['outline Not set', 'outline Not set', 'outline Not set', 'outline Off', 'outline Not set']);
+  assert.ok(one.includes('>Set by unknown on unknown</p>'));
+  assert.equal(one.split('>Set by alice on 2026-12-10 00:00 UTC</p>').length, 4);
+  assert.ok(!text.includes(setAt));
 });
 
-test('saving buttons are primary, removing ones destructive and signing out secondary', async () => {
+test('saving buttons are filled, removing ones and signing out only outlined', async () => {
   const store = objects.store();
   await putSection(1, store, { id: 10, fullName: 'Acme/one' }, 'proposal', { setBy, setAt });
-  const variant = (text: string, label: string) => new RegExp(`<button data-slot="button" class="[^"]*\\b${label}\\b[^"]*">`).test(text);
+  const classes = (text: string, label: string) =>
+    new RegExp(`<button data-slot="button" class="([^"]*)">${label}</button>`).exec(text)?.[1] ?? '';
   const installation = await (await send(env, '/settings?installation=1')).text();
-  assert.ok(variant(installation, 'bg-primary') && variant(installation, 'bg-destructive'));
-  assert.ok(variant(await (await send(env, '/settings')).text(), 'bg-secondary'));
+  assert.match(classes(installation, 'Turn on'), /\bbg-primary\b/);
+  assert.match(classes(installation, 'Turn off'), /\bbg-card text-danger\b/);
+  for (const text of [installation, await (await send(env, '/settings')).text()]) {
+    assert.doesNotMatch(text.replace(/<style>.*<\/style>/s, ''), /\bbg-(destructive|danger)\b/);
+  }
+  assert.match(await (await send(env, '/settings')).text(), /<button data-slot="button" class="[^"]*\bbg-card text-foreground\b/);
 });
 
 test('every form posts the fields its route reads', async () => {
@@ -114,6 +123,7 @@ test('names are escaped wherever they are shown', async () => {
   await send(env, '/settings/mapping', { form: { function: 'retest', installation: '1', source: '10', target: 'a/b' } });
   const list = await (await send(env, '/settings')).text();
   const installation = await (await send(env, '/settings?installation=1')).text();
-  for (const text of [list, installation]) assert.ok(!/<(img|script|i)[ >]/.test(text));
+  // The one image of a page is the header's logo, whose source is fixed.
+  for (const text of [list, installation]) assert.ok(!/<(img|script|i)[ >]/.test(text.replace(/<img src="\/assets\/[^>]*>/, '')));
   assert.ok(installation.includes('&lt;img src=x&gt;') && installation.includes('&lt;/style&gt;&lt;script&gt;'));
 });

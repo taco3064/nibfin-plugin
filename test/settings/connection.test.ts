@@ -68,7 +68,7 @@ test('an admin connects Sentry and sees the webhook URL, never the secret or the
   assert.match(text, /Organization: acme<\/li><li>Region: de<\/li><li>Project: web/);
   assert.match(text, /Client secret: set<\/li><li>API token: set/);
   assert.match(text, /workflow deploy\.yml, source directory apps\/web\/src, site base docs/);
-  assert.match(text, /Set by alice at /);
+  assert.match(text, /Set by alice on 2\d{3}-\d\d-\d\d \d\d:\d\d UTC/);
   assert.match(text, /Disconnect Sentry/);
   const logged = output.mock.calls.map((call) => String(call.arguments[0])).join('\n');
   for (const secret of [SECRET, TOKEN]) assert.ok(!text.includes(secret) && !logged.includes(secret));

@@ -9,8 +9,9 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         default: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90',
-        destructive: 'border-transparent bg-destructive text-destructive-foreground hover:bg-destructive/90',
-        secondary: 'border-border bg-secondary text-secondary-foreground hover:bg-muted',
+        // Removal: an outline with only the label and icon in the danger color.
+        destructive: 'border-border bg-card text-danger hover:bg-muted',
+        outline: 'border-border bg-card text-foreground hover:bg-muted',
       },
     },
     defaultVariants: { variant: 'default' },

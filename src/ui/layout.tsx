@@ -1,11 +1,17 @@
 import { type ReactNode } from 'react';
+import { LOGO } from './assets.ts';
 
-/** The centred column every page is laid out in. */
+/** The header and the centred column every page is laid out in. */
 export function Layout({ children }: { children: ReactNode }) {
   return (
-    <main className="mx-auto grid w-full max-w-3xl grid-cols-1 gap-6 px-4 py-8 sm:px-6">
-      <p className="font-heading text-sm font-semibold tracking-wide text-muted-foreground">Nibfin Plus</p>
-      {children}
-    </main>
+    <>
+      <header className="border-b border-border-subtle bg-card">
+        <div className="mx-auto flex w-full max-w-5xl items-center gap-3 px-4 py-3 sm:px-6">
+          <img src={LOGO} alt="Nibfin" width={287} height={96} className="nf-brand-image h-8 w-auto" />
+          <span className="font-heading text-lg font-semibold">Plus</span>
+        </div>
+      </header>
+      <main className="mx-auto grid w-full max-w-5xl grid-cols-1 gap-6 px-4 py-6 sm:px-6">{children}</main>
+    </>
   );
 }

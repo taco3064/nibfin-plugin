@@ -1,39 +1,11 @@
 import { type RepositorySettings } from '../../settings/index.ts';
-import { Button, buttonVariants } from '../components/button.tsx';
 import { Card } from '../components/card.tsx';
 import { CutShort } from '../cut-short.tsx';
 import { Layout } from '../layout.tsx';
-import { PostForm } from '../post-form.tsx';
 import { type Connections } from '../sections/notion.tsx';
+import { NotionConnections } from './notion-connections.tsx';
+import { Overview } from './overview.tsx';
 import { RepositoryCard } from './repository-card.tsx';
-
-/** The installation's Notion connections; only their owner gets a button to revoke one. */
-function ConnectionList({ installation, connections: { all, own } }: { installation: number; connections: Connections }) {
-  return (
-    <Card>
-      <h3>Notion connections</h3>
-      <ul>
-        {all.map((auth) => (
-          <li key={`${auth.workspaceId}:${auth.botId}`}>
-            {auth.workspaceName}, connected by {auth.authorizedBy.login}
-            {own.includes(auth) && (
-              <PostForm
-                action="/settings/notion/revoke"
-                hidden={{ installation, workspace: auth.workspaceId, bot: auth.botId }}
-                className="mt-2 flex"
-              >
-                <Button variant="destructive">Revoke</Button>
-              </PostForm>
-            )}
-          </li>
-        ))}
-      </ul>
-      <p className="flex">
-        <a href={`/notion/connect?installation=${installation}`} className={buttonVariants()}>Connect Notion</a>
-      </p>
-    </Card>
-  );
-}
 
 type Props = {
   installation: { id: number; login: string };
@@ -47,21 +19,30 @@ type Props = {
 };
 
 export function InstallationPage({ installation, truncated, origin, repositories, connections, others }: Props) {
+  const count = `${repositories.length} ${repositories.length === 1 ? 'repository' : 'repositories'} you administer`;
   return (
     <Layout>
-      <h1>{installation.login}</h1>
-      <p>
-        <a href="/settings">All installations</a>
-      </p>
+      <div className="grid grid-cols-1 gap-1">
+        <h1>{installation.login}</h1>
+        <p className="flex flex-wrap gap-x-4 text-sm">
+          <span className="text-muted-foreground">{count}</span>
+          <a href="/settings">All installations</a>
+        </p>
+      </div>
       {truncated && <CutShort />}
-      {repositories.length > 0 && <ConnectionList installation={installation.id} connections={connections} />}
+      {repositories.length > 0 && (
+        <>
+          <Overview repositories={repositories} />
+          <NotionConnections installation={installation} connections={connections} />
+        </>
+      )}
       {repositories.map((repository) => (
         <RepositoryCard key={repository.id} repository={repository} installation={installation.id} origin={origin} connections={connections} />
       ))}
       {others.length > 0 && (
         <Card>
-          <h3>Without admin permission</h3>
-          <ul>
+          <h2>Without admin permission</h2>
+          <ul className="text-sm">
             {others.map((item) => <li key={item.fullName}>{item.fullName}</li>)}
           </ul>
         </Card>

@@ -5,9 +5,9 @@ import { Label } from '../components/label.tsx';
 import { NativeSelect } from '../components/native-select.tsx';
 import { Separator } from '../components/separator.tsx';
 import { PostForm } from '../post-form.tsx';
-import { NOT_SET, setBy } from '../section-status.ts';
-import { TITLES } from '../titles.ts';
-import { Section } from './section.tsx';
+import { type Status } from '../section-status.ts';
+import { SetBy } from '../set-by.tsx';
+import { Disclosure } from './disclosure.tsx';
 
 const FORMAT_README = 'https://github.com/taco3064/nibfin-plugin#filing-a-workflows-failures';
 
@@ -15,28 +15,24 @@ const FORMAT_README = 'https://github.com/taco3064/nibfin-plugin#filing-a-workfl
 type Filing = { workflow: string; mode?: string; format: number; setBy?: { login: string }; setAt?: string };
 
 /** What files a repository's workflow failures, with the form that saves the setting. */
-export function FilingSection({ installation, repository: { id, sections } }: { installation: number; repository: RepositorySettings }) {
+export function FilingSection({ installation, repository: { id, sections }, status }: { installation: number; repository: RepositorySettings; status: Status }) {
   const value = sections.filing as Filing | undefined;
-  const status = value ? setBy(value.setBy?.login) : NOT_SET;
   return (
-    <Section status={status}>
-      <h4>{TITLES.filing}</h4>
-      {!value && <p>Not set.</p>}
+    <Disclosure status={status}>
       {value && (
         <>
-          <ul>
+          <ul className="text-sm">
             <li>Workflow: {value.workflow}</li>
             <li>Mode: {value.mode ?? 'off'}</li>
             <li>List version: {value.format}</li>
-            {'\n'}
-            <li>Set by {value.setBy?.login ?? 'unknown'} at {value.setAt ?? 'unknown'}</li>
           </ul>
+          <SetBy login={value.setBy?.login} at={value.setAt} />
           <PostForm action="/settings/filing/delete" hidden={{ installation, repository: id }} className="flex">
             <Button variant="destructive">Delete filing setting</Button>
           </PostForm>
+          <Separator />
         </>
       )}
-      <Separator />
       <PostForm action="/settings/filing" hidden={{ installation, repository: id }} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Label className="sm:col-span-2">
           Workflow file
@@ -66,6 +62,6 @@ export function FilingSection({ installation, repository: { id, sections } }: { 
         <a href={FORMAT_README}>public list format</a>
         . The list version decides only what is filed for a run without a usable list, since each file carries its own version. A new request is assigned to the person its entry names, else to the admin who saves this.
       </p>
-    </Section>
+    </Disclosure>
   );
 }

@@ -4,10 +4,10 @@ import { Layout } from '../layout.tsx';
 export function MessagePage({ text }: { text: string }) {
   return (
     <Layout>
-      <Card>
+      <Card className="mx-auto mt-4 w-full max-w-md">
         <p>{text}</p>
-        <p>
-          <a href="/settings">Settings</a>
+        <p className="text-sm">
+          <a href="/settings">Back to settings</a>
         </p>
       </Card>
     </Layout>

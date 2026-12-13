@@ -1,7 +1,19 @@
-/* What a section's status badge says: who saved the setting, or that none is saved. */
+/*
+ * Whether each function of a repository has a setting. The overview and the disclosures both read
+ * it, so that they cannot disagree.
+ */
+import type { RepositorySettings } from '../settings/index.ts';
+import { FUNCTIONS, type FunctionName } from '../settings/store.ts';
 import type { BadgeVariant } from './components/badge.tsx';
 
-export type Status = { text: string; variant: BadgeVariant };
+export type Status = { name: FunctionName; text: string; variant: BadgeVariant };
 
-export const setBy = (login: string | undefined): Status => ({ text: `Set by ${login ?? 'unknown'}`, variant: 'success' });
-export const NOT_SET: Status = { text: 'Not set', variant: 'outline' };
+/** The statuses of the five functions, in the order the page shows them. */
+export function functionStatuses({ sections, mappings }: RepositorySettings): Status[] {
+  return FUNCTIONS.map((name) => {
+    // Retest is saved as a mapping, the other functions as a section of the repository.
+    const saved = name === 'retest' ? mappings.some((mapping) => mapping.function === name) : Boolean(sections[name]);
+    const [on, off] = name === 'proposal' ? ['On', 'Off'] : ['Set', 'Not set'];
+    return saved ? { name, text: on, variant: 'success' } : { name, text: off, variant: 'outline' };
+  });
+}

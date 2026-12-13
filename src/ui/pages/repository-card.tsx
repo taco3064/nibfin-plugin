@@ -1,37 +1,44 @@
 import { type RepositorySettings } from '../../settings/index.ts';
 import { Card } from '../components/card.tsx';
+import { functionStatuses, type Status } from '../section-status.ts';
 import { FilingSection } from '../sections/filing.tsx';
 import { MappingRow } from '../sections/mapping-row.tsx';
 import { type Connections, NotionSection } from '../sections/notion.tsx';
 import { ProposalSection } from '../sections/proposal.tsx';
 import { RetestSection } from '../sections/retest.tsx';
-import { Section } from '../sections/section.tsx';
 import { SentrySection } from '../sections/sentry.tsx';
+import { TITLES } from '../titles.ts';
 
 type Props = { repository: RepositorySettings; installation: number; origin: string; connections: Connections };
 
-/** An administered repository, with a sub-card for each function. */
+/** An administered repository, with a disclosure for each function. */
 export function RepositoryCard({ repository, installation, origin, connections }: Props) {
   const { id, fullName, sections, mappings } = repository;
   const others = mappings.filter((mapping) => mapping.function !== 'retest');
+  // One status for each function, in the order of the functions.
+  const [retest, filing, notion, proposal, sentry] = functionStatuses(repository) as [Status, Status, Status, Status, Status];
   return (
-    <Card className="[&>section]:grid [&>section]:min-w-0 [&>section]:grid-cols-1 [&>section]:gap-4">
-      <section>
-        <h3>{fullName}</h3>
-        <RetestSection installation={installation} repository={repository} />
-        <FilingSection installation={installation} repository={repository} />
-        <NotionSection installation={installation} repository={repository} connections={connections} />
-        <ProposalSection installation={installation} repository={repository} />
-        <SentrySection installation={installation} repository={id} origin={origin} section={sections.sentry} />
-        {others.length > 0 && (
-          <Section>
-            <h4>Mappings</h4>
-            <ul>
-              {others.map((mapping) => <MappingRow key={mapping.function} mapping={mapping} />)}
-            </ul>
-          </Section>
-        )}
-      </section>
+    <Card id={`repository-${id}`} className="gap-2">
+      <h2>{fullName}</h2>
+      <div className="min-w-0">
+        <RetestSection installation={installation} repository={repository} status={retest} />
+        <FilingSection installation={installation} repository={repository} status={filing} />
+        <NotionSection installation={installation} repository={repository} connections={connections} status={notion} />
+        <ProposalSection installation={installation} repository={repository} status={proposal} />
+        <SentrySection installation={installation} repository={id} origin={origin} section={sections.sentry} status={sentry} />
+      </div>
+      {others.length > 0 && (
+        <div className="grid min-w-0 grid-cols-1 gap-3 border-t border-border-subtle pt-4">
+          <h3>Mappings</h3>
+          <ul className="gap-4">
+            {others.map((mapping) => (
+              <li key={mapping.function}>
+                <MappingRow label={TITLES[mapping.function]} mapping={mapping} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </Card>
   );
 }

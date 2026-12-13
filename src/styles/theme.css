@@ -36,10 +36,10 @@
   h1 {
     @apply text-2xl font-semibold;
   }
-  h3 {
-    @apply text-xl font-semibold;
+  h2 {
+    @apply text-lg font-semibold;
   }
-  h4 {
+  h3 {
     @apply text-base font-semibold;
   }
   a {
@@ -54,5 +54,14 @@
     @apply rounded-sm px-1 py-0.5 text-sm;
     background: var(--nf-code-bg);
     color: var(--nf-code);
+  }
+}
+
+/* The brand wordmark is near-white with dark edges, drawn for a dark background. Under a light
+   preference, invert it so the letters turn dark; hue-rotate keeps the tinted parts near their own
+   hue. The light colors themselves are added from tokens.css by scripts/stylesheet.ts. */
+@media (prefers-color-scheme: light) {
+  .nf-brand-image {
+    filter: invert(1) hue-rotate(180deg);
   }
 }

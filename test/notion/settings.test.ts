@@ -54,7 +54,7 @@ test('connecting goes to Notion and stores the connection under the user and ins
   noSecrets(world.lines());
   const text = await page();
   noSecrets(text);
-  assert.match(text, /Team &lt;wiki&gt;, connected by alice/);
+  assert.match(text, /Team &lt;wiki&gt;<\/span><span [^>]*>, connected by alice</);
 });
 
 test('connecting needs configuration, a session and admin of a repository', async () => {
@@ -109,9 +109,9 @@ test('an admin maps a page with their own connection, and the page shows it', as
 
   const text = await page();
   noSecrets(text);
-  assert.match(text, new RegExp(`<code>${PAGE}</code> of Team, set by alice \\(saved\\)`));
+  assert.match(text, new RegExp(`<code>${PAGE}</code> of Team</p><p [^>]*>Set by alice on 2\\d{3}-`));
   assert.equal(text.split('action="/settings/notion/revoke"').length, 2);
-  assert.ok(!text.includes('<option value="notion">') && text.includes('Bobs, connected by bob'));
+  assert.ok(!text.includes('<option value="notion">') && /Bobs<\/span><span [^>]*>, connected by bob</.test(text));
   assert.ok(!text.includes('>Bobs</option>') && text.includes('>Team</option>'));
   assert.match(text, /Connect your Notion|Connect Notion/);
 
@@ -124,10 +124,10 @@ test('an admin maps a page with their own connection, and the page shows it', as
 
 test('the page shows that nothing is mapped, and a mapping whose connection is gone by its workspace id', async () => {
   const bare = await page();
-  assert.match(bare, /Spec sync[^<]*<\/h4><p>Not set\./);
+  assert.match(bare, /Spec sync \/ Notion<\/span><span data-slot="badge"[^>]*>Not set</);
   assert.match(bare, /Connect your Notion to map a page\./);
   world.objects.storage(1).data.set('repo:10', { fullName: 'Acme/one', sections: { notion: { pageId: PAGE, workspaceId: WS, setBy: { login: 'bob' } } } });
-  assert.match(await page(), new RegExp(`of ${WS}, set by bob`));
+  assert.match(await page(), new RegExp(`of ${WS}</p><p [^>]*>Set by bob on unknown`));
   world.objects.failing.add('1 list-notion-auths');
   assert.equal((await send(world.env, '/settings?installation=1')).status, 500);
 });
