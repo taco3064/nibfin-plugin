@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { Budget } from '../../src/settings/budget.ts';
-import { legacySections, repositorySettings } from '../../src/settings/index.ts';
+import { repositorySettings } from '../../src/settings/index.ts';
 import {
   deleteMapping,
   drop,
@@ -24,37 +24,11 @@ test('what one installation saves is not returned for another', async () => {
   await putMapping(1, objects.store(), mapping([1, 10, 'a/one'], [1, 11, 'a/two']));
 
   const own = await repositorySettings(environment(objects), 1, [{ id: 10, fullName: 'a/one' }]);
-  assert.deepEqual(own[0]?.sections.retest, { value: { target: 'a/e2e' }, source: 'stored' });
-  assert.deepEqual(own[0]?.sections.sentry, { value: { projectSlug: 'web' }, source: 'stored' });
+  assert.deepEqual(own[0]?.sections, { retest: { target: 'a/e2e' }, sentry: { projectSlug: 'web' } });
   assert.equal(own[0]?.mappings.length, 1);
 
   const other = await repositorySettings(environment(objects), 2, [{ id: 10, fullName: 'a/one' }]);
   assert.deepEqual(other, [{ id: 10, fullName: 'a/one', sections: {}, mappings: [] }]);
-});
-
-test('the variables are the operator\'s settings until a stored section replaces them', async () => {
-  const objects = new MemoryObjects();
-  const env = environment(objects, {
-    RETEST_SOURCES: 'o/core, O/Web',
-    RETEST_TARGET: 'o/e2e',
-    FILING_REPOSITORY: 'o/e2e',
-    PLUS_FILING: 'write',
-    PROPOSAL_REPOSITORY: 'o/e2e',
-    NOTION_PAGE_ID: 'page',
-    PROPOSAL_ASSIGNEE: 'o',
-    SENTRY_TARGET: 'o/web',
-    SENTRY_PROJECT_SLUG: 'site',
-  });
-  assert.deepEqual(legacySections(env, 'o/web'), { retest: { target: 'o/e2e' }, sentry: { projectSlug: 'site' } });
-  assert.deepEqual(legacySections(env, 'O/E2E'), { filing: { workflow: '.github/workflows/e2e.yml', mode: 'write', format: 1 }, notion: { pageId: 'page', assignee: 'o' } });
-  assert.deepEqual(legacySections(env, 'x/web'), {});
-  assert.deepEqual(legacySections(environment(objects, { RETEST_TARGET: 'o/e2e' }), 'o/core'), {});
-  assert.deepEqual(legacySections(environment(objects, { RETEST_SOURCES: 'o/core' }), 'o/core'), {});
-
-  await putSection(1, objects.store(), { id: 10, fullName: 'o/e2e' }, 'filing', { mode: 'log' });
-  const [found] = await repositorySettings(env, 1, [{ id: 10, fullName: 'o/e2e' }]);
-  assert.deepEqual(found?.sections.filing, { value: { mode: 'log' }, source: 'stored' });
-  assert.equal(found?.sections.notion?.source, 'variables');
 });
 
 test('settings need the binding, an object call left and an object that answers', async () => {

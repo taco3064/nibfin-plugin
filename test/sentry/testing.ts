@@ -21,3 +21,12 @@ export function webhookIssue(overrides: Record<string, unknown> = {}): Record<st
     ...overrides,
   };
 }
+
+/** What a connection says about checking errors against its deployed website. */
+export const VERIFICATION = {
+  organization: 'na-43k',
+  region: 'de',
+  workflow: 'deploy.yml',
+  sourceDir: 'dashboard/src',
+  siteBase: 'gh-nibfin',
+} as const;

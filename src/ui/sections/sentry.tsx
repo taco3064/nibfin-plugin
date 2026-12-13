@@ -7,7 +7,7 @@ import { Label } from '../components/label.tsx';
 import { NativeSelect } from '../components/native-select.tsx';
 import { Separator } from '../components/separator.tsx';
 import { PostForm } from '../post-form.tsx';
-import { FROM_VARIABLES, NOT_SET, setBy } from '../section-status.ts';
+import { NOT_SET, setBy } from '../section-status.ts';
 import { TITLES } from '../titles.ts';
 import { Section } from './section.tsx';
 
@@ -92,20 +92,13 @@ type Props = { installation: number; repository: number; origin: string; section
 
 /** A repository's Sentry connection, with the webhook URL to enter in Sentry and the form that saves it. */
 export function SentrySection({ installation, repository, origin, section }: Props) {
-  const stored = section?.source === 'stored' ? section.value as SentryConnection : undefined;
-  const status = stored ? setBy(stored.setBy.login) : section ? FROM_VARIABLES : NOT_SET;
+  const stored = section as SentryConnection | undefined;
+  const status = stored ? setBy(stored.setBy.login) : NOT_SET;
   return (
     <Section status={status}>
       <h4>{TITLES.sentry}</h4>
-      {!section && <p>Not set.</p>}
+      {!stored && <p>Not set.</p>}
       {stored && <ConnectionDetails connection={stored} installation={installation} repository={repository} />}
-      {section && !stored && (
-        <p>
-          <code>{JSON.stringify(section.value)}</code>
-          {' '}
-          (from Worker variables)
-        </p>
-      )}
       <p>
         Webhook URL to enter in Sentry:
         {' '}

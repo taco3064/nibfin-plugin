@@ -5,7 +5,6 @@ export { NotionWorkspace } from './notion/workspace.ts';
 import { github } from './routes/github.ts';
 import { health } from './routes/health.ts';
 import { callback, login, logout } from './routes/login.ts';
-import { notion } from './routes/notion.ts';
 import { notionEvents } from './routes/notion-events.ts';
 import { notionCallback, notionConnect } from './routes/notion-oauth.ts';
 import { sentry } from './routes/sentry.ts';
@@ -37,37 +36,10 @@ export type Env = {
   GITHUB_APP_ID?: string;
   GITHUB_APP_PRIVATE_KEY?: string;
   /**
-   * Comma-separated `owner/repo` names whose verified commits or delivered Issues trigger a retest
-   * while they have no saved retest mapping.
-   */
-  RETEST_SOURCES?: string;
-  /** The `owner/repo` that receives the retest dispatch of those repositories. */
-  RETEST_TARGET?: string;
-  /** The token Notion signs its webhooks with; while unset, the route only accepts Notion's handshake. */
-  NOTION_VERIFICATION_TOKEN?: string;
-  /** The id of the Notion page whose updates are filed. */
-  NOTION_PAGE_ID?: string;
-  /** The `owner/repo` the "Spec updated" request of that page is filed in. */
-  PROPOSAL_REPOSITORY?: string;
-  /** The login assigned to a new request filed from these variables. */
-  PROPOSAL_ASSIGNEE?: string;
-  /**
    * Comma-separated logins of the Nibfin App bots whose `nibfin-proposal-updated` dispatches are
    * filed; the dispatches of anyone else are ignored.
    */
   PROPOSAL_SENDERS?: string;
-  /** The Sentry internal integration's client secret, which signs its webhooks. */
-  SENTRY_CLIENT_SECRET?: string;
-  /** Reads an error's latest event to verify it; without it every request is unverified. */
-  SENTRY_API_TOKEN?: string;
-  /** The Sentry project whose new errors are filed. */
-  SENTRY_PROJECT_SLUG?: string;
-  /** The `owner/repo` the "Website error" requests are filed in. */
-  SENTRY_TARGET?: string;
-  /** The `owner/repo` whose `e2e.yml` runs have their requests filed while it has no saved filing setting. */
-  FILING_REPOSITORY?: string;
-  /** `log` only logs what would be filed; `write` files it. Anything else turns filing off. */
-  PLUS_FILING?: string;
   /** The Durable Object binding of the job that files a run attempt's requests. */
   FILING_JOB?: JobNamespace;
   /** The App's client id and secret, for sign-in on the settings page. */
@@ -97,7 +69,6 @@ type Handler = (request: Request, env: Env, ctx: Context) => Response | Promise<
 const routes = new Map<string, Handler>([
   ['GET /health', health],
   ['POST /github', github],
-  ['POST /notion', notion],
   ['POST /notion/events', notionEvents],
   ['GET /notion/connect', notionConnect],
   ['GET /notion/oauth/callback', notionCallback],

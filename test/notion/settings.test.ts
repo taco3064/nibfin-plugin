@@ -122,10 +122,9 @@ test('an admin maps a page with their own connection, and the page shows it', as
   assert.deepEqual(world.entries(), [entry(OTHER_PAGE)]);
 });
 
-test('the page shows variables, and a mapping whose connection is gone by its workspace id', async () => {
-  Object.assign(world.env, { PROPOSAL_REPOSITORY: 'Acme/one', NOTION_PAGE_ID: PAGE });
+test('the page shows that nothing is mapped, and a mapping whose connection is gone by its workspace id', async () => {
   const bare = await page();
-  assert.match(bare, /from Worker variables/);
+  assert.match(bare, /Spec sync[^<]*<\/h4><p>Not set\./);
   assert.match(bare, /Connect your Notion to map a page\./);
   world.objects.storage(1).data.set('repo:10', { fullName: 'Acme/one', sections: { notion: { pageId: PAGE, workspaceId: WS, setBy: { login: 'bob' } } } });
   assert.match(await page(), new RegExp(`of ${WS}, set by bob`));

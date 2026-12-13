@@ -6,8 +6,9 @@ import { deepEqual, equal, ok } from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
 import { filingClient } from '../../src/filing/index.ts';
-import { LEGACY_VERIFICATION, normalizePath, verify, type Verification } from '../../src/sentry/verify.ts';
+import { normalizePath, verify, type Verification } from '../../src/sentry/verify.ts';
 import { ANSWER_DETAIL, frame, FakeSite, REPO, SENTRY, SENTRY_TOKEN, SHA, sentryEvent, sentryIssue } from './fake.ts';
+import { VERIFICATION } from './testing.ts';
 
 let site: FakeSite;
 
@@ -18,7 +19,7 @@ beforeEach(() => {
 });
 
 const run = () =>
-  verify(sentryIssue(), { repository: REPO, github: filingClient('gh'), config: { ...LEGACY_VERIFICATION, token: SENTRY_TOKEN } });
+  verify(sentryIssue(), { repository: REPO, github: filingClient('gh'), config: { ...VERIFICATION, token: SENTRY_TOKEN } });
 const failure = (v: Verification) => (v.verified ? '' : v.failed);
 const sentryCalls = () => site.requests.filter((r) => r.url.startsWith(SENTRY));
 
@@ -33,7 +34,7 @@ test('normalizePath maps the accepted forms to repository paths', () => {
     ['~/gh-nibfin/src/lib/format.ts', 'dashboard/src/lib/format.ts'],
     ['dashboard/src/lib/format.ts', 'dashboard/src/lib/format.ts'],
   ];
-  for (const [input, want] of cases) equal(normalizePath(input, LEGACY_VERIFICATION), want, input);
+  for (const [input, want] of cases) equal(normalizePath(input, VERIFICATION), want, input);
 });
 
 test('normalizePath rejects everything else', () => {
@@ -47,7 +48,7 @@ test('normalizePath rejects everything else', () => {
     'dashboard/internal/x.go',
     '',
   ];
-  for (const input of cases) equal(normalizePath(input, LEGACY_VERIFICATION), null, input);
+  for (const input of cases) equal(normalizePath(input, VERIFICATION), null, input);
 });
 
 test('verifies a release with a green run and resolved frames', async () => {
@@ -173,8 +174,7 @@ test('maps frame paths for another source directory, with or without a site base
 
 const runsCalls = () => site.requests.filter((r) => r.url.includes('/actions/workflows/'));
 
-test('the operator default checks deploy.yml', async () => {
-  equal(LEGACY_VERIFICATION.workflow, 'deploy.yml');
+test('checks the runs of the configured deploy workflow', async () => {
   equal((await run()).verified, true);
   ok(runsCalls().every((r) => r.url.includes('/actions/workflows/deploy.yml/runs?')));
 });

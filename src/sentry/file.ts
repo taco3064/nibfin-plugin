@@ -9,11 +9,6 @@ import { commentText, issueText, marker, title, TITLE_PREFIX } from './body.ts';
 import type { SentryIssue } from './payload.ts';
 import { verify, type VerifyConfig } from './verify.ts';
 
-/**
- * The login a request filed from the Worker's variables is assigned to, whoever owns the target
- * repository. A saved connection assigns the admin who saved it instead.
- */
-export const ASSIGNEE = 'taco3064';
 /** How many new requests one UTC day may get, so that forged errors cannot file without limit. */
 export const DAILY_CAP = 5;
 /** How far before the receipt the delivery's own writes are looked for, to absorb clock skew. */

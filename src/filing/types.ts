@@ -147,7 +147,7 @@ export interface Target {
   run: Run;
   /**
    * The admin who saved the setting that files this run. When set, comments outside the filing
-   * repository go only where they are still its admin; unset for the Worker variables' setting.
+   * repository go only where they are still its admin; unset in a job handed over before this change.
    */
   setter?: Setter;
 }

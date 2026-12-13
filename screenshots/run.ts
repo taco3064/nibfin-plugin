@@ -28,14 +28,7 @@ github.install();
 github.add(1, 'Acme', [10, 'website'], [11, LONG], [12, 'empty'], [13, `readonly-${LONG}`, false]);
 github.add(2, `an-organization-${LONG}`, [20, 'one']);
 const objects = new MemoryObjects();
-const env = environment(objects, {
-  RETEST_SOURCES: `acme/${LONG}`,
-  RETEST_TARGET: `Acme/${LONG}`,
-  FILING_REPOSITORY: `Acme/${LONG}`,
-  PLUS_FILING: 'write',
-  SENTRY_TARGET: `acme/${LONG}`,
-  SENTRY_PROJECT_SLUG: 'nibfin-website',
-});
+const env = environment(objects);
 
 const store = objects.store();
 const website = { id: 10, fullName: 'Acme/website' };

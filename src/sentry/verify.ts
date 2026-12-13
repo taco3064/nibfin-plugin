@@ -36,18 +36,6 @@ export type VerifyConfig = VerificationFields & {
 /** The events whose successful runs of the deploy workflow count as a deployment. */
 const DEPLOY_EVENTS = ['push', 'workflow_dispatch'] as const;
 
-/**
- * What the Worker's variables do not say about the operator's website, which is checked with
- * `SENTRY_API_TOKEN` until the operator saves a connection on the settings page.
- */
-export const LEGACY_VERIFICATION = {
-  organization: 'na-43k',
-  region: 'de',
-  workflow: 'deploy.yml',
-  sourceDir: 'dashboard/src',
-  siteBase: 'gh-nibfin',
-} as const;
-
 export type VerifyDeps = {
   /** The `owner/repo` that deploys the website. */
   repository: string;

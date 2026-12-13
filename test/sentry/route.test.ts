@@ -1,6 +1,7 @@
 /*
  * The cases of `dashboard/src/sentry-relay/worker.test.ts` of taco3064/gh-nibfin at commit
- * e8f3ed12a4f44f4963d2e8de210b39b9606621cb, with filing in place of the repository dispatch.
+ * e8f3ed12a4f44f4963d2e8de210b39b9606621cb, with filing in place of the repository dispatch, sent to
+ * a connection saved on the settings page.
  */
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { createHmac, generateKeyPairSync } from 'node:crypto';
@@ -8,9 +9,11 @@ import { beforeEach, mock, test, type Mock } from 'node:test';
 
 import worker, { type Env } from '../../src/index.ts';
 import { MAX_TEXT } from '../../src/sentry/payload.ts';
+import { putSection } from '../../src/settings/store.ts';
 import type { FakeIssue } from '../filing/fake.ts';
+import { MemoryObjects } from '../settings/fake.ts';
 import { ANSWER_DETAIL, FakeSite, INSTALLATION_TOKEN, REPO, SENTRY_TOKEN } from './fake.ts';
-import { webhookIssue } from './testing.ts';
+import { VERIFICATION, webhookIssue } from './testing.ts';
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -21,23 +24,32 @@ const { privateKey } = generateKeyPairSync('rsa', {
 const SECRET = 'test-client-secret';
 const REQUEST_ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 
-const env: Env = {
-  SENTRY_CLIENT_SECRET: SECRET,
-  SENTRY_API_TOKEN: SENTRY_TOKEN,
-  SENTRY_PROJECT_SLUG: 'nibfin-website',
-  SENTRY_TARGET: REPO,
-  GITHUB_APP_ID: '12345',
-  GITHUB_APP_PRIVATE_KEY: privateKey,
+/** The connection of repository 9 in installation 42, saved by `taco3064`. */
+const URL_PATH = '/sentry?installation=42&repository=9';
+const { organization, region, ...verification } = VERIFICATION;
+const connection = {
+  organization,
+  region,
+  projectSlug: 'nibfin-website',
+  clientSecret: SECRET,
+  apiToken: SENTRY_TOKEN,
+  verification,
+  setBy: { id: 5, login: 'taco3064' },
+  setAt: '2026-12-10T00:00:00.000Z',
 };
 
 let site: FakeSite;
+let env: Env;
 let output: Mock<typeof console.log>;
 
-function reset(): void {
+async function reset(): Promise<void> {
   mock.restoreAll();
   site = new FakeSite();
   site.install();
   output = mock.method(console, 'log', () => {});
+  const objects = new MemoryObjects();
+  await putSection(42, objects.store(), { id: 9, fullName: REPO }, 'sentry', connection);
+  env = { GITHUB_APP_ID: '12345', GITHUB_APP_PRIVATE_KEY: privateKey, INSTALLATIONS: objects };
 }
 
 beforeEach(reset);
@@ -54,6 +66,7 @@ type Options = {
   requestId?: string | null;
   method?: string;
   env?: Env;
+  path?: string;
 };
 
 /** Sends a webhook, validly signed unless told otherwise, and waits for its background work. */
@@ -71,7 +84,7 @@ async function send(options: Options = {}) {
   if (requestId !== null) headers.set('Request-ID', requestId);
   const pending: Promise<unknown>[] = [];
   const response = await worker.fetch(
-    new Request('https://nibfin-plus.example/sentry', { method, headers, body: method === 'GET' ? undefined : body }),
+    new Request(`https://nibfin-plus.example${options.path ?? URL_PATH}`, { method, headers, body: method === 'GET' ? undefined : body }),
     options.env ?? env,
     { waitUntil: (promise) => void pending.push(promise) },
   );
@@ -98,6 +111,8 @@ const line = (reason: string, rest: Record<string, unknown> = {}) => ({
   shortId: 'NIBFIN-WEBSITE-1A',
   requestId: REQUEST_ID,
   verified: null,
+  installation: 42,
+  repository: 9,
   ...rest,
 });
 
@@ -130,7 +145,7 @@ test('files unresolved too', async () => {
 test('files the same body whether numeric fields are strings or numbers', async () => {
   const bodies: string[] = [];
   for (const numbers of [{ id: '55', count: '7', userCount: '3' }, { id: 55, count: 7, userCount: 3 }]) {
-    reset();
+    await reset();
     equal((await send({ body: event('created', webhookIssue(numbers)) })).response.status, 200);
     bodies.push(filedIssue().body);
   }
@@ -149,12 +164,11 @@ test('rejects a wrong, malformed or missing signature with 401', async () => {
   equal(output.mock.callCount(), 0);
 });
 
-test('rejects every request without a client secret and logs only that', async () => {
-  for (const secret of [undefined, '']) {
-    reset();
-    await expectNoEffect({ env: { ...env, SENTRY_CLIENT_SECRET: secret } }, 401);
-    deepEqual(logs(), [line('sentry-secret-missing', { shortId: null, requestId: null })]);
+test('a request without a query gets the answer of an unknown connection and no log line', async () => {
+  for (const path of ['/sentry', '/sentry?installation=42&repository=8']) {
+    equal(await expectNoEffect({ path }, 401), 'not configured');
   }
+  equal(output.mock.callCount(), 0);
 });
 
 test('other methods on the route are not found', async () => {
@@ -182,8 +196,6 @@ test('ignores other resources, actions and projects with 200', async () => {
     { body: event('archived') },
     { body: event('created', webhookIssue({ project: { slug: 'other' } })) },
     { body: event('created', webhookIssue({ project: undefined })) },
-    { body: event('created', webhookIssue({ project: undefined })), env: { ...env, SENTRY_PROJECT_SLUG: undefined } },
-    { env: { ...env, SENTRY_PROJECT_SLUG: undefined } },
   ];
   for (const options of cases) equal(await expectNoEffect(options, 200), 'ignored');
   equal(output.mock.callCount(), 0);
@@ -193,23 +205,22 @@ test('a missing or unusable Request-ID gets 400', async () => {
   for (const requestId of [null, '', 'a b', 'a-->', 'x'.repeat(65)]) await expectNoEffect({ requestId }, 400, String(requestId));
 });
 
-test('missing or malformed App configuration drops the event with a log line', async () => {
+test('missing App configuration drops the event with a log line', async () => {
   const broken: Env[] = [
     { ...env, GITHUB_APP_ID: undefined },
     { ...env, GITHUB_APP_PRIVATE_KEY: undefined },
-    { ...env, SENTRY_TARGET: undefined },
-    { ...env, SENTRY_TARGET: 'taco3064/gh-nibfin,taco3064/other' },
   ];
   for (const incomplete of broken) equal(await expectNoEffect({ env: incomplete }, 200), 'dropped');
   deepEqual(logs(), broken.map(() => line('app-config-missing')));
   assertNothingSensitiveLogged();
 });
 
-test('an installation token that cannot be had is logged with its step and status', async () => {
+test('without an installation token nothing is filed', async () => {
   mock.method(globalThis, 'fetch', async () => Response.json({ message: ANSWER_DETAIL }, { status: 404 }));
   equal((await send()).response.status, 200);
   await send({ env: { ...env, GITHUB_APP_PRIVATE_KEY: 'not a key' } });
-  deepEqual(logs(), [line('github-api-failed', { step: 'installation', status: 404 }), line('app-key-invalid')]);
+  const inactive = line('sentry-connection-inactive');
+  deepEqual(logs(), [inactive, inactive]);
   assertNothingSensitiveLogged();
 });
 
@@ -260,10 +271,4 @@ test('files long text capped', async () => {
   equal((await send({ body: event('created', webhookIssue({ title: long, culprit: long })) })).response.status, 200);
   const fenced = [...filedIssue().body.matchAll(/```text\n([^\n]*)\n```/g)].map((m) => Array.from(m[1] as string).length);
   deepEqual(fenced, [MAX_TEXT, MAX_TEXT]);
-});
-
-test('without SENTRY_API_TOKEN the variables\' integration files unverified', async () => {
-  equal((await send({ env: { ...env, SENTRY_API_TOKEN: undefined } })).response.status, 200);
-  ok(filedIssue().body.includes('Verification: not configured'));
-  deepEqual([filedIssue().labels, filedIssue().assignees], [['request', 'pause'], ['taco3064']]);
 });

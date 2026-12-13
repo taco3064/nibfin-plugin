@@ -6,7 +6,7 @@ import { Label } from '../components/label.tsx';
 import { NativeSelect } from '../components/native-select.tsx';
 import { Separator } from '../components/separator.tsx';
 import { PostForm } from '../post-form.tsx';
-import { FROM_VARIABLES, NOT_SET, setBy } from '../section-status.ts';
+import { NOT_SET, setBy } from '../section-status.ts';
 import { TITLES } from '../titles.ts';
 import { Section } from './section.tsx';
 
@@ -17,21 +17,13 @@ type Props = { installation: number; repository: RepositorySettings; connections
 
 /** The page a repository is mapped to, with the form that maps one using the user's own connection. */
 export function NotionSection({ installation, repository: { id, sections }, connections: { all, own } }: Props) {
-  const section = sections.notion;
-  const saved = section && section.source !== 'variables' ? section.value as Saved : undefined;
-  const status = saved ? setBy(saved.setBy?.login) : section ? FROM_VARIABLES : NOT_SET;
+  const saved = sections.notion as Saved | undefined;
+  const status = saved ? setBy(saved.setBy?.login) : NOT_SET;
   const workspace = saved && (all.find((auth) => auth.workspaceId === saved.workspaceId)?.workspaceName ?? String(saved.workspaceId));
   return (
     <Section status={status}>
       <h4>{TITLES.notion}</h4>
-      {!section && <p>Not set.</p>}
-      {section?.source === 'variables' && (
-        <p>
-          <code>{JSON.stringify(section.value)}</code>
-          {' '}
-          (from Worker variables)
-        </p>
-      )}
+      {!saved && <p>Not set.</p>}
       {saved && (
         <>
           <p>

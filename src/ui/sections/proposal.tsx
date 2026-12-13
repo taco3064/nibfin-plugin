@@ -8,7 +8,7 @@ import { Section } from './section.tsx';
 
 /** Whether the repository files Worker Proposal versions, with the forms that turn this on and off. */
 export function ProposalSection({ installation, repository: { id, sections } }: { installation: number; repository: RepositorySettings }) {
-  const value = sections.proposal?.value as Saved | undefined;
+  const value = sections.proposal as Saved | undefined;
   const status: Status = value ? { text: `On, set by ${value.setBy.login}`, variant: 'success' } : { text: 'Off', variant: 'outline' };
   return (
     <Section status={status}>

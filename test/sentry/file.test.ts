@@ -7,8 +7,7 @@ import { beforeEach, mock, test } from 'node:test';
 
 import { filingClient } from '../../src/filing/index.ts';
 import { marker } from '../../src/sentry/body.ts';
-import { ASSIGNEE, DAILY_CAP, fileSentryIssue, type Delivery } from '../../src/sentry/file.ts';
-import { LEGACY_VERIFICATION } from '../../src/sentry/verify.ts';
+import { DAILY_CAP, fileSentryIssue, type Delivery } from '../../src/sentry/file.ts';
 import type { FakeIssue } from '../filing/fake.ts';
 import {
   FakeSite,
@@ -20,6 +19,7 @@ import {
   sentryEvent,
   sentryIssue,
 } from './fake.ts';
+import { VERIFICATION } from './testing.ts';
 
 const RUN = 'request-9001';
 const TITLE = 'Website error: NIBFIN-WEBSITE-1A';
@@ -38,8 +38,8 @@ const deliver = (overrides: Partial<Delivery> = {}) =>
   fileSentryIssue({
     client: filingClient(INSTALLATION_TOKEN),
     target: REPO,
-    assignee: ASSIGNEE,
-    verification: { ...LEGACY_VERIFICATION, token: SENTRY_TOKEN },
+    assignee: 'taco3064',
+    verification: { ...VERIFICATION, token: SENTRY_TOKEN },
     requestId: RUN,
     receivedAt: NOW,
     issue: sentryIssue(),
@@ -79,7 +79,7 @@ test('files an unverified request with pause and names the failed check', async 
 });
 
 test('files unverified with pause when verification is not configured or Sentry fails', async () => {
-  const config = { ...LEGACY_VERIFICATION, token: SENTRY_TOKEN };
+  const config = { ...VERIFICATION, token: SENTRY_TOKEN };
   for (const [verification, status] of [[undefined, 200], [config, 500]] as const) {
     mock.restoreAll();
     site = new FakeSite();
