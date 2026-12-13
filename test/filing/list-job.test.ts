@@ -177,7 +177,7 @@ test('a comment goes to another repository only where the setter is admin; else 
   assert.ok(!hub.calls.includes('GET /repos/someone/else'));
 });
 
-test('with the Worker variables\' setting a version 2 comment goes wherever the token reaches', async () => {
+test('for a job handed over without a setter a version 2 comment goes wherever the token reaches', async () => {
   const gate = new FakeGate();
   hub.gate = gate;
   gate.addIssue('someone/else', { title: 'x' });
