@@ -1,6 +1,10 @@
 {
   "checks": ["npm run lint", "npm run typecheck"],
   "verify": { "test": { "workflow": "ci.yml" }, "deploy": { "workflow": "deploy.yml" } },
+  "skills": {
+    "deliver": { "mode": "extend", "path": ".nibfin/ui-delivery.md" },
+    "accept": { "mode": "extend", "path": ".nibfin/ui-accept.md" }
+  },
   "models": {
     "claude": { "deliver": "sonnet" }
   }
