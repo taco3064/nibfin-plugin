@@ -24,7 +24,7 @@ Nibfin Plus is an optional GitHub App and the Cloudflare Worker (`nibfin-plus`) 
 The Worker serves:
 
 - `GET /health`: a liveness check.
-- `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. It tells a source repository's target repository to retest what the source delivered, as described below. When a workflow run completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and reads the installation's settings; a run of the workflow its repository's filing setting names is handed to a durable filing job, which files what the run uploaded, as described below. The webhook itself makes no GitHub call. A `repository_dispatch` `nibfin-proposal-updated` from a Nibfin App bot files the Worker Proposal version it reports, as described in [Filing Worker Proposal versions](#filing-worker-proposal-versions). A `code_scanning_alert` of CodeQL on the default branch is stored and filed, as described in [Filing CodeQL alerts](#filing-codeql-alerts). A `dependabot_alert` is stored and filed, as described in [Filing Dependabot alerts](#filing-dependabot-alerts). Other signed events are ignored. A GitHub call that still fails after 3 retries (1 retry for reading `.nibfin/settings.json`) is logged with a fixed reason and the status, and the event is dropped.
+- `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. It tells a source repository's target repository to retest what the source delivered, as described below. When a workflow run completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and reads the installation's settings; a run of the workflow its repository's filing setting names is handed to a durable filing job, which files what the run uploaded, as described below. The webhook itself makes no GitHub call. A `repository_dispatch` `nibfin-proposal-updated` from a Nibfin App bot files the Worker Proposal version it reports, as described in [Filing Worker Proposal versions](#filing-worker-proposal-versions). A `code_scanning_alert` of CodeQL on the default branch is stored and filed, as described in [Filing CodeQL alerts](#filing-codeql-alerts). A `dependabot_alert` is stored and filed, as described in [Filing Dependabot alerts](#filing-dependabot-alerts). `installation` `created` and `installation_repositories` `added` record their sender as the owner of the [functions that are on by default](#functions-that-are-on-by-default), and are answered after the record is written (500 when it cannot be, so that the delivery can be redelivered); `installation` `deleted` and `installation_repositories` `removed` delete data. Other signed events are ignored. A GitHub call that still fails after 3 retries (1 retry for reading `.nibfin/settings.json`) is logged with a fixed reason and the status, and the event is dropped.
 - `POST /notion/events`: the webhook of the public Notion connection, for the mapped pages of every user. While `NOTION_EVENTS_VERIFICATION_TOKEN` is unset, only Notion's verification request is accepted, and its token is logged. Afterwards a request whose `X-Notion-Signature` does not match its body gets 401, and one without the expected fields gets 400. It answers 200 only after the event is recorded, so that Notion sends it again otherwise. See [`src/notion/`](src/notion/README.md).
 - `GET /notion/connect` and `GET /notion/oauth/callback`: connecting the signed-in user's Notion to an installation.
 - `POST /sentry`: the webhook of a Sentry internal integration. `POST /sentry?installation=<id>&repository=<id>` is that of a connection saved on the settings page (see [Filing a Sentry project's errors](#filing-a-sentry-projects-errors)). A request whose `Sentry-Hook-Signature` does not match its body gets 401, as does one for a repository with no connection or without that query. For a `created` or `unresolved` `issue` event of the integration's project, the Worker answers 200 and then files the `request` `Website error: <shortId>` in its repository, or comments on the open one with that title. A request that is not verified against a deployed build also gets `pause`, and new requests are capped at 5 per UTC day in each repository. Other signed events are ignored. A GitHub call that still fails after 3 retries is logged with a fixed reason and the status, and the event is dropped. See [`src/sentry/`](src/sentry/README.md).
@@ -35,7 +35,7 @@ The Worker serves:
 
 Anyone can install the App. Each installation has its own settings and data, which are read and written only under that installation. Nothing is placed in users' repositories.
 
-- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing, spec sync (from Notion and from the Worker Proposal), CodeQL alerts and Dependency vulnerabilities have their forms.
+- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing, spec sync (from Notion and from the Worker Proposal), CodeQL alerts and Dependency vulnerabilities have their forms. Spec sync from the Worker Proposal, CodeQL alerts and Dependency vulnerabilities are [on by default](#functions-that-are-on-by-default); the others do nothing until they are set up.
 - A mapping from a source to a target repository can be saved only by a user who is admin of both, with Plus installed on both. It records who saved it. The retest function acts on its mappings; a mapping of another function takes effect when that function moves onto stored settings. A function does not act on a mapping whose setter has since lost admin permission.
 - Spec sync: each admin connects their own Notion and maps a page to a repository they administer. Only the owner of a connection can revoke it; other admins can delete a repository's mapping.
 - Sessions last at most an hour and live in an encrypted `HttpOnly` cookie. No GitHub user token is stored. Users' Notion tokens are stored under their installation, until they revoke the connection or the App is removed.
@@ -50,6 +50,20 @@ For the page, set these in the App's settings:
 - A client secret. Set it and the client id as the secrets `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` with `wrangler secret put`. While either is missing, the sign-in and settings routes answer 503 and the other routes are unaffected.
 
 The `installation` and `installation_repositories` events reach every GitHub App without a subscription.
+
+## Functions that are on by default
+
+Worker Proposal sync, CodeQL alert requests and Dependency vulnerabilities requests work as soon as Plus is installed or a repository is added to it, with no settings step. **Alerts are filed as Issues that everyone who can read the repository sees**, so on a public repository the vulnerable packages and code scanning findings become public. Turn a function off on the settings page if that is not what you want. Plus needs no Administration permission.
+
+Each function of a repository has an owner, who is assigned its requests:
+
+- Whoever added the repository to the installation, or else whoever installed Plus. A bot is not recorded.
+- Without such a record (installed before this was recorded): on a personal account, the account owner. In an organization the function waits until an admin turns it on once; events before that are not filed or stored.
+- Once an admin turns a function on or takes it over on the settings page, that admin.
+
+**Turn off** stops the function, and for alerts deletes their records. It stays off through later events, redeliveries and other people adding the repository, until an admin turns it on. An open request keeps its assignees when the owner changes.
+
+Before filing, Plus checks that the owner is still admin of the repository. If not, nothing is filed and the settings page shows the function as paused until another admin takes over, or until the owner is admin again at a later event. Plus learns of a lost permission only from such an event.
 
 ## Filing a Sentry project's errors
 
@@ -199,7 +213,7 @@ The token for filing reaches the installation's repositories, with only `issues:
 
 Each new version of a project's Worker Proposal is filed in the repository's single "Spec updated" `request`, which Notion changes share.
 
-Setup: install the Nibfin Plus App on the repository, sign in at `https://<worker>/settings`, open the installation, and in the repository's **Spec sync / Worker Proposal** section choose **Turn on**. Only an admin of the repository can turn it on or off. Turning it on again replaces the admin who new requests are assigned to. **Turn off**, removing the repository from the App or uninstalling it deletes the setting.
+Setup: install the Nibfin Plus App on the repository. The sync is [on by default](#functions-that-are-on-by-default): new requests are assigned to its owner. In the repository's **Spec sync / Worker Proposal** section of the settings page an admin of the repository can turn it off, turn it on again or take it over. Removing the repository from the App or uninstalling it deletes the setting.
 
 For the operator: subscribe the Plus App to the **Repository dispatch** event. It needs read access to Contents, which the App already has.
 
@@ -209,7 +223,7 @@ The Nibfin App reports a version with a `repository_dispatch` of type `nibfin-pr
 {"project":{"id":"<id>","name":"<name>"},"version":7,"previous":6,"added":[],"changed":[],"deleted":[],"text":false,"truncated":false}
 ```
 
-The Worker answers 202, reads the installation's settings and hands the version to a durable job; the webhook makes no GitHub call. A repository without the setting files nothing (`proposal-sync-off`). When the admin who turned it on is no longer admin of the repository, nothing is filed (`proposal-sync-inactive`).
+The Worker answers 202, reads the installation's settings and hands the version to a durable job; the webhook makes no GitHub call. A repository where the sync is off or waits for confirmation files nothing (`proposal-sync-off`). When its owner is no longer admin of the repository, nothing is filed and the sync is paused (`proposal-sync-inactive`).
 
 The request lists the added, changed and deleted rule ids and the project, and points to the Nibfin MCP version diff from the previous version to the new one. It says when content without rule ids changed and when the lists were cut. The payload carries no time, so the event time is when Plus received it. A second delivery of the same version writes nothing new while the first one's writes are less than an hour older; a later redelivery may add one comment.
 
@@ -224,13 +238,13 @@ Before you start:
 - Turn on CodeQL code scanning in the repository.
 - Install the Nibfin Plus App on the repository, with admin permission on it, and accept its read access to **Code scanning alerts** and **Pull requests**.
 
-Then sign in at `https://<worker>/settings`, open the installation, and in the repository's **CodeQL alerts** section choose **Turn on**. The page lists these prerequisites and says which permission the installation has not accepted; until then the function does nothing and the others are not affected.
+The function is [on by default](#functions-that-are-on-by-default), so nothing else is needed. The repository's **CodeQL alerts** section of the settings page lists these prerequisites, links to the repository's security settings and says which permission the installation has not accepted; until then the function does nothing and the others are not affected.
 
-- Only an admin of the repository can turn it on or off. If that person is no longer admin, nothing is filed until an admin turns it on again.
-- A new request is assigned to the first Assignee of the Nibfin Issue whose pull request brought in the alert's commit, or else to the admin who turned this on.
+- Only an admin of the repository can turn it off, turn it on or take it over. While its owner is not an admin, it is paused.
+- A new request is assigned to the first Assignee of the Nibfin Issue whose pull request brought in the alert's commit, or else to the function's owner.
 - Later alerts are comments on the open request. An alert is listed once for each commit it is raised on. Other tools (such as Scorecard), other branches and pull requests are ignored, and a dismissed alert is not raised again unless a user reopens it.
-- Alerts that existed before the function was turned on are not filed, and Plus does not close the request when alerts are fixed.
-- **Turn off**, removing the repository from the App or uninstalling it deletes the setting and the records of its alerts.
+- Alerts raised before the function worked, or while it was off, waiting or paused, are not filed, and Plus does not close the request when alerts are fixed.
+- **Turn off** deletes the records of its alerts and keeps the function off. Removing the repository from the App or uninstalling it deletes the setting and the records.
 
 For the operator: give the Plus App read access to **Code scanning alerts** and **Pull requests**, and subscribe it to the **Code scanning alert** event. See [`src/alerts/`](src/alerts/README.md).
 
@@ -245,14 +259,14 @@ Before you start:
 - Turn on Dependabot alerts in the repository.
 - Install the Nibfin Plus App on the repository, with admin permission on it, and accept its read access to **Dependabot alerts**.
 
-Then sign in at `https://<worker>/settings`, open the installation, and in the repository's **Dependency vulnerabilities** section choose **Turn on**. The page lists these prerequisites and says when the installation has not accepted the permission; until then the function does nothing and the others are not affected.
+The function is [on by default](#functions-that-are-on-by-default), so nothing else is needed. The repository's **Dependency vulnerabilities** section of the settings page lists these prerequisites, links to the repository's security settings and says when the installation has not accepted the permission; until then the function does nothing and the others are not affected.
 
-- Only an admin of the repository can turn it on or off. If that person is no longer admin, nothing is filed until an admin turns it on again.
-- A new request is assigned to the admin who turned this on.
+- Only an admin of the repository can turn it off, turn it on or take it over. While its owner is not an admin, it is paused.
+- A new request is assigned to the function's owner.
 - Later alerts are comments on the open request. An alert is listed once. A manually or automatically dismissed alert is not raised again unless a person or GitHub reopens it.
 - An alert dismissed after a request's text was fixed for writing can still appear, and redelivering an old reopening after a newer dismissal files the alert again.
-- Alerts that existed before the function was turned on are not filed, and Plus does not close the request when alerts are fixed. Plus opens no Dependabot pull requests.
-- **Turn off**, removing the repository from the App or uninstalling it deletes the setting and the records of its alerts.
+- Alerts raised before the function worked, or while it was off, waiting or paused, are not filed, and Plus does not close the request when alerts are fixed. Plus opens no Dependabot pull requests.
+- **Turn off** deletes the records of its alerts and keeps the function off. Removing the repository from the App or uninstalling it deletes the setting and the records.
 
 For the operator: give the Plus App read access to **Dependabot alerts**, and subscribe it to the **Dependabot alert** event. See [`src/alerts/`](src/alerts/README.md).
 
