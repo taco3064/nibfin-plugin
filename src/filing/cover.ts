@@ -36,13 +36,16 @@ export const ORIGIN_LINE = /^Origin: (https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/i
 
 /**
  * The first paragraph of a covering comment: which earlier request the Origin chain leads from and
- * which title the comment stands in for (Proposal R8.20). nibfin-e2e's failure history reads it
- * back, so the wording must stay as it is.
+ * which title the comment stands in for (Proposal R8.20). The paragraph ends with "instead of filing
+ * `<title>` again." and carries no Proposal rule id, because users read it. nibfin-e2e's failure
+ * history matches only the earlier form, which ended with "again (Proposal R8.20).", on comments
+ * already written. Only version 1 requests lists reach this function, and nibfin-e2e writes
+ * version 2.
  */
 export function coverIntro(rootUrl: string, chain: readonly string[], title: string): string {
   return (
     `The earlier request ${rootUrl} leads here through Origin lines (${chain.join(' → ')}); `
-    + `the gate comments here instead of filing \`${title}\` again (Proposal R8.20).\n\n`
+    + `the gate comments here instead of filing \`${title}\` again.\n\n`
   );
 }
 

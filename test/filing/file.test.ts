@@ -2,7 +2,7 @@
  * The cases of `test/gate/file.test.ts` of taco3064/nibfin-e2e at commit
  * 39f3cdde49963f1ac0fcad879abe02b66c21686f, run through `fileRequests`.
  */
-import { deepEqual, equal, match, ok } from 'node:assert/strict';
+import { deepEqual, doesNotMatch, equal, match, ok } from 'node:assert/strict';
 import { test } from 'node:test';
 import { filingContext, loadContext, readShared, saveContext, type SavedContext } from '../../src/filing/context.ts';
 import { fileSubject } from '../../src/filing/file.ts';
@@ -105,7 +105,8 @@ test('comments on an open scope Issue whose Origin is an earlier closed request 
   deepEqual(gh.writes, ['POST /repos/taco3064/nibfin-e2e/issues/2/comments']);
   const body = gh.repo(E2E)[1]?.comments[0]?.body ?? '';
   match(body, /^<!-- nibfin-e2e:run 42 -->\n/);
-  match(body, /Proposal R8\.20/);
+  match(body, /instead of filing `Scenario failed: a` again\.\n\n/);
+  doesNotMatch(body, /Proposal R/);
   match(body, /occurrences on linux/);
   match(body, /<!-- nibfin-e2e:run 42 leg linux -->$/);
   equal(gh.repo(E2E).length, 2);

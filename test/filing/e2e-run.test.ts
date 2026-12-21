@@ -486,6 +486,8 @@ test('a missing final file while the report ran files one Job failed request in 
   ]) assert.ok(body.includes(part), part);
   assert.ok(!body.includes('Cancelled but filed'));
   assert.ok(!body.includes('ok: success'));
+  assert.ok(body.endsWith('choosing the owning repository or deciding whether it is transient; the Scope stage judges it.'));
+  assert.ok(!body.includes('Proposal R'));
   assert.deepEqual(issues()[0]?.labels, ['request']);
   assert.equal(laterReads().length, 0);
 });
