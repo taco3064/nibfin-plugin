@@ -31,6 +31,8 @@ type Reason =
   | 'notion-connection-revoked'
   | 'notion-revoke-at-notion-failed'
   | 'notion-authorization-revoked'
+  | 'installation-owner-recorded'
+  | 'installation-owner-record-failed'
   | 'installation-data-deleted'
   | 'installation-data-delete-failed'
   | 'installation-data-delete-partial';

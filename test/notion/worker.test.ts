@@ -6,7 +6,7 @@ import { beforeEach, test } from 'node:test';
 import worker from '../../src/index.ts';
 import { MAX_TRIES } from '../../src/filing/job.ts';
 import { SPEC_TITLE } from '../../src/proposal/index.ts';
-import { deleteSection, putSection } from '../../src/settings/store.ts';
+import { deleteSection, putSection, turnOff } from '../../src/settings/store.ts';
 import { APP_TOKEN } from '../settings/fake.ts';
 import { World } from './fake.ts';
 
@@ -56,6 +56,8 @@ const turnOn = () => putSection(1, world.objects.store(), { id: 10, fullName: 'A
   setBy: { id: 5, login: 'alice' },
   setAt: '2026-11-01T00:00:00.000Z',
 });
+
+const off = () => turnOff(1, world.objects.store(), { id: 10, fullName: 'Acme/one' }, 'proposal', { id: 5, login: 'alice' });
 
 const issues = () => world.gate.repo('Acme/one');
 const jobs = () => [...world.jobs.storages.values()];
@@ -162,7 +164,7 @@ test('a repository without the setting, or unreadable settings, or an unreachabl
 test('a setting turned off before the job reads it files nothing', async () => {
   await turnOn();
   await dispatch();
-  await deleteSection(1, world.objects.store(), 10, 'proposal');
+  await off();
   await world.run();
   assert.ok(world.reasons().includes('proposal-sync-off'));
   assert.deepEqual([issues().length, jobs()[0]?.data.size], [0, 0]);

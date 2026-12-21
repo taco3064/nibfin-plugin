@@ -1,9 +1,10 @@
 /*
  * The settings a function reads for a repository of an installation: what was saved on the settings
- * page, and nothing else.
+ * page, and for the functions that are on by default, what `defaults.ts` resolves.
  */
 import type { Env } from '../index.ts';
 import { Budget } from './budget.ts';
+import { DEFAULT_FUNCTIONS, functionState, type DefaultFunction, type FunctionState, type Owner } from './defaults.ts';
 import { getRepositories, type FunctionName, type Mapping } from './store.ts';
 
 export type RepositorySettings = {
@@ -12,14 +13,20 @@ export type RepositorySettings = {
   /** The saved value of each function that has one. */
   sections: Partial<Record<FunctionName, unknown>>;
   mappings: Mapping[];
+  /** Whether each function that is on by default is on, and for whom. */
+  functions: Record<DefaultFunction, FunctionState>;
 };
 
-/** The settings of the repositories, read with one object call. Throws when the object fails. */
+/**
+ * The settings of the repositories, read with one object call. `account` is the owner of the
+ * repositories when a person. Throws when the object fails.
+ */
 export async function repositorySettings(
   env: Env,
   installationId: number,
   repositories: { id: number; fullName: string }[],
   budget: Budget = new Budget(),
+  account: Owner | null = null,
 ): Promise<RepositorySettings[]> {
   if (!env.INSTALLATIONS) throw new Error('the INSTALLATIONS binding is missing');
   const stored = await getRepositories(
@@ -32,5 +39,7 @@ export async function repositorySettings(
     fullName,
     sections: stored.repositories[id]?.sections ?? {},
     mappings: stored.mappings.filter((mapping) => mapping.source.repositoryId === id),
+    functions: Object.fromEntries(DEFAULT_FUNCTIONS.map((name) =>
+      [name, functionState(name, stored, id, account)])) as RepositorySettings['functions'],
   }));
 }

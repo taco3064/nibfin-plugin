@@ -22,14 +22,14 @@ const form = (over: Record<string, string> = {}) => ({ installation: '1', reposi
 const turnOn = async (over: Record<string, string> = {}, as = {}) =>
   send(env, '/settings/proposal', { form: form(over), cookie: await cookie(as) });
 const turnOff = (over: Record<string, string> = {}) => send(env, '/settings/proposal/delete', { form: form(over) });
-const stored = () => objects.storage(1).data.get('repo:10') as { sections: { proposal?: { setBy: unknown } } } | undefined;
+const stored = () => objects.storage(1).data.get('repo:10') as { sections: { proposal?: { off?: true; setBy: unknown } } } | undefined;
 const pageText = async () => (await send(env, '/settings?installation=1')).text();
 const reasons = () => output.mock.calls.map((call) => (JSON.parse(call.arguments[0] as string) as { reason: string }).reason);
 
 test('an admin turns the sync on, another takes it over, and it is turned off', async () => {
   const off = await pageText();
-  assert.match(off, /Worker Proposal<\/span><span data-slot="badge"[^>]*>Off</);
-  assert.ok(!off.includes('action="/settings/proposal/delete"'));
+  assert.match(off, /Worker Proposal<\/span><span data-slot="badge"[^>]*>Confirm</);
+  assert.ok(off.includes('Plus has no record of who added this repository'));
   assert.equal((await turnOn()).status, 303);
   assert.deepEqual(stored()?.sections.proposal?.setBy, { id: 5, login: 'alice' });
   const on = await pageText();
@@ -39,7 +39,11 @@ test('an admin turns the sync on, another takes it over, and it is turned off', 
   await turnOn({}, { userId: 6, login: 'bob' });
   assert.deepEqual(stored()?.sections.proposal?.setBy, { id: 6, login: 'bob' });
   assert.equal((await turnOff()).status, 303);
-  assert.equal(stored(), undefined);
+  assert.equal(stored()?.sections.proposal?.off, true);
+  const after = await pageText();
+  assert.match(after, /Worker Proposal<\/span><span data-slot="badge"[^>]*>Off</);
+  assert.match(after, /Turned off by alice on 2\d{3}-\d\d-\d\d \d\d:\d\d UTC\./);
+  assert.ok(!after.includes('action="/settings/proposal/delete"'));
   assert.deepEqual(reasons(), ['proposal-setting-saved', 'proposal-setting-saved', 'proposal-setting-deleted']);
 });
 
@@ -59,7 +63,7 @@ test('only an admin of the repository, from this site and signed in, changes it'
 test('a failing object is reported, and a missing binding answers 503', async () => {
   objects.failing.add('1 put-section');
   assert.equal((await turnOn()).status, 500);
-  objects.failing = new Set(['1 delete-section']);
+  objects.failing = new Set(['1 turn-off']);
   assert.equal((await turnOff()).status, 500);
   env = { ...env, INSTALLATIONS: undefined };
   assert.equal((await turnOn()).status, 503);

@@ -1,13 +1,11 @@
 import { type ReactNode } from 'react';
 import { type RepositorySettings } from '../../settings/index.ts';
 import { type Installation } from '../../settings/reach.ts';
-import { type AlertFunction, type AlertSection } from '../../settings/store.ts';
-import { Button } from '../components/button.tsx';
+import { type AlertFunction } from '../../settings/store.ts';
 import { Separator } from '../components/separator.tsx';
-import { PostForm } from '../post-form.tsx';
 import { type Status } from '../section-status.ts';
-import { SetBy } from '../set-by.tsx';
 import { Disclosure } from './disclosure.tsx';
+import { OwnerToggle } from './owner-toggle.tsx';
 
 type Texts = {
   /** What the repository has to have turned on. */
@@ -27,7 +25,7 @@ const TEXTS: Record<AlertFunction, Texts> = {
         {' '}
         <code>CodeQL alerts</code>
         {' '}
-        request. It is assigned to the first Assignee of the Nibfin Issue whose pull request brought in the commit, or else to the admin who turned this on. Everyone who can read the repository's Issues can see it.
+        request. It is assigned to the first Assignee of the Nibfin Issue whose pull request brought in the commit, or else to the function's owner. Everyone who can read the repository's Issues can see it.
       </>
     ),
   },
@@ -40,7 +38,7 @@ const TEXTS: Record<AlertFunction, Texts> = {
         {' '}
         <code>Dependency vulnerabilities</code>
         {' '}
-        request, assigned to the admin who turned this on. Everyone who can read the repository's Issues can see it. Dependabot alerts do not cover language toolchains and standard libraries, for example the Go standard library; those need the project's own version updates.
+        request, assigned to the function's owner. Everyone who can read the repository's Issues can see it. Dependabot alerts do not cover language toolchains and standard libraries, for example the Go standard library; those need the project's own version updates.
       </>
     ),
   },
@@ -49,8 +47,7 @@ const TEXTS: Record<AlertFunction, Texts> = {
 type Props = { name: AlertFunction; installation: Installation; repository: RepositorySettings; status: Status };
 
 /** Whether an alert function is on for the repository, what it needs, and the forms that turn it on and off. */
-export function AlertsSection({ name, installation, repository: { id, sections }, status }: Props) {
-  const value = sections[name] as AlertSection | undefined;
+export function AlertsSection({ name, installation, repository: { id, fullName, functions }, status }: Props) {
   const { prerequisite, permissions, help } = TEXTS[name];
   const hidden = { function: name, installation: installation.id, repository: id };
   const names = Object.values(permissions);
@@ -59,19 +56,15 @@ export function AlertsSection({ name, installation, repository: { id, sections }
     .map(([, label]) => label);
   return (
     <Disclosure status={status}>
-      {value && (
-        <>
-          <SetBy login={value.setBy.login} at={value.setAt} />
-          <PostForm action="/settings/alerts/delete" hidden={hidden} className="flex">
-            <Button variant="destructive">Turn off</Button>
-          </PostForm>
-          <Separator />
-        </>
-      )}
+      <OwnerToggle value={functions[name]} save="/settings/alerts" remove="/settings/alerts/delete" hidden={hidden} />
+      <Separator />
       <div className="grid min-w-0 grid-cols-1 gap-1 text-sm">
         <p className="font-medium">Before it works:</p>
         <ul className="list-disc pl-5">
-          <li>{prerequisite}</li>
+          <li>
+            {`${prerequisite} `}
+            <a href={`https://github.com/${fullName}/settings/security_analysis`}>Open the repository's security settings</a>
+          </li>
           <li>{`The Plus installation has accepted read access to ${names.join(' and ')}.`}</li>
         </ul>
       </div>
@@ -82,9 +75,6 @@ export function AlertsSection({ name, installation, repository: { id, sections }
           . Until then this function does nothing; the others are not affected.
         </p>
       )}
-      <PostForm action="/settings/alerts" hidden={hidden} className="flex">
-        <Button>Turn on</Button>
-      </PostForm>
       <p className="text-sm text-muted-foreground">{help}</p>
     </Disclosure>
   );

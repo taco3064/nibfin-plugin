@@ -5,7 +5,7 @@
 import type { Env } from '../index.ts';
 import { Budget } from '../settings/budget.ts';
 import { log } from '../settings/log.ts';
-import { ALERT_FUNCTIONS, deleteSection, putSection, type AlertSection } from '../settings/store.ts';
+import { ALERT_FUNCTIONS, putSection, turnOff, type AlertSection } from '../settings/store.ts';
 import { message, redirect } from './page.ts';
 import { connectionChange, connectionTarget, storeFailed } from './settings.ts';
 
@@ -21,7 +21,7 @@ async function alertChange(request: Request, env: Env) {
   return { ...input, name, budget, target };
 }
 
-/** Turns the function on; turning it on again replaces the recorded admin. */
+/** Turns the function on, or takes it over: the signed-in admin becomes its owner. */
 export async function saveAlerts(request: Request, env: Env): Promise<Response> {
   const input = await alertChange(request, env);
   if (input instanceof Response) return input;
@@ -42,9 +42,10 @@ export async function saveAlerts(request: Request, env: Env): Promise<Response> 
 export async function removeAlerts(request: Request, env: Env): Promise<Response> {
   const input = await alertChange(request, env);
   if (input instanceof Response) return input;
-  const { objects, installation, repository, name, budget } = input;
+  const { session, objects, installation, repository, name, budget, target } = input;
   try {
-    await deleteSection(installation, { objects, budget }, repository, name);
+    const setBy = { id: session.userId, login: session.login };
+    await turnOff(installation, { objects, budget }, { id: repository, fullName: target.fullName }, name, setBy);
   } catch {
     return storeFailed(installation);
   }

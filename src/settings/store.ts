@@ -10,6 +10,17 @@
  */
 import type { Alert } from '../alerts/types.ts';
 import type { Budget } from './budget.ts';
+import {
+  ALERT_FUNCTIONS,
+  DEFAULT_FUNCTIONS,
+  resolveState,
+  type AlertFunction,
+  type Choice,
+  type DefaultFunction,
+  type Owner,
+} from './defaults.ts';
+
+export { ALERT_FUNCTIONS, type AlertFunction };
 
 export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql', 'dependabot'] as const;
 export type FunctionName = (typeof FUNCTIONS)[number];
@@ -70,24 +81,24 @@ export type NotionTokens = Pick<NotionAuth, 'accessToken' | 'refreshToken'>;
 
 export type NotionUse = { repositoryId: number; section: NotionSection };
 
-/** The `proposal` section of a repository: Worker Proposal sync is on, and who turned it on. */
-export type ProposalSection = {
-  setBy: { id: number; login: string };
-  setAt: string;
+/** The `proposal` section of a repository: the saved choice about Worker Proposal sync. */
+export type ProposalSection = Choice;
+
+/** The section of an alert function: the saved choice about it. */
+export type AlertSection = Choice;
+
+/** One repository's records of an alert function; `account` is its owner, when a person. */
+export type AlertScope = { function: AlertFunction; repositoryId: number; account?: Owner | null };
+
+/** What the object answers about repositories. */
+export type StoredRepositories = {
+  repositories: Record<number, RepositoryEntry | undefined>;
+  mappings: Mapping[];
+  /** Who added each repository, or else who installed the App, where recorded. */
+  owners: Record<number, Owner | undefined>;
+  /** The owner found not to be admin, by repository and function. */
+  pauses: Record<number, Partial<Record<DefaultFunction, number>> | undefined>;
 };
-
-/** The functions that collect a repository's alerts in one request. */
-export const ALERT_FUNCTIONS = ['codeql', 'dependabot'] as const;
-export type AlertFunction = (typeof ALERT_FUNCTIONS)[number];
-
-/** The section of an alert function: it is on, and who turned it on. */
-export type AlertSection = {
-  setBy: { id: number; login: string };
-  setAt: string;
-};
-
-/** One repository's records of an alert function. */
-export type AlertScope = { function: AlertFunction; repositoryId: number };
 
 export type WaitingAlert = { version: string; alert: Alert; storedAt: string };
 
@@ -104,7 +115,10 @@ export type AlertRecord =
 /** What the job that files a repository's alerts reads of them. */
 export type WaitingAlerts = {
   fullName: string | null;
-  section: AlertSection | null;
+  /** Who the function files for; null while it is off or waits for confirmation. */
+  owner: Owner | null;
+  /** Whether a pause is recorded. */
+  paused: boolean;
   /** The oldest first. */
   alerts: WaitingAlert[];
   /** The number of the request last written. */
@@ -148,7 +162,12 @@ const summary = ({ workspaceId, workspaceName, botId, authorizedBy }: NotionAuth
 
 const alertPrefix = ({ function: name, repositoryId }: AlertScope) => `alert:${name}:${repositoryId}:`;
 const requestKey = ({ function: name, repositoryId }: AlertScope) => `alert-request:${name}:${repositoryId}`;
+const INSTALLER = 'installer';
+const ownerKey = (repositoryId: number) => `owner:${repositoryId}`;
+const pauseKey = (name: DefaultFunction, repositoryId: number) => `paused:${name}:${repositoryId}`;
 const isAlertFunction = (name: FunctionName): name is AlertFunction => (ALERT_FUNCTIONS as readonly string[]).includes(name);
+const isDefaultFunction = (name: FunctionName): name is DefaultFunction =>
+  (DEFAULT_FUNCTIONS as readonly string[]).includes(name);
 
 const notionSection = (entry: RepositoryEntry | undefined) => entry?.sections.notion as NotionSection | undefined;
 
@@ -156,6 +175,9 @@ type Command =
   | { command: 'get-repositories'; ids: number[] }
   | { command: 'put-section'; repositoryId: number; fullName: string; section: FunctionName; value: unknown }
   | { command: 'delete-section'; repositoryId: number; section: FunctionName }
+  | { command: 'turn-off'; repositoryId: number; fullName: string; section: DefaultFunction; value: Choice }
+  | { command: 'record-owner'; repositoryIds: number[] | null; owner: Owner }
+  | { command: 'set-pause'; function: DefaultFunction; repositoryId: number; ownerId: number | null }
   | { command: 'put-mapping'; mapping: Mapping }
   | { command: 'delete-mapping'; function: FunctionName; sourceRepositoryId: number }
   | { command: 'put-link'; link: Link }
@@ -217,6 +239,12 @@ export class PlusInstallation {
         return this.putSection(command);
       case 'delete-section':
         return this.deleteSection(command.repositoryId, command.section);
+      case 'turn-off':
+        return this.turnOff(command);
+      case 'record-owner':
+        return this.recordOwner(command.repositoryIds, command.owner);
+      case 'set-pause':
+        return this.setPause(command);
       case 'put-mapping':
         return this.putMapping(command.mapping);
       case 'delete-mapping':
@@ -284,13 +312,59 @@ export class PlusInstallation {
     }
     const mappings = [...(await this.storage.list<Mapping>({ prefix: 'mapping:' })).values()]
       .filter((mapping) => ids.includes(mapping.source.repositoryId));
-    return { repositories, mappings };
+    return { repositories, mappings, ...await this.ownership(ids) };
+  }
+
+  /** The recorded owner and pauses of each repository. */
+  private async ownership(ids: number[]): Promise<Pick<StoredRepositories, 'owners' | 'pauses'>> {
+    const stored = await this.getMany<unknown>([
+      INSTALLER,
+      ...ids.map(ownerKey),
+      ...DEFAULT_FUNCTIONS.flatMap((name) => ids.map((id) => pauseKey(name, id))),
+    ]);
+    const owners: StoredRepositories['owners'] = {};
+    const pauses: StoredRepositories['pauses'] = {};
+    for (const id of ids) {
+      const owner = stored.get(ownerKey(id)) ?? stored.get(INSTALLER);
+      if (owner) owners[id] = owner as Owner;
+      for (const name of DEFAULT_FUNCTIONS) {
+        const paused = stored.get(pauseKey(name, id)) as number | undefined;
+        if (paused !== undefined) (pauses[id] ??= {})[name] = paused;
+      }
+    }
+    return { owners, pauses };
   }
 
   private async putSection({ repositoryId, fullName, section, value }: Extract<Command, { command: 'put-section' }>) {
     const key = repositoryKey(repositoryId);
     const sections = { ...(await this.getOne<RepositoryEntry>(key))?.sections, [section]: value };
+    // A new choice starts without the pause of an earlier owner.
+    if (isDefaultFunction(section)) await this.remove([pauseKey(section, repositoryId)]);
     await this.storage.put({ [key]: { fullName, sections } satisfies RepositoryEntry });
+    return null;
+  }
+
+  /**
+   * Stores that a function is off, since a function without a section is on. An alert function's
+   * records go first, so that a failure leaves it on, to be turned off again.
+   */
+  private async turnOff({ repositoryId, fullName, section, value }: Extract<Command, { command: 'turn-off' }>) {
+    if (isAlertFunction(section)) await this.removeAlerts({ function: section, repositoryId });
+    return this.putSection({ command: 'put-section', repositoryId, fullName, section, value });
+  }
+
+  /** Records who installed the App, or with repositories, who added them. */
+  private async recordOwner(repositoryIds: number[] | null, owner: Owner) {
+    for (const batch of batches(repositoryIds?.map(ownerKey) ?? [INSTALLER])) {
+      await this.storage.put(Object.fromEntries(batch.map((key) => [key, owner])));
+    }
+    return null;
+  }
+
+  private async setPause({ function: name, repositoryId, ownerId }: Extract<Command, { command: 'set-pause' }>) {
+    const key = pauseKey(name, repositoryId);
+    if (ownerId === null) await this.remove([key]);
+    else await this.storage.put({ [key]: ownerId });
     return null;
   }
 
@@ -300,15 +374,14 @@ export class PlusInstallation {
     const entry = await this.getOne<RepositoryEntry>(key);
     if (!entry) return null;
     const sections = Object.fromEntries(Object.entries(entry.sections).filter(([name]) => name !== section));
-    // An alert function's records go first, so that a failure leaves the section to delete again.
-    if (isAlertFunction(section)) await this.removeAlerts({ function: section, repositoryId });
     if (Object.keys(sections).length) await this.storage.put({ [key]: { ...entry, sections } satisfies RepositoryEntry });
     else await this.remove([key]);
     return null;
   }
 
   private async removeAlerts(scope: AlertScope) {
-    await this.remove([...(await this.storage.list({ prefix: alertPrefix(scope) })).keys(), requestKey(scope)]);
+    const records = [...(await this.storage.list({ prefix: alertPrefix(scope) })).keys()];
+    await this.remove([...records, requestKey(scope), pauseKey(scope.function, scope.repositoryId)]);
   }
 
   /** The keys of the alert records of every alert function, for the repositories in scope. */
@@ -323,14 +396,18 @@ export class PlusInstallation {
     return keys;
   }
 
-  private async alertSection({ function: name, repositoryId }: AlertScope) {
+  /** The entry of the repository, and whether and for whom an alert function is on there. */
+  private async alertState({ function: name, repositoryId, account }: AlertScope) {
     const entry = await this.getOne<RepositoryEntry>(repositoryKey(repositoryId));
-    return { entry, section: entry?.sections[name] as AlertSection | undefined };
+    const { owners, pauses } = await this.ownership([repositoryId]);
+    const choice = entry?.sections[name] as AlertSection | undefined;
+    const { owner } = resolveState({ choice, recorded: owners[repositoryId], account });
+    return { entry, owner, paused: pauses[repositoryId]?.[name] !== undefined };
   }
 
   /** Stores an alert to file, unless it was already filed at its version or was dismissed. */
   private async raiseAlert({ alert, reopened, ...scope }: Extract<Command, { command: 'raise-alert' }>) {
-    if (!(await this.alertSection(scope)).section) return 'off';
+    if (!(await this.alertState(scope)).owner) return 'off';
     const key = `${alertPrefix(scope)}${alert.number}`;
     const known = await this.getOne<AlertRecord>(key);
     const version = alert.commit ?? 'none';
@@ -345,13 +422,13 @@ export class PlusInstallation {
   }
 
   private async dismissAlert({ number, ...scope }: Extract<Command, { command: 'dismiss-alert' }>) {
-    if (!(await this.alertSection(scope)).section) return null;
+    if (!(await this.alertState(scope)).owner) return null;
     await this.storage.put({ [`${alertPrefix(scope)}${number}`]: { state: 'dismissed' } satisfies AlertRecord });
     return null;
   }
 
   private async waitingAlerts(scope: Extract<Command, { command: 'waiting-alerts' }>): Promise<WaitingAlerts> {
-    const { entry, section } = await this.alertSection(scope);
+    const { entry, owner, paused } = await this.alertState(scope);
     const records = await this.storage.list<AlertRecord>({ prefix: alertPrefix(scope) });
     const alerts = [...records.values()]
       .flatMap((record): WaitingAlert[] => (record.state === 'waiting'
@@ -359,18 +436,20 @@ export class PlusInstallation {
         : []))
       .sort((a, b) => a.storedAt.localeCompare(b.storedAt) || a.alert.number - b.alert.number);
     const request = await this.getOne<number>(requestKey(scope));
-    return { fullName: entry?.fullName ?? null, section: section ?? null, alerts, request: request ?? null };
+    return { fullName: entry?.fullName ?? null, owner, paused, alerts, request: request ?? null };
   }
 
   /**
    * Marks the named alerts filed, or drops them so that a redelivery can raise them again. One
    * that no longer waits as it was read, raised again since at another commit or dismissed, stays.
-   * Repeating it changes nothing.
+   * When none of the named alerts has a record any more, they were removed meanwhile and nothing is
+   * written. Repeating it changes nothing.
    */
   private async settleAlerts({ alerts, filed, request, ...scope }: Extract<Command, { command: 'settle-alerts' }>) {
-    if (!(await this.alertSection(scope)).section) return null;
+    if (!(await this.alertState(scope)).owner) return null;
     const keyOf = ({ number }: SettledAlert) => `${alertPrefix(scope)}${number}`;
     const stored = await this.getMany<AlertRecord>(alerts.map(keyOf));
+    if (alerts.length && !stored.size) return null;
     const ended = alerts.filter((settled) => {
       const record = stored.get(keyOf(settled));
       return record?.state === 'waiting' && record.version === settled.version && record.storedAt === settled.storedAt;
@@ -576,6 +655,9 @@ export class PlusInstallation {
     }
     // The alert records go with their repository, also one whose Notion section is kept.
     keys.push(...await this.alertKeys(scope));
+    const paused = [...(await this.storage.list({ prefix: 'paused:' })).keys()];
+    keys.push(...paused.filter((key) => covers(scope, Number(key.split(':')[2]))));
+    keys.push(...scope === 'all' ? [INSTALLER, ...(await this.storage.list({ prefix: 'owner:' })).keys()] : scope.map(ownerKey));
     if (scope === 'all') {
       if (!kept) {
         await this.storage.deleteAll();
@@ -615,11 +697,7 @@ async function send<T>(installationId: number, { objects, budget }: Store, comma
 }
 
 export const getRepositories = (installationId: number, store: Store, ids: number[]) =>
-  send<{ repositories: Record<number, RepositoryEntry | undefined>; mappings: Mapping[] }>(
-    installationId,
-    store,
-    { command: 'get-repositories', ids },
-  );
+  send<StoredRepositories>(installationId, store, { command: 'get-repositories', ids });
 
 export const putSection = (
   installationId: number,
@@ -637,6 +715,34 @@ export const putSection = (
 
 export const deleteSection = (installationId: number, store: Store, repositoryId: number, section: FunctionName) =>
   send<null>(installationId, store, { command: 'delete-section', repositoryId, section });
+
+/** Turns off a function that is on by default, deleting what an alert function recorded. */
+export const turnOff = (
+  installationId: number,
+  store: Store,
+  repository: { id: number; fullName: string },
+  section: DefaultFunction,
+  setBy: Owner,
+) => send<null>(installationId, store, {
+  command: 'turn-off',
+  repositoryId: repository.id,
+  fullName: repository.fullName,
+  section,
+  value: { off: true, setBy, setAt: new Date().toISOString() },
+});
+
+/** Records `owner` as who installed the App, or with repository ids, as who added them. */
+export const recordOwner = (installationId: number, store: Store, owner: Owner, repositoryIds: number[] | null = null) =>
+  send<null>(installationId, store, { command: 'record-owner', repositoryIds, owner });
+
+/** Records that `ownerId` was found not to be admin; null ends the pause. */
+export const setPause = (
+  installationId: number,
+  store: Store,
+  name: DefaultFunction,
+  repositoryId: number,
+  ownerId: number | null,
+) => send<null>(installationId, store, { command: 'set-pause', function: name, repositoryId, ownerId });
 
 /** Writes the mapping and returns the one it replaced. */
 export const putMapping = (installationId: number, store: Store, mapping: Mapping) =>
@@ -715,7 +821,7 @@ export const planNotionRevoke = (installationId: number, store: Store, key: Noti
 export const finishNotionRevoke = (installationId: number, store: Store, key: NotionAuthKey) =>
   send<NotionUse[]>(installationId, store, { command: 'finish-notion-revoke', key });
 
-/** Keeps an alert to file: `off` without the function's section, `known` when it needs no filing. */
+/** Keeps an alert to file: `off` while the function is not on, `known` when it needs no filing. */
 export const raiseAlert = (installationId: number, store: Store, scope: AlertScope, alert: Alert, reopened: boolean) =>
   send<'off' | 'known' | 'waiting'>(installationId, store, { command: 'raise-alert', ...scope, alert, reopened });
 

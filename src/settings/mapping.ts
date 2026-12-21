@@ -98,6 +98,21 @@ export function stillAdmin(
 }
 
 /**
+ * `adminStillFor` for the owner of a function that is on by default: an account that was renamed or
+ * deleted, which the permission read answers with 404, is no longer admin either.
+ */
+export async function ownerStillAdmin(
+  credentials: AppCredentials,
+  repository: RepositoryRef,
+  owner: Setter,
+  held?: string,
+): Promise<SideCheck> {
+  const checked = await adminStillFor(credentials, repository, owner, held);
+  const gone = !checked.ok && checked.reason !== 'inactive' && checked.step === 'permission' && checked.status === 404;
+  return gone ? { ok: false, reason: 'inactive' } : checked;
+}
+
+/**
  * Checks one side of a mapping: whether its setter is still admin of that repository. `held` is a
  * token already issued for that side; without it one is issued, limited to that repository.
  */

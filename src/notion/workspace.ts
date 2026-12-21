@@ -9,6 +9,7 @@
  */
 import type { JobNamespace } from '../index.ts';
 import type { WorkerEvent } from '../proposal/payload.ts';
+import type { Owner } from '../settings/defaults.ts';
 import type { PageKey, Store } from '../settings/store.ts';
 import { MAX_HANDOFFS } from './budget.ts';
 
@@ -39,6 +40,9 @@ export type WorkerSyncInput = {
   installationId: number;
   repositoryId: number;
   event: WorkerEvent;
+  /** From the event, with the personal account; a job stored before they were added has neither. */
+  fullName?: string;
+  account?: Owner | null;
 };
 
 /** What a filing job is started with. It holds no credential. */

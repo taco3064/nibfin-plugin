@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-import { deleteSection, finishRemoval } from '../../src/settings/store.ts';
-import { dependabotPayload as dependabot, payload, World } from './helpers.ts';
+import { finishRemoval, turnOff } from '../../src/settings/store.ts';
+import { dependabotPayload as dependabot, payload, REPO, SETTER, World } from './helpers.ts';
 
 let world: World;
 
@@ -79,7 +79,7 @@ test('both functions keep their own request and records, and turning one off lea
   const kept = () => world.objects.keys(1).filter((key) => key.startsWith('alert'));
   assert.deepEqual(kept(), ['alert-request:codeql:10', 'alert-request:dependabot:10', 'alert:codeql:10:1', 'alert:dependabot:10:1']);
 
-  await deleteSection(1, world.objects.store(), 10, 'dependabot');
+  await turnOff(1, world.objects.store(), { id: 10, fullName: REPO }, 'dependabot', SETTER);
   assert.deepEqual(kept(), ['alert-request:codeql:10', 'alert:codeql:10:1']);
   await world.enable();
   await file(dependabot({ number: 2 }));
