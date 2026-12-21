@@ -44,6 +44,8 @@ test('invalid input fails every subject without a call', async () => {
     [{ ...valid, assignee: '' }, /assignee/],
     [{ ...valid, run: { marker: 'plain', since: SINCE } }, /run marker/],
     [{ ...valid, run: { marker: '<!-- a\nb -->', since: SINCE } }, /run marker/],
+    [{ ...valid, run: { marker: '<!-- a', since: SINCE } }, /run marker/],
+    [{ ...valid, run: { marker: '<!-->', since: SINCE } }, /run marker/],
     [{ ...valid, run: { marker: runMarker('42'), since: 'yesterday' } }, /run start/],
     [withMarkers({}), /leg marker/],
     [withMarkers({ linux: 'plain' }), /leg marker/],

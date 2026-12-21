@@ -18,7 +18,8 @@ export { cap, fence, MAX_REASON, type Carry, type Filed, type Legs, type LegText
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /** A one-line HTML comment, so a marker stays hidden where it is written. */
-const MARKER = /^<!--[^\n]*-->$/;
+const isMarker = (text: string) =>
+  text.startsWith('<!--') && text.slice(4).endsWith('-->') && !text.includes('\n');
 /** What an extra label of a subject may be. */
 const LABEL = /^[A-Za-z0-9 _.:-]{1,50}$/;
 
@@ -43,13 +44,13 @@ export type Filing = {
 function inputProblem({ repository, assignee, run, subjects }: Omit<Filing, 'client'>): string | undefined {
   if (!REPOSITORY.test(repository)) return 'repository is not an owner/repo name';
   if (!assignee) return 'assignee is empty';
-  if (!MARKER.test(run.marker)) return 'run marker is not a one-line HTML comment';
+  if (!isMarker(run.marker)) return 'run marker is not a one-line HTML comment';
   if (Number.isNaN(Date.parse(run.since))) return 'run start is not a date';
   for (const { legs, labels, assignee: named } of subjects) {
     if (named !== undefined && typeof named !== 'string') return 'a subject assignee is not a string';
     if (labels?.some((l) => !LABEL.test(l) || l === REQUEST_LABEL)) return 'an extra label is unusable';
     for (const platform of legs?.platforms ?? []) {
-      if (!MARKER.test(legs?.markers[platform] ?? '')) return 'a leg marker is missing or not a one-line HTML comment';
+      if (!isMarker(legs?.markers[platform] ?? '')) return 'a leg marker is missing or not a one-line HTML comment';
     }
   }
   return undefined;

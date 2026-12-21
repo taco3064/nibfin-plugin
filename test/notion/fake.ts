@@ -118,8 +118,8 @@ export class World {
   readonly jobs: Namespace<JobMemory>;
   readonly env: Env;
   readonly output: Mock<typeof console.log>;
-  /** Every fetch, as `METHOD url`, with its Authorization header. */
-  calls: { call: string; auth: string; body: string }[] = [];
+  /** Every fetch, as `METHOD url`, with its hostname and Authorization header. */
+  calls: { call: string; hostname: string; auth: string; body: string }[] = [];
   /** Blocks of the pages by id, and the first level of each page. */
   blocks = new Map<string, ReturnType<typeof blockOf>>();
   children = new Map<string, ReturnType<typeof blockOf>[]>();
@@ -155,11 +155,11 @@ export class World {
     this.github.install();
     const github = globalThis.fetch;
     mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
-      const { host, pathname, search, searchParams } = new URL(url);
+      const { host, hostname, pathname, search, searchParams } = new URL(url);
       const method = init.method as string;
       const auth = new Headers(init.headers).get('Authorization') ?? '';
       const body = init.body === undefined ? '' : String(init.body);
-      this.calls.push({ call: `${method} ${host}${pathname}`, auth, body });
+      this.calls.push({ call: `${method} ${host}${pathname}`, hostname, auth, body });
       const replaced = this.answers.get(`${method} ${pathname}`);
       if (replaced) return replaced({ auth, body });
       if (host === 'api.notion.com') return this.notion(method, pathname, searchParams, auth, body);
