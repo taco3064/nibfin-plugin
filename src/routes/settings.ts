@@ -1,6 +1,7 @@
 /*
  * The settings page and the routes that save and delete a mapping, a filing setting, a Worker
- * Proposal sync setting, a Sentry connection or a Notion page mapping, and revoke a Notion connection. What the user may see and change
+ * Proposal sync setting, the connection of a Sentry internal integration or a Notion page mapping,
+ * and revoke a Notion connection. What the user may see and change
  * is read live with the user's own token on every request; ids the browser sends are never trusted
  * without that check.
  */
@@ -8,6 +9,7 @@ import { createElement } from 'react';
 import { installationTokenFor, type AppCredentials, type Failure } from '../github/app.ts';
 import type { Env } from '../index.ts';
 import { parseConnection, type SentryConnection } from '../sentry/connection.ts';
+import { sentryApp } from '../sentry/integration.ts';
 import { listChildren, revokeToken } from '../notion/api.ts';
 import { MAX_ROUTE_GITHUB_CALLS, MAX_SAVE_NOTION_CALLS, NotionCalls } from '../notion/budget.ts';
 import { dropAndRestore, NotionConnection, revokeConnection, type Stores } from '../notion/connection.ts';
@@ -28,6 +30,7 @@ import {
   getNotionAuth,
   linkKey,
   listNotionAuths,
+  listSentryAuths,
   planNotionRevoke,
   putLink,
   putMapping,
@@ -47,6 +50,7 @@ import { InstallationsPage } from '../ui/pages/installations.tsx';
 import { NotFoundPage } from '../ui/pages/not-found.tsx';
 import { SignInPage } from '../ui/pages/sign-in.tsx';
 import type { Connections } from '../ui/sections/notion.tsx';
+import type { SentryConnections } from '../ui/sections/sentry.tsx';
 import { client, message, page, redirect, sameOrigin } from './page.ts';
 
 const REFUSALS: Record<Refusal, string> = {
@@ -110,12 +114,18 @@ export async function settings(request: Request, env: Env): Promise<Response> {
   const admin = repositories.items.filter((repository) => repository.admin);
   let known: RepositorySettings[] = [];
   const connections: Connections = { all: [], own: [] };
+  // Sentry's public integration is offered only while it is fully configured.
+  const sentry: SentryConnections | undefined = sentryApp(env) && env.SENTRY_INSTALLATIONS ? { all: [], own: [] } : undefined;
   if (admin.length) {
     try {
       // One read for all of them; a repository the user does not administer is never sent.
       known = await repositorySettings(env, installation.id, admin, budget, installation.account);
       connections.all = await listNotionAuths(installation.id, { objects: context.objects, budget });
       connections.own = connections.all.filter((auth) => auth.authorizedBy.id === context.session.userId);
+      if (sentry) {
+        sentry.all = await listSentryAuths(installation.id, { objects: context.objects, budget });
+        sentry.own = sentry.all.filter((auth) => auth.connectedBy.id === context.session.userId);
+      }
     } catch {
       return storeFailed(installation.id);
     }
@@ -123,7 +133,7 @@ export async function settings(request: Request, env: Env): Promise<Response> {
   const others = repositories.items.filter((repository) => !repository.admin);
   const { origin } = new URL(request.url);
   const { truncated } = repositories;
-  return page(200, createElement(InstallationPage, { installation, truncated, origin, repositories: known, connections, others }));
+  return page(200, createElement(InstallationPage, { installation, truncated, origin, repositories: known, connections, sentry, others }));
 }
 
 type Change = Visit & { form: URLSearchParams; name: FunctionName; installation: number; source: number };

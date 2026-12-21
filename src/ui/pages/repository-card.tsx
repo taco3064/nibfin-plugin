@@ -8,13 +8,19 @@ import { MappingRow } from '../sections/mapping-row.tsx';
 import { type Connections, NotionSection } from '../sections/notion.tsx';
 import { ProposalSection } from '../sections/proposal.tsx';
 import { RetestSection } from '../sections/retest.tsx';
-import { SentrySection } from '../sections/sentry.tsx';
+import { type SentryConnections, SentrySection } from '../sections/sentry.tsx';
 import { TITLES } from '../titles.ts';
 
-type Props = { repository: RepositorySettings; installation: Installation; origin: string; connections: Connections };
+type Props = {
+  repository: RepositorySettings;
+  installation: Installation;
+  origin: string;
+  connections: Connections;
+  sentry?: SentryConnections;
+};
 
 /** An administered repository, with a disclosure for each function. */
-export function RepositoryCard({ repository, installation: owner, origin, connections }: Props) {
+export function RepositoryCard({ repository, installation: owner, origin, connections, sentry: sentryConnections }: Props) {
   const installation = owner.id;
   const { id, fullName, sections, mappings } = repository;
   const others = mappings.filter((mapping) => mapping.function !== 'retest');
@@ -36,7 +42,14 @@ export function RepositoryCard({ repository, installation: owner, origin, connec
         <FilingSection installation={installation} repository={repository} status={filing} />
         <NotionSection installation={installation} repository={repository} connections={connections} status={notion} />
         <ProposalSection installation={installation} repository={repository} status={proposal} />
-        <SentrySection installation={installation} repository={id} origin={origin} section={sections.sentry} status={sentry} />
+        <SentrySection
+          installation={installation}
+          repository={id}
+          origin={origin}
+          section={sections.sentry}
+          status={sentry}
+          connections={sentryConnections}
+        />
         <AlertsSection name="codeql" installation={owner} repository={repository} status={codeql} />
         <AlertsSection name="dependabot" installation={owner} repository={repository} status={dependabot} />
       </div>

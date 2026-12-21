@@ -85,6 +85,7 @@ test('a removal plan reads only, and finishing keeps what is not yet cleaned up 
   const before = objects.keys(1);
 
   assert.deepEqual(await planRemoval(1, objects.store(), 'all'), {
+    sentry: [],
     installations: {
       2: { links: ['link:20:retest:1:10'], mappings: [] },
       3: {

@@ -1,8 +1,9 @@
 /*
  * A user's connection of one Sentry project to one repository (Proposal R13.6, R13.9). It is the
  * `sentry` section of that repository, in its installation's object, so removing Plus deletes it
- * with its credentials. The values are validated here, from the settings form, before they are
- * stored.
+ * with its credentials. It has two forms: one through an internal integration, which holds its own
+ * secrets, and one through Plus's public integration, which names a connected Sentry installation.
+ * The values of the settings forms are validated here before they are stored.
  */
 
 export const REGIONS = ['us', 'de'] as const;
@@ -35,6 +36,24 @@ export type SentryConnection = ConnectionFields & {
   setAt: string;
 };
 
+/** A project chosen from an organization connected through the public integration. */
+export type PublicConnection = {
+  sentryInstallation: string;
+  organization: string;
+  region: Region;
+  /** Matches the webhook's project, so that renaming the project keeps it filing. */
+  projectId: string;
+  projectSlug: string;
+  verification?: VerificationFields;
+  setBy: { id: number; login: string };
+  setAt: string;
+};
+
+export type SentryConnectionSection = SentryConnection | PublicConnection;
+
+/** Whether the section is of the public integration: only an internal one stores a client secret. */
+export const isPublic = (section: SentryConnectionSection): section is PublicConnection => !('clientSecret' in section);
+
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,99}$/;
 /** Printable ASCII without spaces, which is also what an HTTP header can carry. */
 const SECRET = /^[\x21-\x7e]{1,512}$/;
@@ -43,6 +62,8 @@ const SEGMENT = /^[A-Za-z0-9._@-]+$/;
 
 const isSegment = (value: string) => SEGMENT.test(value) && value !== '.' && value !== '..';
 const isDirectory = (value: string) => value.length <= 200 && value.split('/').every(isSegment);
+
+export const isSlug = (value: unknown): value is string => typeof value === 'string' && SLUG.test(value);
 
 export type Parsed = { ok: true; value: ConnectionFields } | { ok: false; problem: string };
 
@@ -64,14 +85,25 @@ export function parseConnection(form: URLSearchParams): Parsed {
   const value: ConnectionFields = { organization, region, projectSlug, clientSecret };
   if (apiToken) value.apiToken = apiToken;
 
+  const verification = parseVerification(form);
+  if (!verification.ok) return verification;
+  if (verification.value) value.verification = verification.value;
+  return { ok: true, value };
+}
+
+export type ParsedVerification = { ok: true; value?: VerificationFields } | { ok: false; problem: string };
+
+/** Reads the optional verification fields of a form; no value when all of them are empty. */
+export function parseVerification(form: URLSearchParams): ParsedVerification {
+  const field = (name: string) => form.get(name)?.trim() ?? '';
+  const bad = (problem: string): ParsedVerification => ({ ok: false, problem });
   const workflow = field('workflow');
   const sourceDir = field('sourceDir').replace(/\/+$/, '');
   const siteBase = field('siteBase').replace(/^\/+|\/+$/g, '');
-  if (!workflow && !sourceDir && !siteBase) return { ok: true, value };
+  if (!workflow && !sourceDir && !siteBase) return { ok: true };
   if (!workflow || !sourceDir) return bad('Verification needs both the deploy workflow and the source directory.');
   if (!WORKFLOW.test(workflow)) return bad('The deploy workflow must be a .yml or .yaml file name.');
   if (!isDirectory(sourceDir)) return bad('The source directory must be a relative path inside the repository.');
   if (siteBase && !isSegment(siteBase)) return bad('The site base must be one path segment.');
-  value.verification = { workflow, sourceDir, ...(siteBase ? { siteBase } : {}) };
-  return { ok: true, value };
+  return { ok: true, value: { workflow, sourceDir, ...(siteBase ? { siteBase } : {}) } };
 }

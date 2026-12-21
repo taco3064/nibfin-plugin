@@ -6,6 +6,8 @@ import { mock } from 'node:test';
 import worker, { type Env } from '../../src/index.ts';
 import { sealSession, SESSION_COOKIE, type Session } from '../../src/session/cookie.ts';
 import { Budget } from '../../src/settings/budget.ts';
+import type { AppEnv } from '../../src/sentry/integration.ts';
+import { SentryInstallation } from '../../src/sentry/installation.ts';
 import { PlusInstallation, type Mapping, type ObjectStorage, type Store } from '../../src/settings/store.ts';
 
 export const ORIGIN = 'https://plus.example';
@@ -48,9 +50,46 @@ export class MemoryStorage implements ObjectStorage {
 
 type Sent = { id: number; command: string };
 
+/** The index objects of the Sentry public integration, one per Sentry installation id. */
+export class MemoryIndex {
+  storages = new Map<string, MemoryStorage>();
+  /** Commands that fail. */
+  failing = new Set<string>();
+
+  storage(name: string): MemoryStorage {
+    let storage = this.storages.get(name);
+    if (!storage) this.storages.set(name, storage = new MemoryStorage());
+    return storage;
+  }
+
+  /** The App installation the entry of `name` leads to. */
+  entry(name: string): unknown {
+    return this.storage(name).data.get('installation');
+  }
+
+  idFromName(name: string) {
+    return { name };
+  }
+
+  get(id: object) {
+    const { name } = id as { name: string };
+    return {
+      fetch: async (request: Request) => {
+        const { command } = await request.clone().json() as { command: string };
+        if (this.failing.has(command)) return new Response('failed', { status: 500 });
+        return new SentryInstallation({ storage: this.storage(name) }).fetch(request);
+      },
+    };
+  }
+}
+
 export class MemoryObjects {
   storages = new Map<number, MemoryStorage>();
   sent: Sent[] = [];
+  /** What the objects are constructed with. */
+  env: AppEnv = {};
+  /** One instance per installation, as the runtime keeps it while requests overlap. */
+  private readonly instances = new Map<number, PlusInstallation>();
   /** Commands that fail, as `<installation> <command>`; `*` matches any installation. */
   failing = new Set<string>();
   /** Runs before a command reaches its object, to place another request between two commands. */
@@ -80,7 +119,9 @@ export class MemoryObjects {
         if (this.failing.has(`${installation} ${command}`) || this.failing.has(`* ${command}`)) {
           return new Response('failed', { status: 500 });
         }
-        return new PlusInstallation({ storage: this.storage(installation) }).fetch(request);
+        let instance = this.instances.get(installation);
+        if (!instance) this.instances.set(installation, instance = new PlusInstallation({ storage: this.storage(installation) }, this.env));
+        return instance.fetch(request);
       },
     };
   }
@@ -133,7 +174,8 @@ export class FakeGitHub {
   install() {
     mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
       const { pathname, searchParams } = new URL(url);
-      const route = `${init.method} ${pathname}`;
+      // A read may leave the method out.
+      const route = `${init.method ?? 'GET'} ${pathname}`;
       const body = init.body === undefined ? null : String(init.body);
       this.calls.push({ route, auth: new Headers(init.headers).get('Authorization'), body });
       const answer = this.answers.get(route);

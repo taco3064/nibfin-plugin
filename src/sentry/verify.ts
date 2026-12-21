@@ -9,7 +9,7 @@
  */
 import type { FilingClient } from '../filing/index.ts';
 import { isRecord, type SentryIssue } from './payload.ts';
-import { sentryGet } from './api.ts';
+import { SentryApiError, sentryGet } from './api.ts';
 import type { Region, VerificationFields } from './connection.ts';
 
 /** The `failed` of an error that could not be checked because nothing says how to. */
@@ -27,8 +27,11 @@ export type Verification =
   | { verified: false; release?: string; failed: string };
 
 export type VerifyConfig = VerificationFields & {
-  /** Reads the Sentry issue's latest event. */
-  token: string;
+  /**
+   * Reads the Sentry issue's latest event. A function is asked only when an error is verified, and
+   * once more with a token Sentry answered 401 to.
+   */
+  token: string | ((rejected: string | null) => Promise<string>);
   organization: string;
   region: Region;
 };
@@ -109,12 +112,25 @@ function frameName(f: Record<string, unknown>): string | undefined {
 
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 
+/** The latest event of the Sentry issue. */
+async function latestEvent(issue: SentryIssue, { token, region, organization }: VerifyConfig): Promise<unknown> {
+  const path = `organizations/${organization}/issues/${issue.id}/events/latest/`;
+  if (typeof token === 'string') return sentryGet(token, region, path);
+  const held = await token(null);
+  try {
+    return await sentryGet(held, region, path);
+  } catch (error) {
+    if (!(error instanceof SentryApiError) || error.status !== 401) throw error;
+    return sentryGet(await token(held), region, path);
+  }
+}
+
 async function check(issue: SentryIssue, { repository, github, config }: VerifyDeps): Promise<Verification> {
   if (!config) return fail(NOT_CONFIGURED);
-  const { token, region, organization, workflow, sourceDir } = config;
+  const { workflow, sourceDir } = config;
   let event: unknown;
   try {
-    event = await sentryGet(token, region, `organizations/${organization}/issues/${issue.id}/events/latest/`);
+    event = await latestEvent(issue, config);
   } catch (error) {
     return fail((error as Error).message);
   }

@@ -3,6 +3,7 @@ export { FilingJob } from './filing/job.ts';
 export { PlusInstallation } from './settings/store.ts';
 export { SpecSyncJob } from './notion/job.ts';
 export { NotionWorkspace } from './notion/workspace.ts';
+export { SentryInstallation } from './sentry/installation.ts';
 import { removeAlerts, saveAlerts } from './routes/alerts-settings.ts';
 import { github } from './routes/github.ts';
 import { health } from './routes/health.ts';
@@ -10,6 +11,8 @@ import { callback, login, logout } from './routes/login.ts';
 import { notionEvents } from './routes/notion-events.ts';
 import { notionCallback, notionConnect } from './routes/notion-oauth.ts';
 import { sentry } from './routes/sentry.ts';
+import { chooseSentryProject, revokeSentry, saveSentryChoice, sentryCallback, sentryConnect } from './routes/sentry-connect.ts';
+import { sentryIntegration } from './routes/sentry-integration.ts';
 import {
   removeConnection,
   removeFiling,
@@ -60,6 +63,12 @@ export type Env = {
   SPEC_SYNC_JOB?: JobNamespace;
   /** The Durable Object binding of the job that files a repository's new alerts. */
   ALERT_JOB?: JobNamespace;
+  /** The client id and secret of Plus's Sentry public integration, and the slug Sentry gave it. */
+  SENTRY_INTEGRATION_CLIENT_ID?: string;
+  SENTRY_INTEGRATION_CLIENT_SECRET?: string;
+  SENTRY_INTEGRATION_SLUG?: string;
+  /** The Durable Object binding of the index, one object per Sentry installation of the integration. */
+  SENTRY_INSTALLATIONS?: ObjectNamespace;
 };
 
 /** The part of the Workers execution context that the handlers use. */
@@ -77,6 +86,12 @@ const routes = new Map<string, Handler>([
   ['GET /notion/connect', notionConnect],
   ['GET /notion/oauth/callback', notionCallback],
   ['POST /sentry', sentry],
+  ['POST /sentry/integration', sentryIntegration],
+  ['GET /sentry/connect', sentryConnect],
+  ['GET /sentry/callback', sentryCallback],
+  ['GET /settings/sentry/project', chooseSentryProject],
+  ['POST /settings/sentry/project', saveSentryChoice],
+  ['POST /settings/sentry/revoke', revokeSentry],
   ['GET /login', login],
   ['GET /login/callback', callback],
   ['POST /logout', logout],
