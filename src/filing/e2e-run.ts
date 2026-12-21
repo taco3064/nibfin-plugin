@@ -369,7 +369,7 @@ function jobFailed(run: E2eRun, artifact: string, job: Job | undefined, problem:
     '',
     fence(cap(steps.join('\n') || 'none reported')),
     '',
-    'Nibfin Plus files this without classifying the failure, choosing the owning repository or deciding whether it is transient; the Scope stage judges it (Proposal R3.2, R8.20).',
+    'Nibfin Plus files this without classifying the failure, choosing the owning repository or deciding whether it is transient; the Scope stage judges it.',
   ].join('\n');
   return { title: `Job failed: ${oneLine(job?.name ?? artifact)}`, body };
 }
