@@ -221,7 +221,7 @@ test('any admin deletes a repository\'s mapping, and the connection stays', asyn
   assert.equal(stored(), undefined);
   assert.equal(stored(11)?.setBy.id, 6);
   assert.equal(world.objects.keys(1).filter((key) => key.startsWith('notion-auth:')).length, 1);
-  assert.ok(!world.calls.some((call) => call.call.includes('notion.com')));
+  assert.ok(!world.calls.some(({ hostname }) => hostname === 'notion.com' || hostname.endsWith('.notion.com')));
   assert.equal((await remove()).status, 303);
 });
 
@@ -270,7 +270,7 @@ test('a revoke Notion does not take still deletes, and says so', async () => {
 test('the user token reaches only GitHub', async () => {
   await world.connect(1);
   await save();
-  for (const call of world.calls) assert.equal(call.auth.includes(USER_TOKEN), call.call.includes('api.github.com'));
+  for (const call of world.calls) assert.equal(call.auth.includes(USER_TOKEN), call.hostname === 'api.github.com');
 });
 
 test('a long repository list is read until an admin repository is found, and fields may be absent', async () => {

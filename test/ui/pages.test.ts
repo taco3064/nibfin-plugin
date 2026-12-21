@@ -124,6 +124,6 @@ test('names are escaped wherever they are shown', async () => {
   const list = await (await send(env, '/settings')).text();
   const installation = await (await send(env, '/settings?installation=1')).text();
   // The one image of a page is the header's logo, whose source is fixed.
-  for (const text of [list, installation]) assert.ok(!/<(img|script|i)[ >]/.test(text.replace(/<img src="\/assets\/[^>]*>/, '')));
+  for (const text of [list, installation]) assert.ok(!/<(img|script|i)[\s/>]/i.test(text.replace(/<img src="\/assets\/[^>]*>/, '')));
   assert.ok(installation.includes('&lt;img src=x&gt;') && installation.includes('&lt;/style&gt;&lt;script&gt;'));
 });
