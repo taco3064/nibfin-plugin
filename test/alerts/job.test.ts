@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
 import { MAX_TRIES } from '../../src/filing/job.ts';
-import { deleteSection } from '../../src/settings/store.ts';
-import { payload, pull, REPO, sha, TITLE, World } from './helpers.ts';
+import { turnOff } from '../../src/settings/store.ts';
+import { payload, pull, REPO, SETTER, sha, TITLE, World } from './helpers.ts';
 
 let world: World;
 
@@ -11,6 +11,8 @@ beforeEach(async () => {
   world = new World();
   await world.enable();
 });
+
+const off = () => turnOff(1, world.objects.store(), { id: 10, fullName: REPO }, 'codeql', SETTER);
 
 /** Delivers the payloads and runs the job to its end. */
 async function file(...bodies: unknown[]) {
@@ -417,20 +419,20 @@ test('a journal that does not fit starts the filing over, and is given up after 
 test('turning the function off before the request is written leaves nothing', async () => {
   await world.deliver();
   await world.step();
-  await deleteSection(1, world.objects.store(), 10, 'codeql');
+  await off();
   await world.run();
   assert.deepEqual(world.writes(), []);
-  assert.deepEqual(world.objects.keys(1), []);
+  assert.deepEqual(world.objects.keys(1), ['repo:10']);
   assert.equal(world.storage.data.size, 0);
 });
 
 test('turning the function off while the job prepares ends it', async () => {
   await world.deliver();
-  let off = false;
+  let done = false;
   world.objects.before = async (_, command) => {
-    if (command !== 'waiting-alerts' || off || !world.calls.length) return;
-    off = true;
-    await deleteSection(1, world.objects.store(), 10, 'codeql');
+    if (command !== 'waiting-alerts' || done || !world.calls.length) return;
+    done = true;
+    await off();
   };
   await world.run();
   assert.deepEqual(world.writes(), []);

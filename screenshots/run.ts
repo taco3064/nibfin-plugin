@@ -10,7 +10,7 @@ import { createElement } from 'react';
 import { chromium } from 'playwright';
 
 import { page as answer } from '../src/routes/page.ts';
-import { putNotionAuth, putNotionSection, putSection } from '../src/settings/store.ts';
+import { putNotionAuth, putNotionSection, putSection, recordOwner, setPause, turnOff } from '../src/settings/store.ts';
 import { MessagePage } from '../src/ui/pages/message.tsx';
 import { environment, FakeGitHub, MemoryObjects, ORIGIN, send } from '../test/settings/fake.ts';
 
@@ -36,8 +36,12 @@ const website = { id: 10, fullName: 'Acme/website' };
 const workflow = `.github/workflows/${LONG}.yml`;
 await putSection(1, store, website, 'filing', { workflow, mode: 'write', format: 2, setBy, setAt });
 await putSection(1, store, website, 'proposal', { setBy, setAt });
-await putSection(1, store, website, 'codeql', { setBy, setAt });
+// The functions that are on by default, in each of their states: the website has one on by choice,
+// one off and one paused; the second repository waits for confirmation, the third is on by default.
+await turnOff(1, store, website, 'codeql', setBy);
 await putSection(1, store, website, 'dependabot', { setBy, setAt });
+await setPause(1, store, 'dependabot', website.id, setBy.id);
+await recordOwner(1, store, setBy, [12]);
 await putSection(1, store, website, 'sentry', {
   organization: 'acme',
   region: 'us',

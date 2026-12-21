@@ -14,11 +14,13 @@ import type { Context, Env } from '../index.ts';
 import type { WorkerSyncInput } from '../notion/workspace.ts';
 import { workerEvent } from '../proposal/payload.ts';
 import { Budget } from '../settings/budget.ts';
+import { userOf } from '../settings/defaults.ts';
 import { repositorySettings, type RepositorySettings } from '../settings/index.ts';
 import { log as settingsLog } from '../settings/log.ts';
 import { sideActive } from '../settings/mapping.ts';
 import { removeData } from '../settings/removal.ts';
 import { alertEvent } from './alert-events.ts';
+import { installed, recordInstalled } from './installation-events.ts';
 import type { Mapping, Scope } from '../settings/store.ts';
 
 /** The commit status Nibfin writes once a commit has passed its repository's verification line. */
@@ -36,7 +38,7 @@ type Trigger = Subject & Origin & { delivery: string | null };
 type Payload = {
   action?: unknown;
   issue?: { number?: unknown; labels?: unknown };
-  repository?: { id?: unknown; full_name?: unknown; default_branch?: unknown; owner?: { login?: unknown } };
+  repository?: { id?: unknown; full_name?: unknown; default_branch?: unknown; owner?: unknown };
   sha?: unknown;
   context?: unknown;
   state?: unknown;
@@ -317,12 +319,12 @@ async function fileProposal(
   try {
     const named = { id: repositoryId, fullName: dispatched.repository };
     // One object call and no GitHub call.
-    const read = await repositorySettings(env, installationId, [named], new Budget(0, 1));
+    const read = await repositorySettings(env, installationId, [named], new Budget(0, 1), input.account);
     settings = read[0] as RepositorySettings;
   } catch {
     return log('proposal-settings-unreadable', dispatched);
   }
-  if (!settings.sections.proposal) return log('proposal-sync-off', dispatched);
+  if (settings.functions.proposal.state !== 'on') return log('proposal-sync-off', dispatched);
   try {
     const name = `worker#${installationId}#${repositoryId}#${event.project.id}#${event.version}`;
     const stub = jobs.get(jobs.idFromName(name));
@@ -358,7 +360,14 @@ function proposalUpdated(payload: Payload | null, delivery: string | null, env: 
     log('proposal-event-unusable', dispatched);
     return new Response('dropped');
   }
-  ctx.waitUntil(fileProposal(env, jobs, { source: 'worker', ...ids, event }, dispatched));
+  const input: WorkerSyncInput = {
+    source: 'worker',
+    ...ids,
+    event,
+    ...(dispatched.repository ? { fullName: dispatched.repository } : {}),
+    account: userOf(payload.repository?.owner),
+  };
+  ctx.waitUntil(fileProposal(env, jobs, input, dispatched));
   return new Response('accepted', { status: 202 });
 }
 
@@ -424,6 +433,8 @@ export async function github(request: Request, env: Env, ctx: Context): Promise<
   if (name === 'workflow_run') return workflowRun(payload, delivery, env, ctx);
   const removal = removedData(name, payload);
   if (removal) return remove(removal, delivery, env);
+  const record = installed(name, payload);
+  if (record) return recordInstalled(record, delivery, env);
   if (name === 'repository_dispatch') return proposalUpdated(payload, delivery, env, ctx);
   if (name === 'code_scanning_alert') {
     return alertEvent({ function: 'codeql', alert: codeqlDelivery(payload) }, payload, delivery, env, ctx);

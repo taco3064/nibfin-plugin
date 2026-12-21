@@ -2,7 +2,7 @@
  * The durable job that files a repository's new alerts, one object for each alert function,
  * installation and repository. It is the only code that writes the function's request there, so
  * that alerts arriving together never open two. It advances one persisted step per alarm:
- * `prepare` takes a batch of the waiting alerts, checks the setting's admin and finds the
+ * `prepare` takes a batch of the waiting alerts, checks the function's owner and finds the
  * Assignee, and `file` writes the batch through a journaled client, in as many steps as its GitHub
  * calls need. A step that fails runs again, at most `MAX_TRIES` times. The alarm only runs the
  * next step of work already received, and the job keeps nothing once no alert waits.
@@ -25,8 +25,10 @@ import {
 } from '../filing/types.ts';
 import { installationTokenFor, type AppCredentials } from '../github/app.ts';
 import { Budget } from '../settings/budget.ts';
-import { stillAdmin } from '../settings/mapping.ts';
+import type { Owner } from '../settings/defaults.ts';
+import { ownerStillAdmin } from '../settings/mapping.ts';
 import {
+  setPause,
   settleAlerts,
   waitingAlerts,
   type AlertFunction,
@@ -46,8 +48,17 @@ export type AlertJobEnv = {
   INSTALLATIONS?: ObjectNamespace;
 };
 
-/** What a job files: one function's alerts of one repository. */
-export type AlertJobInput = { function: AlertFunction; installationId: number; repositoryId: number };
+/**
+ * What a job files: one function's alerts of one repository. The name and the personal account come
+ * from the event; a job stored before they were added has neither.
+ */
+export type AlertJobInput = {
+  function: AlertFunction;
+  installationId: number;
+  repositoryId: number;
+  fullName?: string;
+  account?: Owner | null;
+};
 
 /**
  * The permissions of each function's tokens, which are limited to its repository. Only a CodeQL
@@ -239,26 +250,29 @@ export class AlertJob {
     const { installationId, repositoryId } = input;
     const store = this.store();
     const waiting = await waitingAlerts(installationId, store, input);
-    const { section, fullName } = waiting;
-    if (!section || !fullName || !waiting.alerts.length) return this.end(input);
+    const { owner, paused } = waiting;
+    const fullName = input.fullName ?? waiting.fullName;
+    if (!owner || !fullName || !waiting.alerts.length) return this.end(input);
     const batch = job.batch && stillWaiting(job.batch, waiting.alerts) ? job.batch : batchOf(input.function, waiting.alerts);
     await commit(this.storage, { [JOB]: { ...job, batch } });
 
     const token = await this.token(input);
     const repository = { installationId, repositoryId, fullName };
-    const admin = await stillAdmin(this.credentials(), repository, section.setBy, token);
+    const admin = await ownerStillAdmin(this.credentials(), repository, owner, token);
     if (!admin.ok) {
-      if (admin.reason !== 'inactive') throw new CallFailed('the setter\'s permission could not be read', admin);
+      if (admin.reason !== 'inactive') throw new CallFailed('the owner\'s permission could not be read', admin);
       this.log('alerts-setting-inactive', input);
+      await setPause(installationId, store, input.function, repositoryId, owner.id);
       await settleAlerts(installationId, store, input, settled(waiting), false);
       return this.end(input);
     }
+    if (paused) await setPause(installationId, store, input.function, repositoryId, null);
     const commits = [...new Set(batch.alerts.flatMap(({ alert }) => alert.commit ?? []))];
     const assignee = await alertAssignee(token, repository, commits);
 
     // Read again: an alert dismissed while the Assignee was found is not filed.
     const latest = await waitingAlerts(installationId, store, input);
-    if (!latest.section) return this.end(input);
+    if (!latest.owner) return this.end(input);
     if (!stillWaiting(batch, latest.alerts)) return this.toPrepare(input);
     const next: JobRecord = {
       input,
@@ -267,7 +281,7 @@ export class AlertJob {
       restarts: 0,
       batch,
       fullName,
-      setter: section.setBy,
+      setter: owner,
       assignee,
       request: latest.request,
     };
@@ -280,7 +294,7 @@ export class AlertJob {
     const { installationId } = input;
     const store = this.store();
     // The function may have been turned off, or the repository removed, since `prepare`.
-    if (!(await waitingAlerts(installationId, store, input)).section) return this.end(input);
+    if (!(await waitingAlerts(installationId, store, input)).owner) return this.end(input);
 
     const stored = await readBlob<JournalEntry[]>(this.storage, JOURNAL);
     const journal = stored?.value ?? [];

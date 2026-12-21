@@ -5,6 +5,7 @@
 import { receiveAlert } from '../alerts/receive.ts';
 import type { AlertDelivery } from '../alerts/types.ts';
 import type { Context, Env } from '../index.ts';
+import { userOf } from '../settings/defaults.ts';
 import type { AlertFunction } from '../settings/store.ts';
 
 type Ids = { installation?: { id?: unknown }; repository?: { id?: unknown } } | null;
@@ -29,7 +30,15 @@ export function alertEvent(
     console.log(JSON.stringify({ reason: 'app-config-missing', delivery, installation: installationId, repository: repositoryId }));
     return new Response('dropped');
   }
-  const input = { function: name, installationId, repositoryId };
+  // A repository without a saved choice has no stored name or account: the event gives them.
+  const { full_name: fullName, owner } = (payload as { repository: { full_name?: unknown; owner?: unknown } }).repository;
+  const input = {
+    function: name,
+    installationId,
+    repositoryId,
+    ...(typeof fullName === 'string' ? { fullName } : {}),
+    account: userOf(owner),
+  };
   ctx.waitUntil(receiveAlert({ installations, jobs }, input, alert, delivery));
   return new Response('accepted', { status: 202 });
 }

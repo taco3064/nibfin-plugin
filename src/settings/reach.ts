@@ -5,10 +5,13 @@
  */
 import { githubRequest, type Failure } from '../github/app.ts';
 import type { Budget } from './budget.ts';
+import { userOf, type Owner } from './defaults.ts';
 
 export type Installation = {
   id: number;
   login: string;
+  /** The account, when it is a person's. */
+  account: Owner | null;
   /** What the installation accepted, by permission name. */
   permissions: Record<string, unknown>;
   /** The installation's settings page on GitHub, when the answer names one. */
@@ -49,6 +52,7 @@ export const userInstallations = (token: string, budget: Budget): Promise<Listin
   list(token, budget, '/user/installations', 'installations', (item) => ({
     id: item.id as number,
     login: String((item.account as { login?: unknown } | null)?.login ?? ''),
+    account: userOf(item.account),
     permissions: (item.permissions ?? {}) as Record<string, unknown>,
     url: typeof item.html_url === 'string' && item.html_url.startsWith('https://github.com/') ? item.html_url : null,
   }));

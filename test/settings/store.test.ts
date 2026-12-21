@@ -28,7 +28,9 @@ test('what one installation saves is not returned for another', async () => {
   assert.equal(own[0]?.mappings.length, 1);
 
   const other = await repositorySettings(environment(objects), 2, [{ id: 10, fullName: 'a/one' }]);
-  assert.deepEqual(other, [{ id: 10, fullName: 'a/one', sections: {}, mappings: [] }]);
+  const waiting = { state: 'confirm', owner: null, choice: null, paused: false };
+  const functions = { proposal: waiting, codeql: waiting, dependabot: waiting };
+  assert.deepEqual(other, [{ id: 10, fullName: 'a/one', sections: {}, mappings: [], functions }]);
 });
 
 test('settings need the binding, an object call left and an object that answers', async () => {

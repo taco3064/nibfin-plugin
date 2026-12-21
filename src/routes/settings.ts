@@ -33,6 +33,7 @@ import {
   putMapping,
   putSection,
   putNotionSection,
+  turnOff,
   type FunctionName,
   type Mapping,
   type NotionSection,
@@ -112,7 +113,7 @@ export async function settings(request: Request, env: Env): Promise<Response> {
   if (admin.length) {
     try {
       // One read for all of them; a repository the user does not administer is never sent.
-      known = await repositorySettings(env, installation.id, admin, budget);
+      known = await repositorySettings(env, installation.id, admin, budget, installation.account);
       connections.all = await listNotionAuths(installation.id, { objects: context.objects, budget });
       connections.own = connections.all.filter((auth) => auth.authorizedBy.id === context.session.userId);
     } catch {
@@ -559,12 +560,13 @@ export async function saveProposal(request: Request, env: Env): Promise<Response
 export async function removeProposal(request: Request, env: Env): Promise<Response> {
   const input = await connectionChange(request, env);
   if (input instanceof Response) return input;
-  const { objects, installation, repository } = input;
+  const { session, objects, installation, repository } = input;
   const budget = new Budget();
   const target = await connectionTarget(input, budget, 'proposal-setting-refused');
   if (target instanceof Response) return target;
   try {
-    await deleteSection(installation, { objects, budget }, repository, 'proposal');
+    const setBy = { id: session.userId, login: session.login };
+    await turnOff(installation, { objects, budget }, { id: repository, fullName: target.fullName }, 'proposal', setBy);
   } catch {
     return storeFailed(installation);
   }

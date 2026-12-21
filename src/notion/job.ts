@@ -13,8 +13,9 @@ import { installationTokenFor, type AppCredentials } from '../github/app.ts';
 import { specUpdated, type Changes, type ProposalEvent } from '../proposal/index.ts';
 import { Budget } from '../settings/budget.ts';
 import { log as settingsLog } from '../settings/log.ts';
-import { adminStillFor } from '../settings/mapping.ts';
-import { getRepositories, notionTarget, type ObjectNamespace, type ProposalSection } from '../settings/store.ts';
+import { functionState } from '../settings/defaults.ts';
+import { adminStillFor, ownerStillAdmin } from '../settings/mapping.ts';
+import { getRepositories, notionTarget, setPause, type ObjectNamespace } from '../settings/store.ts';
 import { MAX_NOTION_READS, NotionCalls } from './budget.ts';
 import { describeChanges } from './changes.ts';
 import { NotionConnection, revokeConnection, type Stores } from './connection.ts';
@@ -114,22 +115,28 @@ export class SpecSyncJob {
     await this.storage.setAlarm(Date.now());
   }
 
-  /** Checks that the repository still has Worker Proposal sync on, set by one who is still its admin. */
+  /** Checks that the repository still has Worker Proposal sync on, and that its owner is admin. */
   private async readSetting(input: WorkerSyncInput): Promise<void> {
-    const { installationId, repositoryId } = input;
+    const { installationId, repositoryId, account } = input;
     const { INSTALLATIONS } = this.env;
     if (!INSTALLATIONS) throw new Error('a Durable Object binding is missing');
-    const store = { objects: INSTALLATIONS, budget: new Budget(0, 1) };
-    const entry = (await getRepositories(installationId, store, [repositoryId])).repositories[repositoryId];
-    const section = entry?.sections.proposal as ProposalSection | undefined;
-    if (!entry || !section) return this.finish('proposal-sync-off', input);
-    const { fullName } = entry;
-    const admin = await adminStillFor(this.credentials(), { installationId, repositoryId, fullName }, section.setBy);
+    // The read, and recording or ending a pause.
+    const store = { objects: INSTALLATIONS, budget: new Budget(0, 2) };
+    const stored = await getRepositories(installationId, store, [repositoryId]);
+    const { owner } = functionState('proposal', stored, repositoryId, account);
+    // A job stored before the input held the name takes it from the entry.
+    const fullName = input.fullName ?? stored.repositories[repositoryId]?.fullName;
+    if (!owner || !fullName) return this.finish('proposal-sync-off', input);
+    const admin = await ownerStillAdmin(this.credentials(), { installationId, repositoryId, fullName }, owner);
     if (!admin.ok) {
-      if (admin.reason === 'inactive') return this.finish('proposal-sync-inactive', input);
-      throw new CallFailed('the setter\'s permission could not be read', admin);
+      if (admin.reason !== 'inactive') throw new CallFailed('the owner\'s permission could not be read', admin);
+      await setPause(installationId, store, 'proposal', repositoryId, owner.id);
+      return this.finish('proposal-sync-inactive', input);
     }
-    await this.toFile(input, { fullName, assignee: section.setBy.login });
+    if (stored.pauses[repositoryId]?.proposal !== undefined) {
+      await setPause(installationId, store, 'proposal', repositoryId, null);
+    }
+    await this.toFile(input, { fullName, assignee: owner.login });
   }
 
   private async read(input: NotionSyncInput): Promise<void> {
