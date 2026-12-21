@@ -3,13 +3,13 @@ import { test } from 'node:test';
 
 import { codeqlDelivery } from '../../src/alerts/codeql.ts';
 import { requestText } from '../../src/alerts/text.ts';
-import type { Alert } from '../../src/alerts/types.ts';
+import type { CodeqlAlert } from '../../src/alerts/types.ts';
 import { payload, sha } from './helpers.ts';
 
-const raised = (body: unknown): Alert => {
+const raised = (body: unknown): CodeqlAlert => {
   const delivery = codeqlDelivery(body);
   assert.ok(delivery.kind === 'raise');
-  return delivery.alert;
+  return delivery.alert as CodeqlAlert;
 };
 
 test('only the listed fields of a CodeQL alert on the default branch are kept', () => {

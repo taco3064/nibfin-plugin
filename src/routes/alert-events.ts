@@ -1,17 +1,26 @@
 /*
- * Answers a `code_scanning_alert` webhook, whose signature is already verified. The alert is
- * stored and its job woken in the background.
+ * Answers a webhook of an alert function, `code_scanning_alert` or `dependabot_alert`, whose
+ * signature is already verified. The alert is stored and its job woken in the background.
  */
-import { codeqlDelivery } from '../alerts/codeql.ts';
 import { receiveAlert } from '../alerts/receive.ts';
+import type { AlertDelivery } from '../alerts/types.ts';
 import type { Context, Env } from '../index.ts';
+import type { AlertFunction } from '../settings/store.ts';
 
 type Ids = { installation?: { id?: unknown }; repository?: { id?: unknown } } | null;
 
+/** The function an event belongs to, and what its parser made of the payload. */
+type AlertEvent = { function: AlertFunction; alert: AlertDelivery };
+
 const isPositive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
-export function codeScanningAlert(payload: unknown, delivery: string | null, env: Env, ctx: Context): Response {
-  const alert = codeqlDelivery(payload);
+export function alertEvent(
+  { function: name, alert }: AlertEvent,
+  payload: unknown,
+  delivery: string | null,
+  env: Env,
+  ctx: Context,
+): Response {
   const installationId = (payload as Ids)?.installation?.id;
   const repositoryId = (payload as Ids)?.repository?.id;
   if (alert.kind === 'ignore' || !isPositive(installationId) || !isPositive(repositoryId)) return new Response('ignored');
@@ -20,7 +29,7 @@ export function codeScanningAlert(payload: unknown, delivery: string | null, env
     console.log(JSON.stringify({ reason: 'app-config-missing', delivery, installation: installationId, repository: repositoryId }));
     return new Response('dropped');
   }
-  const input = { function: 'codeql' as const, installationId, repositoryId };
+  const input = { function: name, installationId, repositoryId };
   ctx.waitUntil(receiveAlert({ installations, jobs }, input, alert, delivery));
   return new Response('accepted', { status: 202 });
 }

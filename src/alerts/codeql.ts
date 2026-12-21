@@ -2,32 +2,13 @@
  * What a `code_scanning_alert` delivery means for the request of new CodeQL alerts: an alert on
  * the default branch to file, a dismissed one, or nothing.
  */
+import { fields, linkOf, oneLine, positive } from './payload.ts';
 import type { AlertDelivery } from './types.ts';
 
 /** The actions that can file an alert. */
 const RAISES = ['created', 'appeared_in_branch', 'reopened', 'reopened_by_user'];
-/** The longest text of one value, so that a request holds many alerts. */
-const MAX_TEXT = 500;
-
-/** The fields of `value` when it is an object, else none. */
-const fields = (value: unknown): Record<string, unknown> =>
-  (typeof value === 'object' && value !== null ? value as Record<string, unknown> : {});
-
-/** `value` as one line of text, or null when it says nothing. */
-function oneLine(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  // Control characters and line separators would start a line of the request.
-  const line = value.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim().slice(0, MAX_TEXT).trim();
-  return line || null;
-}
-
 const commitOf = (value: unknown): string | null =>
   (typeof value === 'string' && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(value) ? value.toLowerCase() : null);
-
-const linkOf = (value: unknown): string | null =>
-  (typeof value === 'string' && value.length <= MAX_TEXT && /^https:\/\/github\.com\/[^\s<>`]*$/.test(value) ? value : null);
-
-const positive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
 /**
  * Reads a delivery of a signed payload. A user's reopening or dismissal names no `ref` and no
