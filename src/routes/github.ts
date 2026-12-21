@@ -16,6 +16,7 @@ import { repositorySettings, type RepositorySettings } from '../settings/index.t
 import { log as settingsLog } from '../settings/log.ts';
 import { sideActive } from '../settings/mapping.ts';
 import { removeData } from '../settings/removal.ts';
+import { codeScanningAlert } from './code-scanning.ts';
 import type { Mapping, Scope } from '../settings/store.ts';
 
 /** The commit status Nibfin writes once a commit has passed its repository's verification line. */
@@ -422,6 +423,7 @@ export async function github(request: Request, env: Env, ctx: Context): Promise<
   const removal = removedData(name, payload);
   if (removal) return remove(removal, delivery, env);
   if (name === 'repository_dispatch') return proposalUpdated(payload, delivery, env, ctx);
+  if (name === 'code_scanning_alert') return codeScanningAlert(payload, delivery, env, ctx);
   const filter = name === 'issues' ? deliveredIssue : name === 'status' ? verifiedCommit : null;
   const subject = filter?.(payload);
   if (!subject) return new Response('ignored');

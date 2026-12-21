@@ -40,10 +40,12 @@ test('the overview shows each function of each repository, and holds no form', a
   await putSection(1, store, one, 'proposal', { setBy, setAt });
   await putSection(1, store, one, 'sentry', { organization: 'acme', region: 'us', projectSlug: 'web', clientSecret: 's', setBy, setAt });
 
+  await putSection(1, store, one, 'codeql', { setBy, setAt });
+
   const text = await page();
   assert.deepEqual(rows(text), [
-    ['#repository-10', 'Retest success Set', 'Run filing success Set', 'Notion success Set', 'Proposal success On', 'Sentry success Set'],
-    ['#repository-11', 'Retest outline Not set', 'Run filing outline Not set', 'Notion outline Not set', 'Proposal outline Off', 'Sentry outline Not set'],
+    ['#repository-10', 'Retest success Set', 'Run filing success Set', 'Notion success Set', 'Proposal success On', 'Sentry success Set', 'CodeQL success On'],
+    ['#repository-11', 'Retest outline Not set', 'Run filing outline Not set', 'Notion outline Not set', 'Proposal outline Off', 'Sentry outline Not set', 'CodeQL outline Off'],
   ]);
   const overview = /<h2>Overview<\/h2>.*?<\/ul>/.exec(text)?.[0] ?? '';
   assert.ok(overview && !overview.includes('<form'));
@@ -52,7 +54,7 @@ test('the overview shows each function of each repository, and holds no form', a
 test('every form of a repository is inside a disclosure that starts closed', async () => {
   const text = await page();
   for (const block of text.split('id="repository-').slice(1)) {
-    assert.equal(block.match(/<details [^>]*>/g)?.length, 5);
+    assert.equal(block.match(/<details [^>]*>/g)?.length, 6);
     assert.ok(block.includes('<form'));
     assert.ok(!block.replaceAll(/<details .*?<\/details>/g, '').includes('<form'));
   }

@@ -6,7 +6,14 @@
 import { githubRequest, type Failure } from '../github/app.ts';
 import type { Budget } from './budget.ts';
 
-export type Installation = { id: number; login: string };
+export type Installation = {
+  id: number;
+  login: string;
+  /** What the installation accepted, by permission name. */
+  permissions: Record<string, unknown>;
+  /** The installation's settings page on GitHub, when the answer names one. */
+  url: string | null;
+};
 export type Repository = { id: number; fullName: string; admin: boolean };
 export type Listing<T> = { ok: true; items: T[]; truncated: boolean } | Failure;
 
@@ -42,6 +49,8 @@ export const userInstallations = (token: string, budget: Budget): Promise<Listin
   list(token, budget, '/user/installations', 'installations', (item) => ({
     id: item.id as number,
     login: String((item.account as { login?: unknown } | null)?.login ?? ''),
+    permissions: (item.permissions ?? {}) as Record<string, unknown>,
+    url: typeof item.html_url === 'string' && item.html_url.startsWith('https://github.com/') ? item.html_url : null,
   }));
 
 export const installationRepositories = (

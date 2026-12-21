@@ -8,9 +8,10 @@
  * re-targeted. A removal therefore deletes a mapping elsewhere only while it still names the
  * target the link was written for.
  */
+import type { Alert } from '../alerts/types.ts';
 import type { Budget } from './budget.ts';
 
-export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry'] as const;
+export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql'] as const;
 export type FunctionName = (typeof FUNCTIONS)[number];
 
 export type RepositoryRef = { installationId: number; repositoryId: number; fullName: string };
@@ -75,6 +76,44 @@ export type ProposalSection = {
   setAt: string;
 };
 
+/** The functions that collect a repository's alerts in one request. */
+export const ALERT_FUNCTIONS = ['codeql'] as const;
+export type AlertFunction = (typeof ALERT_FUNCTIONS)[number];
+
+/** The section of an alert function: it is on, and who turned it on. */
+export type AlertSection = {
+  setBy: { id: number; login: string };
+  setAt: string;
+};
+
+/** One repository's records of an alert function. */
+export type AlertScope = { function: AlertFunction; repositoryId: number };
+
+export type WaitingAlert = { version: string; alert: Alert; storedAt: string };
+
+/**
+ * What is kept of one alert. A waiting one holds what the request lists, a filed one only the
+ * version (the commit, or `none`) it was filed at, and a dismissed one nothing: together they keep
+ * a repeated delivery from filing the same alert again.
+ */
+export type AlertRecord =
+  | ({ state: 'waiting' } & WaitingAlert)
+  | { state: 'filed'; version: string }
+  | { state: 'dismissed' };
+
+/** What the job that files a repository's alerts reads of them. */
+export type WaitingAlerts = {
+  fullName: string | null;
+  section: AlertSection | null;
+  /** The oldest first. */
+  alerts: WaitingAlert[];
+  /** The number of the request last written. */
+  request: number | null;
+};
+
+/** An alert the job is done with, named as it was read. */
+export type SettledAlert = { number: number; version: string; storedAt: string };
+
 /** The ids that name one entry of a Notion workspace's page index. */
 export type PageKey = { pageId: string; installationId: number; repositoryId: number };
 
@@ -107,6 +146,10 @@ export const sectionAuthKey = ({ workspaceId, botId, setBy }: NotionSection): No
 const summary = ({ workspaceId, workspaceName, botId, authorizedBy }: NotionAuth): NotionAuthSummary =>
   ({ workspaceId, workspaceName, botId, authorizedBy });
 
+const alertPrefix = ({ function: name, repositoryId }: AlertScope) => `alert:${name}:${repositoryId}:`;
+const requestKey = ({ function: name, repositoryId }: AlertScope) => `alert-request:${name}:${repositoryId}`;
+const isAlertFunction = (name: FunctionName): name is AlertFunction => (ALERT_FUNCTIONS as readonly string[]).includes(name);
+
 const notionSection = (entry: RepositoryEntry | undefined) => entry?.sections.notion as NotionSection | undefined;
 
 type Command =
@@ -127,7 +170,11 @@ type Command =
   | { command: 'notion-target'; repositoryId: number; workspaceId: string; pageId: string }
   | { command: 'swap-notion-token'; key: NotionAuthKey; usedRefreshToken: string | null; next: NotionTokens }
   | { command: 'plan-notion-revoke'; key: NotionAuthKey }
-  | { command: 'finish-notion-revoke'; key: NotionAuthKey };
+  | { command: 'finish-notion-revoke'; key: NotionAuthKey }
+  | ({ command: 'raise-alert'; alert: Alert; reopened: boolean } & AlertScope)
+  | ({ command: 'dismiss-alert'; number: number } & AlertScope)
+  | ({ command: 'waiting-alerts' } & AlertScope)
+  | ({ command: 'settle-alerts'; alerts: SettledAlert[]; filed: boolean; request: number | null } & AlertScope);
 
 /** The most keys one storage call takes. */
 const MAX_KEYS = 128;
@@ -200,6 +247,14 @@ export class PlusInstallation {
         return this.planNotionRevoke(command.key);
       case 'finish-notion-revoke':
         return this.finishNotionRevoke(command.key);
+      case 'raise-alert':
+        return this.raiseAlert(command);
+      case 'dismiss-alert':
+        return this.dismissAlert(command);
+      case 'waiting-alerts':
+        return this.waitingAlerts(command);
+      case 'settle-alerts':
+        return this.settleAlerts(command);
     }
   }
 
@@ -245,8 +300,89 @@ export class PlusInstallation {
     const entry = await this.getOne<RepositoryEntry>(key);
     if (!entry) return null;
     const sections = Object.fromEntries(Object.entries(entry.sections).filter(([name]) => name !== section));
+    // An alert function's records go first, so that a failure leaves the section to delete again.
+    if (isAlertFunction(section)) await this.removeAlerts({ function: section, repositoryId });
     if (Object.keys(sections).length) await this.storage.put({ [key]: { ...entry, sections } satisfies RepositoryEntry });
     else await this.remove([key]);
+    return null;
+  }
+
+  private async removeAlerts(scope: AlertScope) {
+    await this.remove([...(await this.storage.list({ prefix: alertPrefix(scope) })).keys(), requestKey(scope)]);
+  }
+
+  /** The keys of the alert records of every alert function, for the repositories in scope. */
+  private async alertKeys(scope: Scope): Promise<string[]> {
+    const keys: string[] = [];
+    for (const name of ALERT_FUNCTIONS) {
+      for (const prefix of [`alert:${name}:`, `alert-request:${name}:`]) {
+        const found = [...(await this.storage.list({ prefix })).keys()];
+        keys.push(...found.filter((key) => covers(scope, Number(key.split(':')[2]))));
+      }
+    }
+    return keys;
+  }
+
+  private async alertSection({ function: name, repositoryId }: AlertScope) {
+    const entry = await this.getOne<RepositoryEntry>(repositoryKey(repositoryId));
+    return { entry, section: entry?.sections[name] as AlertSection | undefined };
+  }
+
+  /** Stores an alert to file, unless it was already filed at its commit or was dismissed. */
+  private async raiseAlert({ alert, reopened, ...scope }: Extract<Command, { command: 'raise-alert' }>) {
+    if (!(await this.alertSection(scope)).section) return 'off';
+    const key = `${alertPrefix(scope)}${alert.number}`;
+    const known = await this.getOne<AlertRecord>(key);
+    const version = alert.commit ?? 'none';
+    if (known?.state === 'filed' && known.version === version) return 'known';
+    // Only a user's reopening ends a dismissal.
+    if (known?.state === 'dismissed' && !reopened) return 'known';
+    if (known?.state !== 'waiting' || known.version !== version) {
+      const record: AlertRecord = { state: 'waiting', version, alert, storedAt: new Date().toISOString() };
+      await this.storage.put({ [key]: record });
+    }
+    return 'waiting';
+  }
+
+  private async dismissAlert({ number, ...scope }: Extract<Command, { command: 'dismiss-alert' }>) {
+    if (!(await this.alertSection(scope)).section) return null;
+    await this.storage.put({ [`${alertPrefix(scope)}${number}`]: { state: 'dismissed' } satisfies AlertRecord });
+    return null;
+  }
+
+  private async waitingAlerts(scope: Extract<Command, { command: 'waiting-alerts' }>): Promise<WaitingAlerts> {
+    const { entry, section } = await this.alertSection(scope);
+    const records = await this.storage.list<AlertRecord>({ prefix: alertPrefix(scope) });
+    const alerts = [...records.values()]
+      .flatMap((record): WaitingAlert[] => (record.state === 'waiting'
+        ? [{ version: record.version, alert: record.alert, storedAt: record.storedAt }]
+        : []))
+      .sort((a, b) => a.storedAt.localeCompare(b.storedAt) || a.alert.number - b.alert.number);
+    const request = await this.getOne<number>(requestKey(scope));
+    return { fullName: entry?.fullName ?? null, section: section ?? null, alerts, request: request ?? null };
+  }
+
+  /**
+   * Marks the named alerts filed, or drops them so that a redelivery can raise them again. One
+   * that no longer waits as it was read, raised again since at another commit or dismissed, stays.
+   * Repeating it changes nothing.
+   */
+  private async settleAlerts({ alerts, filed, request, ...scope }: Extract<Command, { command: 'settle-alerts' }>) {
+    if (!(await this.alertSection(scope)).section) return null;
+    const keyOf = ({ number }: SettledAlert) => `${alertPrefix(scope)}${number}`;
+    const stored = await this.getMany<AlertRecord>(alerts.map(keyOf));
+    const ended = alerts.filter((settled) => {
+      const record = stored.get(keyOf(settled));
+      return record?.state === 'waiting' && record.version === settled.version && record.storedAt === settled.storedAt;
+    });
+    const writes: Record<string, unknown> = {};
+    if (filed) {
+      for (const settled of ended) writes[keyOf(settled)] = { state: 'filed', version: settled.version } satisfies AlertRecord;
+    } else {
+      await this.remove(ended.map(keyOf));
+    }
+    if (request !== null) writes[requestKey(scope)] = request;
+    if (Object.keys(writes).length) await this.storage.put(writes);
     return null;
   }
 
@@ -438,6 +574,8 @@ export class PlusInstallation {
       if (done.includes(link.sourceInstallationId)) keys.push(link.key);
       else kept += 1;
     }
+    // The alert records go with their repository, also one whose Notion section is kept.
+    keys.push(...await this.alertKeys(scope));
     if (scope === 'all') {
       if (!kept) {
         await this.storage.deleteAll();
@@ -576,3 +714,23 @@ export const planNotionRevoke = (installationId: number, store: Store, key: Noti
 /** Deletes the connection and every section that uses it, and returns those sections. */
 export const finishNotionRevoke = (installationId: number, store: Store, key: NotionAuthKey) =>
   send<NotionUse[]>(installationId, store, { command: 'finish-notion-revoke', key });
+
+/** Keeps an alert to file: `off` without the function's section, `known` when it needs no filing. */
+export const raiseAlert = (installationId: number, store: Store, scope: AlertScope, alert: Alert, reopened: boolean) =>
+  send<'off' | 'known' | 'waiting'>(installationId, store, { command: 'raise-alert', ...scope, alert, reopened });
+
+export const dismissAlert = (installationId: number, store: Store, scope: AlertScope, number: number) =>
+  send<null>(installationId, store, { command: 'dismiss-alert', ...scope, number });
+
+export const waitingAlerts = (installationId: number, store: Store, scope: AlertScope) =>
+  send<WaitingAlerts>(installationId, store, { command: 'waiting-alerts', ...scope });
+
+/** Ends alerts the job read; `request`, when given, replaces the stored number of the last request. */
+export const settleAlerts = (
+  installationId: number,
+  store: Store,
+  scope: AlertScope,
+  alerts: SettledAlert[],
+  filed: boolean,
+  request: number | null = null,
+) => send<null>(installationId, store, { command: 'settle-alerts', ...scope, alerts, filed, request });

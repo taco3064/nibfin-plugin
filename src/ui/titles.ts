@@ -7,6 +7,7 @@ export const TITLES: Record<FunctionName, string> = {
   notion: 'Spec sync / Notion',
   proposal: 'Spec sync / Worker Proposal',
   sentry: 'Error filing / Sentry',
+  codeql: 'CodeQL alerts',
 };
 
 /** The names the overview shows, where there is little room. */
@@ -16,4 +17,5 @@ export const SHORT_TITLES: Record<FunctionName, string> = {
   notion: 'Notion',
   proposal: 'Proposal',
   sentry: 'Sentry',
+  codeql: 'CodeQL',
 };

@@ -36,6 +36,7 @@ const website = { id: 10, fullName: 'Acme/website' };
 const workflow = `.github/workflows/${LONG}.yml`;
 await putSection(1, store, website, 'filing', { workflow, mode: 'write', format: 2, setBy, setAt });
 await putSection(1, store, website, 'proposal', { setBy, setAt });
+await putSection(1, store, website, 'codeql', { setBy, setAt });
 await putSection(1, store, website, 'sentry', {
   organization: 'acme',
   region: 'us',
@@ -59,9 +60,20 @@ for (const name of ['retest', 'sentry']) {
   await send(env, '/settings/mapping', { form: { function: name, installation: '1', source: '10', target: `Acme/${LONG}` } });
 }
 
+const accepted = () => Response.json({
+  installations: [{ id: 1, account: { login: 'Acme' }, permissions: { security_events: 'read', pull_requests: 'read' } }],
+});
+
 const PAGES: Record<string, () => Promise<Response>> = {
   'installations': () => send(env, '/settings'),
   'installation': () => send(env, '/settings?installation=1'),
+  // The same page once the installation has accepted what the alert functions read.
+  'installation-accepted': async () => {
+    github.answers.set('GET /user/installations', accepted);
+    const response = await send(env, '/settings?installation=1');
+    github.answers.delete('GET /user/installations');
+    return response;
+  },
   'sign-in': () => send(env, '/settings', { cookie: '' }),
   'not-found': () => send(env, '/settings?installation=99'),
   'message': async () => answer(400, createElement(MessagePage, { text: 'The workflow must be a .yml or .yaml file in .github/workflows/.' })),
@@ -101,6 +113,9 @@ try {
       // Every disclosure opened, which the page itself never does.
       await tab.evaluate('document.querySelectorAll("details").forEach((item) => { item.open = true; })');
       await capture('installation-open');
+      await tab.goto(`${ORIGIN}/?page=installation-accepted`);
+      await tab.evaluate('document.querySelectorAll("details").forEach((item) => { item.open = true; })');
+      await capture('installation-accepted-open');
       await tab.close();
     }
   }
