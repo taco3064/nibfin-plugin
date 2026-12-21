@@ -1,6 +1,23 @@
-# nibfin-plugin
+<p align="center">
+  <img src="assets/nibfin-logo.png" alt="Nibfin" width="360">
+</p>
 
-[![mcptry](https://mcptry.com/badge/io.github.taco3064/nibfin)](https://mcptry.com/servers/io.github.taco3064/nibfin) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/taco3064/nibfin-plugin/badge)](https://scorecard.dev/viewer/?uri=github.com/taco3064/nibfin-plugin)
+<h1 align="center">Nibfin Plus</h1>
+
+<p align="center">The optional integrations of Nibfin: verification notices, failure requests, spec sync and error repair.</p>
+
+<p align="center">
+  <a href="https://github.com/taco3064/nibfin-core">Core</a> ·
+  <a href="https://github.com/taco3064/gh-nibfin">gh nibfin</a> ·
+  <a href="https://github.com/taco3064/nibfin-e2e">e2e</a> ·
+  <a href="https://github.com/taco3064/nibfin-plugin"><b>Plus</b></a> ·
+  <a href="https://taco3064.github.io/gh-nibfin/">Website</a>
+</p>
+
+<p align="center">
+  <a href="https://mcptry.com/servers/io.github.taco3064/nibfin"><img src="https://mcptry.com/badge/io.github.taco3064/nibfin" alt="mcptry"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/taco3064/nibfin-plugin"><img src="https://api.scorecard.dev/projects/github.com/taco3064/nibfin-plugin/badge" alt="OpenSSF Scorecard"></a>
+</p>
 
 Nibfin Plus is an optional GitHub App and the Cloudflare Worker (`nibfin-plus`) behind it, for integrations run by the operator. It is separate from the Nibfin product: it is not part of the image, the `gh-nibfin` executable or `init`, and it puts no files in users' repositories.
 
