@@ -1,3 +1,5 @@
+import { codeqlDelivery } from '../alerts/codeql.ts';
+import { dependabotDelivery } from '../alerts/dependabot.ts';
 import { type E2eRun, type ListVersion } from '../filing/e2e-run.ts';
 import type { JobInput } from '../filing/job.ts';
 import {
@@ -16,7 +18,7 @@ import { repositorySettings, type RepositorySettings } from '../settings/index.t
 import { log as settingsLog } from '../settings/log.ts';
 import { sideActive } from '../settings/mapping.ts';
 import { removeData } from '../settings/removal.ts';
-import { codeScanningAlert } from './code-scanning.ts';
+import { alertEvent } from './alert-events.ts';
 import type { Mapping, Scope } from '../settings/store.ts';
 
 /** The commit status Nibfin writes once a commit has passed its repository's verification line. */
@@ -423,7 +425,12 @@ export async function github(request: Request, env: Env, ctx: Context): Promise<
   const removal = removedData(name, payload);
   if (removal) return remove(removal, delivery, env);
   if (name === 'repository_dispatch') return proposalUpdated(payload, delivery, env, ctx);
-  if (name === 'code_scanning_alert') return codeScanningAlert(payload, delivery, env, ctx);
+  if (name === 'code_scanning_alert') {
+    return alertEvent({ function: 'codeql', alert: codeqlDelivery(payload) }, payload, delivery, env, ctx);
+  }
+  if (name === 'dependabot_alert') {
+    return alertEvent({ function: 'dependabot', alert: dependabotDelivery(payload) }, payload, delivery, env, ctx);
+  }
   const filter = name === 'issues' ? deliveredIssue : name === 'status' ? verifiedCommit : null;
   const subject = filter?.(payload);
   if (!subject) return new Response('ignored');

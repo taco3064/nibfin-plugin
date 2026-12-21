@@ -37,6 +37,7 @@ const workflow = `.github/workflows/${LONG}.yml`;
 await putSection(1, store, website, 'filing', { workflow, mode: 'write', format: 2, setBy, setAt });
 await putSection(1, store, website, 'proposal', { setBy, setAt });
 await putSection(1, store, website, 'codeql', { setBy, setAt });
+await putSection(1, store, website, 'dependabot', { setBy, setAt });
 await putSection(1, store, website, 'sentry', {
   organization: 'acme',
   region: 'us',
@@ -61,7 +62,7 @@ for (const name of ['retest', 'sentry']) {
 }
 
 const accepted = () => Response.json({
-  installations: [{ id: 1, account: { login: 'Acme' }, permissions: { security_events: 'read', pull_requests: 'read' } }],
+  installations: [{ id: 1, account: { login: 'Acme' }, permissions: { security_events: 'read', pull_requests: 'read', vulnerability_alerts: 'read' } }],
 });
 
 const PAGES: Record<string, () => Promise<Response>> = {

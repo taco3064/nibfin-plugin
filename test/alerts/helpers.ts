@@ -1,19 +1,23 @@
 /*
  * The setup the alert tests share: the installation and job objects in memory, and a fake GitHub
- * behind `fetch`, with fake `code_scanning_alert` payloads.
+ * behind `fetch`, with fake `code_scanning_alert` and `dependabot_alert` payloads.
  */
 import { createHmac } from 'node:crypto';
 import { mock, type Mock } from 'node:test';
 
 import { AlertJob, type AlertJobStorage } from '../../src/alerts/job.ts';
 import worker, { type Env } from '../../src/index.ts';
-import { putSection, type AlertRecord } from '../../src/settings/store.ts';
+import { putSection, type AlertFunction, type AlertRecord } from '../../src/settings/store.ts';
 import { FakeGate } from '../filing/fake.ts';
 import { JobMemory, Namespace } from '../notion/fake.ts';
 import { environment, FakeGitHub, MemoryObjects } from '../settings/fake.ts';
 
 export const REPO = 'Acme/one';
 export const TITLE = 'CodeQL alerts';
+export const DEPENDABOT_TITLE = 'Dependency vulnerabilities';
+
+const TITLES: Record<AlertFunction, string> = { codeql: TITLE, dependabot: DEPENDABOT_TITLE };
+const EVENTS: Record<AlertFunction, string> = { codeql: 'code_scanning_alert', dependabot: 'dependabot_alert' };
 export const SETTER = { id: 5, login: 'alice' };
 
 export const sha = (n: number) => n.toString(16).padStart(40, '0');
@@ -56,6 +60,40 @@ export function payload(over: AlertOver = {}) {
   };
 }
 
+export type DependabotOver = { action?: string; number?: number; alert?: Record<string, unknown> };
+
+/** A `dependabot_alert` payload as GitHub documents it, with invented values. */
+export function dependabotPayload({ action = 'created', number = 1, alert }: DependabotOver = {}) {
+  return {
+    action,
+    installation: { id: 1 },
+    repository: { id: 10, full_name: REPO, default_branch: 'main' },
+    alert: {
+      number,
+      html_url: `https://github.com/${REPO}/security/dependabot/${number}`,
+      state: 'open',
+      dismissed_at: null,
+      auto_dismissed_at: null,
+      fixed_at: null,
+      dismissed_comment: 'not kept',
+      dependency: { package: { name: 'left-pad', ecosystem: 'npm' }, manifest_path: 'web/package-lock.json' },
+      security_advisory: {
+        ghsa_id: 'GHSA-c2qf-rxjj-qqgw',
+        cve_id: 'CVE-2022-25883',
+        summary: 'not kept',
+        description: 'not kept',
+        references: [{ url: 'https://example.com/not-kept' }],
+      },
+      security_vulnerability: {
+        severity: 'high',
+        vulnerable_version_range: '< 1.3.1',
+        first_patched_version: { identifier: '1.3.1' },
+      },
+      ...alert,
+    },
+  };
+}
+
 type Pull = { merged_at: string | null; head: { ref: string; repo: { id: number } | null } };
 
 export const pull = (issue: number, mergedAt = '2026-12-01T00:00:00Z', repository = 10): Pull =>
@@ -77,7 +115,11 @@ export class World {
   /** Background work of the webhook. */
   private pending: Promise<unknown>[] = [];
 
-  constructor() {
+  /** The function whose alerts `enable`, `deliver`, the job and the records are about. */
+  function: AlertFunction;
+
+  constructor(name: AlertFunction = 'codeql') {
+    this.function = name;
     mock.restoreAll();
     this.output = mock.method(console, 'log', () => {});
     this.jobs = new Namespace(() => new JobMemory(), (storage, request) => this.job(storage).fetch(request));
@@ -113,14 +155,14 @@ export class World {
 
   async enable(repository = 10): Promise<void> {
     const section = { setBy: SETTER, setAt: '2026-12-10T00:00:00.000Z' };
-    await putSection(1, this.objects.store(), { id: repository, fullName: REPO }, 'codeql', section);
+    await putSection(1, this.objects.store(), { id: repository, fullName: REPO }, this.function, section);
   }
 
   /** Sends a signed webhook and waits for its background work. */
-  async deliver(body: unknown = payload(), env: Env = this.env): Promise<[number, string]> {
+  async deliver(body: unknown = this.function === 'codeql' ? payload() : dependabotPayload(), env: Env = this.env): Promise<[number, string]> {
     const text = JSON.stringify(body);
     const headers = {
-      'X-GitHub-Event': 'code_scanning_alert',
+      'X-GitHub-Event': EVENTS[this.function],
       'X-GitHub-Delivery': 'delivery-1',
       'X-Hub-Signature-256': `sha256=${createHmac('sha256', 'hook-secret').update(text).digest('hex')}`,
     };
@@ -131,7 +173,7 @@ export class World {
   }
 
   get storage(): JobMemory {
-    return this.jobs.storage('codeql#1#10');
+    return this.jobs.storage(`${this.function}#1#10`);
   }
 
   /** The subrequests so far: fetches and object calls. */
@@ -162,12 +204,12 @@ export class World {
   }
 
   requests() {
-    return this.gate.repo(REPO).filter((issue) => issue.title === TITLE);
+    return this.gate.repo(REPO).filter((issue) => issue.title === TITLES[this.function]);
   }
 
   /** The record of an alert, as the installation object holds it. */
   record(number = 1): AlertRecord | undefined {
-    return this.objects.storage(1).data.get(`alert:codeql:10:${number}`) as AlertRecord | undefined;
+    return this.objects.storage(1).data.get(`alert:${this.function}:10:${number}`) as AlertRecord | undefined;
   }
 
   reasons(): string[] {

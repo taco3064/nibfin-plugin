@@ -49,8 +49,14 @@ export type AlertJobEnv = {
 /** What a job files: one function's alerts of one repository. */
 export type AlertJobInput = { function: AlertFunction; installationId: number; repositoryId: number };
 
-/** The permissions of the job's tokens, which are limited to its repository. */
-const PERMISSIONS = { issues: 'write', pull_requests: 'read' } as const;
+/**
+ * The permissions of each function's tokens, which are limited to its repository. Only a CodeQL
+ * alert names a commit, whose pull requests are read to find the Assignee.
+ */
+const PERMISSIONS: Record<AlertFunction, Record<string, 'read' | 'write'>> = {
+  codeql: { issues: 'write', pull_requests: 'read' },
+  dependabot: { issues: 'write' },
+};
 /** The most alerts, and distinct commits, of one batch, which bound the calls of `prepare`. */
 const MAX_ALERTS = 20;
 const MAX_COMMITS = 4;
@@ -189,8 +195,8 @@ export class AlertJob {
     return { objects: this.env.INSTALLATIONS, budget: new Budget(0, 3) };
   }
 
-  private async token({ installationId, repositoryId }: AlertJobInput): Promise<string> {
-    const issued = await installationTokenFor(this.credentials(), installationId, [repositoryId], { ...PERMISSIONS });
+  private async token({ function: name, installationId, repositoryId }: AlertJobInput): Promise<string> {
+    const issued = await installationTokenFor(this.credentials(), installationId, [repositoryId], { ...PERMISSIONS[name] });
     if (!issued.ok) throw new CallFailed('GitHub App token could not be minted', issued);
     return issued.data;
   }

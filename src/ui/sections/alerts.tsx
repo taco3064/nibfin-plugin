@@ -31,6 +31,19 @@ const TEXTS: Record<AlertFunction, Texts> = {
       </>
     ),
   },
+  dependabot: {
+    prerequisite: 'Dependabot alerts are on in the repository.',
+    permissions: { vulnerability_alerts: 'Dependabot alerts' },
+    help: (
+      <>
+        While on, new Dependabot alerts are filed in one
+        {' '}
+        <code>Dependency vulnerabilities</code>
+        {' '}
+        request, assigned to the admin who turned this on. Everyone who can read the repository's Issues can see it. Dependabot alerts do not cover language toolchains and standard libraries, for example the Go standard library; those need the project's own version updates.
+      </>
+    ),
+  },
 };
 
 type Props = { name: AlertFunction; installation: Installation; repository: RepositorySettings; status: Status };

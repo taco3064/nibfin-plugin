@@ -19,7 +19,15 @@ export function RepositoryCard({ repository, installation: owner, origin, connec
   const { id, fullName, sections, mappings } = repository;
   const others = mappings.filter((mapping) => mapping.function !== 'retest');
   // One status for each function, in the order of the functions.
-  const [retest, filing, notion, proposal, sentry, codeql] = functionStatuses(repository) as [Status, Status, Status, Status, Status, Status];
+  const [retest, filing, notion, proposal, sentry, codeql, dependabot] = functionStatuses(repository) as [
+    Status,
+    Status,
+    Status,
+    Status,
+    Status,
+    Status,
+    Status,
+  ];
   return (
     <Card id={`repository-${id}`} className="gap-2">
       <h2>{fullName}</h2>
@@ -30,6 +38,7 @@ export function RepositoryCard({ repository, installation: owner, origin, connec
         <ProposalSection installation={installation} repository={repository} status={proposal} />
         <SentrySection installation={installation} repository={id} origin={origin} section={sections.sentry} status={sentry} />
         <AlertsSection name="codeql" installation={owner} repository={repository} status={codeql} />
+        <AlertsSection name="dependabot" installation={owner} repository={repository} status={dependabot} />
       </div>
       {others.length > 0 && (
         <div className="grid min-w-0 grid-cols-1 gap-3 border-t border-border-subtle pt-4">

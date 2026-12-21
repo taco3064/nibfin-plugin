@@ -8,6 +8,7 @@ export const TITLES: Record<FunctionName, string> = {
   proposal: 'Spec sync / Worker Proposal',
   sentry: 'Error filing / Sentry',
   codeql: 'CodeQL alerts',
+  dependabot: 'Dependency vulnerabilities',
 };
 
 /** The names the overview shows, where there is little room. */
@@ -18,4 +19,5 @@ export const SHORT_TITLES: Record<FunctionName, string> = {
   proposal: 'Proposal',
   sentry: 'Sentry',
   codeql: 'CodeQL',
+  dependabot: 'Dependencies',
 };

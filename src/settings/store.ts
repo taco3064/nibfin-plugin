@@ -11,7 +11,7 @@
 import type { Alert } from '../alerts/types.ts';
 import type { Budget } from './budget.ts';
 
-export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql'] as const;
+export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql', 'dependabot'] as const;
 export type FunctionName = (typeof FUNCTIONS)[number];
 
 export type RepositoryRef = { installationId: number; repositoryId: number; fullName: string };
@@ -77,7 +77,7 @@ export type ProposalSection = {
 };
 
 /** The functions that collect a repository's alerts in one request. */
-export const ALERT_FUNCTIONS = ['codeql'] as const;
+export const ALERT_FUNCTIONS = ['codeql', 'dependabot'] as const;
 export type AlertFunction = (typeof ALERT_FUNCTIONS)[number];
 
 /** The section of an alert function: it is on, and who turned it on. */
@@ -328,14 +328,14 @@ export class PlusInstallation {
     return { entry, section: entry?.sections[name] as AlertSection | undefined };
   }
 
-  /** Stores an alert to file, unless it was already filed at its commit or was dismissed. */
+  /** Stores an alert to file, unless it was already filed at its version or was dismissed. */
   private async raiseAlert({ alert, reopened, ...scope }: Extract<Command, { command: 'raise-alert' }>) {
     if (!(await this.alertSection(scope)).section) return 'off';
     const key = `${alertPrefix(scope)}${alert.number}`;
     const known = await this.getOne<AlertRecord>(key);
     const version = alert.commit ?? 'none';
     if (known?.state === 'filed' && known.version === version) return 'known';
-    // Only a user's reopening ends a dismissal.
+    // Only a reopening ends a dismissal.
     if (known?.state === 'dismissed' && !reopened) return 'known';
     if (known?.state !== 'waiting' || known.version !== version) {
       const record: AlertRecord = { state: 'waiting', version, alert, storedAt: new Date().toISOString() };

@@ -129,3 +129,22 @@ test('a removal deletes the records, also of a repository whose Notion section i
   assert.deepEqual(await finishRemoval(1, store, 'all', []), { kept: 1 });
   assert.deepEqual(objects.keys(1), ['repo:10']);
 });
+
+test('Dependencies has its own toggle, prerequisites and permission', async () => {
+  const dependencies = async () => /Dependency vulnerabilities<\/span>.*?<\/details>/.exec(await pageText())?.[0] ?? '';
+  const off = await dependencies();
+  assert.match(off, /data-slot="badge"[^>]*>Off</);
+  assert.ok(off.includes('Dependabot alerts are on in the repository.'));
+  assert.ok(off.includes('accepted read access to Dependabot alerts.'));
+  assert.ok(off.includes('has not accepted: Dependabot alerts.'));
+  assert.ok(off.includes('do not cover language toolchains and standard libraries'));
+  github.answers.set('GET /user/installations', () =>
+    Response.json({ installations: [{ id: 1, account: { login: 'Acme' }, permissions: { vulnerability_alerts: 'read' } }] }));
+  assert.ok(!(await dependencies()).includes('has not accepted'));
+
+  assert.equal((await turnOn({ function: 'dependabot' })).status, 303);
+  assert.match(await dependencies(), /data-slot="badge"[^>]*>On</);
+  assert.match(await block(), /data-slot="badge"[^>]*>Off</);
+  assert.equal((await turnOff({ function: 'dependabot' })).status, 303);
+  assert.deepEqual(objects.keys(1), []);
+});
