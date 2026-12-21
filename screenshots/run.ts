@@ -10,9 +10,10 @@ import { createElement } from 'react';
 import { chromium } from 'playwright';
 
 import { page as answer } from '../src/routes/page.ts';
-import { putNotionAuth, putNotionSection, putSection, recordOwner, setPause, turnOff } from '../src/settings/store.ts';
+import { putNotionAuth, putNotionSection, putSection, putSentryAuth, recordOwner, setPause, turnOff } from '../src/settings/store.ts';
 import { MessagePage } from '../src/ui/pages/message.tsx';
-import { environment, FakeGitHub, MemoryObjects, ORIGIN, send } from '../test/settings/fake.ts';
+import { environment, FakeGitHub, MemoryIndex, MemoryObjects, ORIGIN, send } from '../test/settings/fake.ts';
+import { APP, OTHER_UUID, UUID } from '../test/settings/sentry-testing.ts';
 
 const WIDTHS = [375, 768, 1280, 1920];
 const THEMES = ['dark', 'light'] as const;
@@ -30,6 +31,8 @@ github.add(1, 'Acme', [10, 'website'], [11, LONG], [12, 'empty'], [13, `readonly
 github.add(2, `an-organization-${LONG}`, [20, 'one']);
 const objects = new MemoryObjects();
 const env = environment(objects);
+// The same installation with Sentry's public integration configured.
+const connectable = environment(objects, { ...APP, SENTRY_INSTALLATIONS: new MemoryIndex() });
 
 const store = objects.store();
 const website = { id: 10, fullName: 'Acme/website' };
@@ -61,6 +64,19 @@ await putNotionAuth(1, store, {
   authorizedAt: setAt,
 });
 await putNotionSection(1, store, website, { workspaceId: 'workspace', botId: 'bot', pageId: '40006b64-4a20-80da-b1a8-c2e562f95373', setBy, setAt });
+for (const [sentryInstallation, organization, connectedBy] of [
+  [UUID, 'acme', setBy],
+  [OTHER_UUID, `an-organization-${LONG}`, { id: 6, login: 'bob' }],
+] as const) {
+  await putSentryAuth(1, store, sentryInstallation, {
+    organization,
+    token: 'fake',
+    expiresAt: '2099-01-01T00:00:00.000Z',
+    connectedBy,
+    connectedAt: setAt,
+  });
+}
+github.answers.set('GET /api/0/organizations/acme/projects/', () => Response.json([{ slug: 'website' }]));
 for (const name of ['retest', 'sentry']) {
   await send(env, '/settings/mapping', { form: { function: name, installation: '1', source: '10', target: `Acme/${LONG}` } });
 }
@@ -79,6 +95,8 @@ const PAGES: Record<string, () => Promise<Response>> = {
     github.answers.delete('GET /user/installations');
     return response;
   },
+  'installation-sentry': () => send(connectable, '/settings?installation=1'),
+  'sentry-project': () => send(connectable, `/settings/sentry/project?installation=1&repository=10&connection=${UUID}`),
   'sign-in': () => send(env, '/settings', { cookie: '' }),
   'not-found': () => send(env, '/settings?installation=99'),
   'message': async () => answer(400, createElement(MessagePage, { text: 'The workflow must be a .yml or .yaml file in .github/workflows/.' })),
@@ -121,6 +139,9 @@ try {
       await tab.goto(`${ORIGIN}/?page=installation-accepted`);
       await tab.evaluate('document.querySelectorAll("details").forEach((item) => { item.open = true; })');
       await capture('installation-accepted-open');
+      await tab.goto(`${ORIGIN}/?page=installation-sentry`);
+      await tab.evaluate('document.querySelectorAll("details").forEach((item) => { item.open = true; })');
+      await capture('installation-sentry-open');
       await tab.close();
     }
   }

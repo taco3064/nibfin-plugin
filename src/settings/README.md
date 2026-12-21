@@ -8,11 +8,12 @@ This directory holds what Plus keeps for each App installation and the rules aro
 - `mapping.ts` is the same-admin rule: `checkMapping` when a mapping is saved, `mappingActive` (or `sideActive`, one side at a time) before a function acts on one. Retest (`src/routes/github.ts`) is the first function that acts on stored mappings. Run filing keeps its setting in the repository's `filing` section (`workflow`, `mode`, `format`, `setBy`, `setAt`) and checks the setter with `stillAdmin` before filing. `setterAdminToken` is the same check of one repository, which guards a Sentry connection.
 - A repository's `proposal`, `codeql` and `dependabot` sections hold an admin's choice: `{ setBy, setAt }` is on, `{ off: true, setBy, setAt }` is off. Worker Proposal sync files the Worker's versions (see [`src/proposal/`](../proposal/README.md)); the other two file alert requests (see [`src/alerts/`](../alerts/README.md)). Turning an alert function off deletes its alert records, then writes the off section. The filing jobs check the owner before filing.
 - `reach.ts` reads the installations and repositories the signed-in user reaches.
+- `sentry-auth.ts` keeps the Sentry organizations connected through the public integration: their tokens, renewed when needed, and the project choices that use them.
 - `removal.ts` deletes what an uninstall or a repository removal leaves behind.
 - `budget.ts` bounds the calls of one request.
 - `log.ts` writes the log lines.
 
-Only settings, mappings (the authorizations), users' Notion connections, the ids and logins of owners, pauses and the de-duplication records of the alert functions are stored. A repository's `sentry` section holds the credentials of its Sentry connection (see [`src/sentry/`](../sentry/README.md)); disconnecting deletes the section. GitHub user tokens are never stored.
+Only settings, mappings (the authorizations), users' Notion and Sentry connections, the ids and logins of owners, pauses and the de-duplication records of the alert functions are stored. A repository's `sentry` section holds either the credentials of an internal integration or the names of a connected Sentry installation and project (see [`src/sentry/`](../sentry/README.md)); disconnecting deletes the section. GitHub user tokens are never stored.
 
 ## Keys
 
@@ -21,6 +22,8 @@ Only settings, mappings (the authorizations), users' Notion connections, the ids
 | `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, proposal?, sentry?, codeql?, dependabot? } }` |
 | `alert:<function>:<repositoryId>:<alert number>` | the repository's installation | a waiting alert with its fields, version (commit or `none`) and time; a filed one with its version; or `dismissed` |
 | `alert-request:<function>:<repositoryId>` | the repository's installation | the number of the request last written |
+| `sentry-auth:<Sentry installation id>` | the installation | organization slug, token, expiry, `connectedBy { id, login }`, time |
+| `sentry-left:<Sentry installation id>` | the installation | a marker without credentials, only while its index entry could not be deleted |
 | `installer` | the installation | `{ id, login }` of who installed the App |
 | `owner:<repositoryId>` | the repository's installation | `{ id, login }` of who added the repository |
 | `paused:<function>:<repositoryId>` | the repository's installation | the id of the owner found not to be admin |
@@ -52,8 +55,8 @@ A link points back to a mapping so that removing the target can find it. It is w
 
 ## Removal
 
-A removal deletes the owner and pause records of the removed repositories, and of a whole installation also `installer`. It deletes the alert records of the removed repositories, also of one whose entry is kept for its Notion section. It first reads what it has to delete in other installations and in Notion workspaces' page indexes, then deletes it there, and deletes the installation's own data last. A mapping or link whose other half could not be deleted stays, so that redelivering the event continues from there. When an object call fails, or more than 40 other installations and workspaces together are involved, the webhook answers 500 and logs `installation-data-delete-failed` or `installation-data-delete-partial`.
+A removal deletes the owner and pause records of the removed repositories, and of a whole installation also `installer`. Removing a whole installation also deletes its Sentry index entries and then its Sentry connections; a connection whose entry could not be deleted goes anyway and leaves a `sentry-left` marker, which a redelivery continues from. Removing one repository deletes its section only. It deletes the alert records of the removed repositories, also of one whose entry is kept for its Notion section. It first reads what it has to delete in other installations and in Notion workspaces' page indexes, then deletes it there, and deletes the installation's own data last. A mapping or link whose other half could not be deleted stays, so that redelivering the event continues from there. When an object call fails, or more than 40 other installations, workspaces and Sentry installations together are involved, the webhook answers 500 and logs `installation-data-delete-failed` or `installation-data-delete-partial`.
 
 ## Request budget
 
-A Workers Free invocation may make 50 subrequests. A page or save request makes at most 10 GitHub calls, each counted at four attempts, and 5 object calls: at most 45. A save sets two of the GitHub calls aside for the check after writing. A removal makes no GitHub or Notion call and at most 42 object calls. The page also lists the installation's Notion connections, with one more object call. The Notion routes have their own budget (see `src/notion/README.md`). A list the budget cuts short grants nothing beyond what was read, and the page says so.
+A Workers Free invocation may make 50 subrequests. A page or save request makes at most 10 GitHub calls, each counted at four attempts, and 5 object calls: at most 45. A save sets two of the GitHub calls aside for the check after writing. A removal makes no GitHub or Notion call and at most 42 object calls. The page also lists the installation's Notion connections, with one more object call. With Sentry's public integration configured, the page lists the Sentry connections with one more object call. The routes that connect it make at most 8 GitHub calls, 4 object calls and 5 Sentry calls: at most 41. A token renewal runs in the object's own invocation. The Notion routes have their own budget (see `src/notion/README.md`). A list the budget cuts short grants nothing beyond what was read, and the page says so.

@@ -28,8 +28,10 @@ The Worker serves:
 - `POST /notion/events`: the webhook of the public Notion connection, for the mapped pages of every user. While `NOTION_EVENTS_VERIFICATION_TOKEN` is unset, only Notion's verification request is accepted, and its token is logged. Afterwards a request whose `X-Notion-Signature` does not match its body gets 401, and one without the expected fields gets 400. It answers 200 only after the event is recorded, so that Notion sends it again otherwise. See [`src/notion/`](src/notion/README.md).
 - `GET /notion/connect` and `GET /notion/oauth/callback`: connecting the signed-in user's Notion to an installation.
 - `POST /sentry`: the webhook of a Sentry internal integration. `POST /sentry?installation=<id>&repository=<id>` is that of a connection saved on the settings page (see [Filing a Sentry project's errors](#filing-a-sentry-projects-errors)). A request whose `Sentry-Hook-Signature` does not match its body gets 401, as does one for a repository with no connection or without that query. For a `created` or `unresolved` `issue` event of the integration's project, the Worker answers 200 and then files the `request` `Website error: <shortId>` in its repository, or comments on the open one with that title. A request that is not verified against a deployed build also gets `pause`, and new requests are capped at 5 per UTC day in each repository. Other signed events are ignored. A GitHub call that still fails after 3 retries is logged with a fixed reason and the status, and the event is dropped. See [`src/sentry/`](src/sentry/README.md).
+- `POST /sentry/integration`: the one webhook of Plus's Sentry public integration (see [Plus's Sentry public integration](#pluss-sentry-public-integration)). A request whose `Sentry-Hook-Signature` does not match its body under the integration's client secret gets 401. A `created` or `unresolved` `issue` event is answered 200 and then filed, as above, into the repository chosen for its project. `installation` `deleted` removes that connection and its project choices before answering, and answers 503 if it cannot. Other signed events are ignored.
+- `GET /sentry/connect` and `GET /sentry/callback`: installing that integration in the signed-in admin's Sentry organization.
 - `GET /login`, `GET /login/callback` and `POST /logout`: sign-in with GitHub through the App's user authorization, and sign-out.
-- `GET /settings`, `POST /settings/mapping`, `POST /settings/mapping/delete`, `POST /settings/filing`, `POST /settings/filing/delete`, `POST /settings/proposal`, `POST /settings/proposal/delete`, `POST /settings/alerts`, `POST /settings/alerts/delete`, `POST /settings/sentry`, `POST /settings/sentry/delete`, `POST /settings/notion`, `POST /settings/notion/delete` and `POST /settings/notion/revoke`: the settings page and its forms, as described below.
+- `GET /settings`, `POST /settings/mapping`, `POST /settings/mapping/delete`, `POST /settings/filing`, `POST /settings/filing/delete`, `POST /settings/proposal`, `POST /settings/proposal/delete`, `POST /settings/alerts`, `POST /settings/alerts/delete`, `POST /settings/sentry`, `POST /settings/sentry/delete`, `GET /settings/sentry/project`, `POST /settings/sentry/project`, `POST /settings/sentry/revoke`, `POST /settings/notion`, `POST /settings/notion/delete` and `POST /settings/notion/revoke`: the settings page and its forms, as described below.
 
 ## Per-installation settings
 
@@ -39,7 +41,7 @@ Anyone can install the App. Each installation has its own settings and data, whi
 - A mapping from a source to a target repository can be saved only by a user who is admin of both, with Plus installed on both. It records who saved it. The retest function acts on its mappings; a mapping of another function takes effect when that function moves onto stored settings. A function does not act on a mapping whose setter has since lost admin permission.
 - Spec sync: each admin connects their own Notion and maps a page to a repository they administer. Only the owner of a connection can revoke it; other admins can delete a repository's mapping.
 - Sessions last at most an hour and live in an encrypted `HttpOnly` cookie. No GitHub user token is stored. Users' Notion tokens are stored under their installation, until they revoke the connection or the App is removed.
-- Uninstalling the App deletes the installation's settings and mappings, and the mappings elsewhere that name its repositories. Removing a repository from an installation does the same for that repository. If a removal fails, or involves more than 40 other installations, the webhook answers 500 and logs it: **redeliver it from the App's settings** until it succeeds, since GitHub does not send it again on its own.
+- Uninstalling the App deletes the installation's settings and mappings, and the mappings elsewhere that name its repositories. Removing a repository from an installation does the same for that repository. If a removal fails, or involves more than 40 other installations, Notion workspaces and Sentry connections together, the webhook answers 500 and logs it: **redeliver it from the App's settings** until it succeeds, since GitHub does not send it again on its own.
 
 The key layout and the limits are in [src/settings/README.md](src/settings/README.md).
 
@@ -71,6 +73,29 @@ New and unresolved errors of your Sentry project are filed as `Website error` `r
 
 Before you start: install the Nibfin Plus App on the repository, with admin permission on it. The App needs read and write access to Issues there, and read access to Actions and Contents if errors are to be verified.
 
+### Connect Sentry
+
+1. Sign in at `https://<worker>/settings`, open the installation, find the repository's **Error filing / Sentry** section and choose **Connect Sentry**.
+2. Sentry asks you to install **Nibfin Plus** in your organization. Accept, and you return to Plus.
+3. Choose the Sentry project whose errors are filed into this repository. The first 100 projects are suggested; any other project slug can be typed. Optionally fill in the **Verification** fields described below.
+
+No secret or token is entered. To file another project of the same organization into another repository, open that repository's section and choose **Choose a project in <organization>**. Only the person who connected an organization can choose its projects. New requests are assigned to the admin who chose the project, and choosing a project replaces an internal integration saved for that repository.
+
+Limits:
+
+- Until Sentry has published the integration, only the organization that created it can install it. Other organizations use an internal integration, as below.
+- A Sentry organization can be connected to one Plus installation at a time.
+- Reconnecting requires uninstalling **Nibfin Plus** in Sentry first.
+- One project files into one repository. To move it, disconnect Sentry in the first repository.
+- Errors that happened before a project was chosen are not filed.
+- Projects hosted in a region other than `us` or `de` are not supported.
+
+Uninstalling **Nibfin Plus** in Sentry removes the connection and its project choices here. If that notice is missed, the person who connected the organization can choose **Remove** in the page's **Sentry connections** card; uninstall it in Sentry too.
+
+### Use an internal integration instead
+
+While Plus's public integration is configured, these steps are under **Use an internal integration instead**, and the button reads **Save internal integration**.
+
 1. Sign in at `https://<worker>/settings`, open the installation, and find the repository's **Error filing / Sentry** section. Copy the webhook URL shown there. It is for this repository only.
 2. In Sentry, open your organization's **Settings > Integrations > Custom Integrations** (it may be listed under Developer Settings) and create a new **Internal Integration**.
 3. Set its **Webhook URL** to the URL you copied, give it the **Issue & Event: Read** permission, and under **Webhooks** select **issue**. Save it.
@@ -81,11 +106,24 @@ Before you start: install the Nibfin Plus App on the repository, with admin perm
    - **API token** (optional).
    - **Verification** (optional): the **Deploy workflow file** (for example `deploy.yml`), the **Source directory** of the website in the repository (for example `src`), and the **Site base**, the path segment the website is served under (leave blank when it is served at the root).
 
-An error is checked against the deployed build only when the connection has both the API token and the verification fields. The check needs your Sentry release to be the full commit SHA, a successful run of the deploy workflow on `main` for that commit, started by `push` or `workflow_dispatch`, and source maps in Sentry. A request that was not checked, or failed the check, gets the `pause` label: anyone can send an event through your project's public DSN, so remove `pause` once you have read it.
+### Filing and disconnecting
+
+An error is checked against the deployed build only when the connection has the verification fields, and, for an internal integration, the API token too. The check needs your Sentry release to be the full commit SHA, a successful run of the deploy workflow on `main` for that commit, started by `push` or `workflow_dispatch`, and source maps in Sentry. A request that was not checked, or failed the check, gets the `pause` label: anyone can send an event through your project's public DSN, so remove `pause` once you have read it.
 
 A new request is assigned to the admin who saved the connection, and at most 5 are filed per repository per UTC day. If that person is no longer admin of the repository, nothing is filed until an admin saves the connection again. Saving again replaces the whole connection, so enter the secret and token each time. The page never shows them.
 
-**Disconnect Sentry** deletes the connection and its credentials, as does uninstalling the App or removing the repository from it. Remove the internal integration in Sentry too.
+**Disconnect Sentry** deletes the repository's connection, and with an internal integration its credentials, as does removing the repository from the App. The connected Sentry organization of the public integration stays, for its other repositories, until it is removed or the App is uninstalled, which deletes its token. Remove the integration in Sentry too.
+
+## Plus's Sentry public integration
+
+The operator creates one public integration in Sentry with:
+
+- Redirect URL: `https://<worker>/sentry/callback`.
+- Webhook URL: `https://<worker>/sentry/integration`.
+- Permissions: **Project: Read**, **Issue & Event: Read** and **Organization: Read**.
+- Webhooks: **issue**.
+
+Then set its client id, client secret and slug (the name in its install address, `https://sentry.io/sentry-apps/<slug>/`) as the secrets `SENTRY_INTEGRATION_CLIENT_ID`, `SENTRY_INTEGRATION_CLIENT_SECRET` and `SENTRY_INTEGRATION_SLUG`. While any of them is missing, the routes of the public integration answer 503, the settings page shows no **Connect Sentry** button for it, and everything else works.
 
 ## The public Notion connection
 
@@ -277,6 +315,9 @@ For the operator: give the Plus App read access to **Dependabot alerts**, and su
 | `NOTION_CLIENT_ID` | secret | The public Notion connection's client id. |
 | `NOTION_CLIENT_SECRET` | secret | The public Notion connection's client secret. |
 | `NOTION_EVENTS_VERIFICATION_TOKEN` | secret | The token of the public connection's webhook subscription. |
+| `SENTRY_INTEGRATION_CLIENT_ID` | secret | The client id of Plus's Sentry public integration. |
+| `SENTRY_INTEGRATION_CLIENT_SECRET` | secret | Its client secret. It also signs its webhooks. |
+| `SENTRY_INTEGRATION_SLUG` | secret | Its slug, as in its install address. |
 | `PROPOSAL_SENDERS` | variable in `wrangler.jsonc` | Comma-separated logins of the Nibfin App bots (production and staging) whose `nibfin-proposal-updated` dispatches are filed. While unset they are dropped. |
 | `GITHUB_WEBHOOK_SECRET` | secret | The App's webhook secret. |
 | `GITHUB_APP_ID` | secret | The App ID. |
