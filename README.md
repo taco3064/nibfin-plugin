@@ -24,7 +24,7 @@ Nibfin Plus is an optional GitHub App and the Cloudflare Worker (`nibfin-plus`) 
 The Worker serves:
 
 - `GET /health`: a liveness check.
-- `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. It tells a source repository's target repository to retest what the source delivered, as described below. When a workflow run completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and reads the installation's settings; a run of the workflow its repository's filing setting names is handed to a durable filing job, which files what the run uploaded, as described below. The webhook itself makes no GitHub call. A `repository_dispatch` `nibfin-proposal-updated` from a Nibfin App bot files the Worker Proposal version it reports, as described in [Filing Worker Proposal versions](#filing-worker-proposal-versions). A `code_scanning_alert` of CodeQL on the default branch is stored and filed, as described in [Filing CodeQL alerts](#filing-codeql-alerts). Other signed events are ignored. A GitHub call that still fails after 3 retries (1 retry for reading `.nibfin/settings.json`) is logged with a fixed reason and the status, and the event is dropped.
+- `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. It tells a source repository's target repository to retest what the source delivered, as described below. When a workflow run completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and reads the installation's settings; a run of the workflow its repository's filing setting names is handed to a durable filing job, which files what the run uploaded, as described below. The webhook itself makes no GitHub call. A `repository_dispatch` `nibfin-proposal-updated` from a Nibfin App bot files the Worker Proposal version it reports, as described in [Filing Worker Proposal versions](#filing-worker-proposal-versions). A `code_scanning_alert` of CodeQL on the default branch is stored and filed, as described in [Filing CodeQL alerts](#filing-codeql-alerts). A `dependabot_alert` is stored and filed, as described in [Filing Dependabot alerts](#filing-dependabot-alerts). Other signed events are ignored. A GitHub call that still fails after 3 retries (1 retry for reading `.nibfin/settings.json`) is logged with a fixed reason and the status, and the event is dropped.
 - `POST /notion/events`: the webhook of the public Notion connection, for the mapped pages of every user. While `NOTION_EVENTS_VERIFICATION_TOKEN` is unset, only Notion's verification request is accepted, and its token is logged. Afterwards a request whose `X-Notion-Signature` does not match its body gets 401, and one without the expected fields gets 400. It answers 200 only after the event is recorded, so that Notion sends it again otherwise. See [`src/notion/`](src/notion/README.md).
 - `GET /notion/connect` and `GET /notion/oauth/callback`: connecting the signed-in user's Notion to an installation.
 - `POST /sentry`: the webhook of a Sentry internal integration. `POST /sentry?installation=<id>&repository=<id>` is that of a connection saved on the settings page (see [Filing a Sentry project's errors](#filing-a-sentry-projects-errors)). A request whose `Sentry-Hook-Signature` does not match its body gets 401, as does one for a repository with no connection or without that query. For a `created` or `unresolved` `issue` event of the integration's project, the Worker answers 200 and then files the `request` `Website error: <shortId>` in its repository, or comments on the open one with that title. A request that is not verified against a deployed build also gets `pause`, and new requests are capped at 5 per UTC day in each repository. Other signed events are ignored. A GitHub call that still fails after 3 retries is logged with a fixed reason and the status, and the event is dropped. See [`src/sentry/`](src/sentry/README.md).
@@ -35,7 +35,7 @@ The Worker serves:
 
 Anyone can install the App. Each installation has its own settings and data, which are read and written only under that installation. Nothing is placed in users' repositories.
 
-- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing, spec sync (from Notion and from the Worker Proposal) and CodeQL alerts have their forms.
+- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing, spec sync (from Notion and from the Worker Proposal), CodeQL alerts and Dependency vulnerabilities have their forms.
 - A mapping from a source to a target repository can be saved only by a user who is admin of both, with Plus installed on both. It records who saved it. The retest function acts on its mappings; a mapping of another function takes effect when that function moves onto stored settings. A function does not act on a mapping whose setter has since lost admin permission.
 - Spec sync: each admin connects their own Notion and maps a page to a repository they administer. Only the owner of a connection can revoke it; other admins can delete a repository's mapping.
 - Sessions last at most an hour and live in an encrypted `HttpOnly` cookie. No GitHub user token is stored. Users' Notion tokens are stored under their installation, until they revoke the connection or the App is removed.
@@ -233,6 +233,28 @@ Then sign in at `https://<worker>/settings`, open the installation, and in the r
 - **Turn off**, removing the repository from the App or uninstalling it deletes the setting and the records of its alerts.
 
 For the operator: give the Plus App read access to **Code scanning alerts** and **Pull requests**, and subscribe it to the **Code scanning alert** event. See [`src/alerts/`](src/alerts/README.md).
+
+## Filing Dependabot alerts
+
+New Dependabot alerts of a repository are collected in one open `Dependency vulnerabilities` `request`, which lists each alert's link, advisory (GHSA and CVE), package and ecosystem, severity, vulnerable versions, patched version and manifest path. Everyone who can read the repository's Issues can see it.
+
+Dependabot alerts do not cover language toolchains and standard libraries, for example the Go standard library. Those need the project's own version updates.
+
+Before you start:
+
+- Turn on Dependabot alerts in the repository.
+- Install the Nibfin Plus App on the repository, with admin permission on it, and accept its read access to **Dependabot alerts**.
+
+Then sign in at `https://<worker>/settings`, open the installation, and in the repository's **Dependency vulnerabilities** section choose **Turn on**. The page lists these prerequisites and says when the installation has not accepted the permission; until then the function does nothing and the others are not affected.
+
+- Only an admin of the repository can turn it on or off. If that person is no longer admin, nothing is filed until an admin turns it on again.
+- A new request is assigned to the admin who turned this on.
+- Later alerts are comments on the open request. An alert is listed once. A manually or automatically dismissed alert is not raised again unless a person or GitHub reopens it.
+- An alert dismissed after a request's text was fixed for writing can still appear, and redelivering an old reopening after a newer dismissal files the alert again.
+- Alerts that existed before the function was turned on are not filed, and Plus does not close the request when alerts are fixed. Plus opens no Dependabot pull requests.
+- **Turn off**, removing the repository from the App or uninstalling it deletes the setting and the records of its alerts.
+
+For the operator: give the Plus App read access to **Dependabot alerts**, and subscribe it to the **Dependabot alert** event. See [`src/alerts/`](src/alerts/README.md).
 
 ## Configuration
 
