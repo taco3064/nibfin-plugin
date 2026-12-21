@@ -1,4 +1,5 @@
 import { type RepositorySettings } from '../../settings/index.ts';
+import { type Installation } from '../../settings/reach.ts';
 import { Card } from '../components/card.tsx';
 import { CutShort } from '../cut-short.tsx';
 import { Layout } from '../layout.tsx';
@@ -8,7 +9,7 @@ import { Overview } from './overview.tsx';
 import { RepositoryCard } from './repository-card.tsx';
 
 type Props = {
-  installation: { id: number; login: string };
+  installation: Installation;
   truncated: boolean;
   origin: string;
   /** The repositories the user administers, with their settings. */
@@ -37,7 +38,7 @@ export function InstallationPage({ installation, truncated, origin, repositories
         </>
       )}
       {repositories.map((repository) => (
-        <RepositoryCard key={repository.id} repository={repository} installation={installation.id} origin={origin} connections={connections} />
+        <RepositoryCard key={repository.id} repository={repository} installation={installation} origin={origin} connections={connections} />
       ))}
       {others.length > 0 && (
         <Card>

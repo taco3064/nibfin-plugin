@@ -18,19 +18,21 @@
   // migration; no resource has to be made beforehand.
   // PlusInstallation holds one installation's settings, one object per installation.
   // NotionWorkspace indexes the mapped pages of one Notion workspace; SpecSyncJob files one change
-  // event into one repository.
+  // event into one repository. AlertJob files one repository's new alerts.
   "durable_objects": {
     "bindings": [
       { "name": "FILING_JOB", "class_name": "FilingJob" },
       { "name": "INSTALLATIONS", "class_name": "PlusInstallation" },
       { "name": "NOTION_WORKSPACES", "class_name": "NotionWorkspace" },
-      { "name": "SPEC_SYNC_JOB", "class_name": "SpecSyncJob" }
+      { "name": "SPEC_SYNC_JOB", "class_name": "SpecSyncJob" },
+      { "name": "ALERT_JOB", "class_name": "AlertJob" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["FilingJob"] },
     { "tag": "v2", "new_sqlite_classes": ["PlusInstallation"] },
-    { "tag": "v3", "new_sqlite_classes": ["NotionWorkspace", "SpecSyncJob"] }
+    { "tag": "v3", "new_sqlite_classes": ["NotionWorkspace", "SpecSyncJob"] },
+    { "tag": "v4", "new_sqlite_classes": ["AlertJob"] }
   ],
   "vars": {
     // The Nibfin App bots, production and staging, whose Worker Proposal events are filed.

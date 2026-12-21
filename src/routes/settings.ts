@@ -63,7 +63,7 @@ function githubFailed(failure: Failure): Response {
   return message(502, 'GitHub could not be reached, try again.');
 }
 
-function storeFailed(installation: number): Response {
+export function storeFailed(installation: number): Response {
   log('settings-store-failed', { installation });
   return message(500, 'The settings could not be read or written, try again.');
 }
@@ -249,7 +249,7 @@ export async function removeMapping(request: Request, env: Env): Promise<Respons
 type ConnectionChange = Visit & { form: URLSearchParams; installation: number; repository: number };
 
 /** The checks a change to a repository's section starts with, as `change` makes them for a mapping. */
-async function connectionChange(request: Request, env: Env): Promise<ConnectionChange | Response> {
+export async function connectionChange(request: Request, env: Env): Promise<ConnectionChange | Response> {
   const context = await open(request, env);
   if (context instanceof Response) return context;
   if (!context || !sameOrigin(request)) return message(403, 'Sign in and send the form from this site.');
@@ -261,10 +261,10 @@ async function connectionChange(request: Request, env: Env): Promise<ConnectionC
 }
 
 /** The repository, read live with the user's token, if the user is its admin; or the refusal. */
-async function connectionTarget(
+export async function connectionTarget(
   input: ConnectionChange,
   budget: Budget,
-  refusal: 'sentry-connection-refused' | 'filing-setting-refused' | 'proposal-setting-refused' = 'sentry-connection-refused',
+  refusal: 'sentry-connection-refused' | 'filing-setting-refused' | 'proposal-setting-refused' | 'alerts-setting-refused' = 'sentry-connection-refused',
 ): Promise<RepositoryRef | Response> {
   const { session, installation, repository } = input;
   const refuse = (text: string) => {

@@ -1,7 +1,9 @@
+export { AlertJob } from './alerts/job.ts';
 export { FilingJob } from './filing/job.ts';
 export { PlusInstallation } from './settings/store.ts';
 export { SpecSyncJob } from './notion/job.ts';
 export { NotionWorkspace } from './notion/workspace.ts';
+import { removeAlerts, saveAlerts } from './routes/alerts-settings.ts';
 import { github } from './routes/github.ts';
 import { health } from './routes/health.ts';
 import { callback, login, logout } from './routes/login.ts';
@@ -56,6 +58,8 @@ export type Env = {
   NOTION_WORKSPACES?: ObjectNamespace;
   /** The Durable Object binding of the job that files one change event into one repository. */
   SPEC_SYNC_JOB?: JobNamespace;
+  /** The Durable Object binding of the job that files a repository's new alerts. */
+  ALERT_JOB?: JobNamespace;
 };
 
 /** The part of the Workers execution context that the handlers use. */
@@ -88,6 +92,8 @@ const routes = new Map<string, Handler>([
   ['POST /settings/filing/delete', removeFiling],
   ['POST /settings/proposal', saveProposal],
   ['POST /settings/proposal/delete', removeProposal],
+  ['POST /settings/alerts', saveAlerts],
+  ['POST /settings/alerts/delete', removeAlerts],
 ]);
 
 export default {
