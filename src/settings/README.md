@@ -1,23 +1,26 @@
 # Settings
 
-This directory holds what Plus keeps for each App installation and the rules around it (Proposal R13.9 to R13.11). The routes are in `src/routes/` (`login.ts`, `settings.ts`, and the removal events in `github.ts`); sign-in and its cookies are in `src/session/`.
+This directory holds what Plus keeps for each App installation and the rules around it (Proposal R13.9 to R13.11). The routes are in `src/routes/` (`login.ts`, `settings.ts`, `alerts-settings.ts`, and the removal events in `github.ts`); sign-in and its cookies are in `src/session/`.
 
 - `store.ts` is the `PlusInstallation` Durable Object, one per installation, and the typed commands sent to it. A command addresses only the installation it is given; no code lists installations.
 - `index.ts` has `repositorySettings`: the saved sections and mappings of repositories. A function has no other source of settings.
 - `mapping.ts` is the same-admin rule: `checkMapping` when a mapping is saved, `mappingActive` (or `sideActive`, one side at a time) before a function acts on one. Retest (`src/routes/github.ts`) is the first function that acts on stored mappings. Run filing keeps its setting in the repository's `filing` section (`workflow`, `mode`, `format`, `setBy`, `setAt`) and checks the setter with `stillAdmin` before filing. `setterAdminToken` is the same check of one repository, which guards a Sentry connection.
 - A repository's `proposal` section (`setBy`, `setAt`) turns on Worker Proposal sync: the repository files the Worker's versions (see [`src/proposal/`](../proposal/README.md)), and the filing job checks the setter before filing.
+- A repository's `codeql` section (`setBy`, `setAt`) turns on CodeQL alert requests (see [`src/alerts/`](../alerts/README.md)). Turning it off deletes the section and its alert records.
 - `reach.ts` reads the installations and repositories the signed-in user reaches.
 - `removal.ts` deletes what an uninstall or a repository removal leaves behind.
 - `budget.ts` bounds the calls of one request.
 - `log.ts` writes the log lines.
 
-Only settings, mappings (the authorizations), users' Notion connections and, in later functions, de-duplication records are stored. A repository's `sentry` section holds the credentials of its Sentry connection (see [`src/sentry/`](../sentry/README.md)); disconnecting deletes the section. GitHub user tokens are never stored.
+Only settings, mappings (the authorizations), users' Notion connections and, the de-duplication records of the alert functions are stored. A repository's `sentry` section holds the credentials of its Sentry connection (see [`src/sentry/`](../sentry/README.md)); disconnecting deletes the section. GitHub user tokens are never stored.
 
 ## Keys
 
 | Key | In the object of | Value |
 |---|---|---|
-| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, proposal?, sentry? } }` |
+| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, proposal?, sentry?, codeql? } }` |
+| `alert:<function>:<repositoryId>:<alert number>` | the repository's installation | a waiting alert with its fields, version (commit or `none`) and time; a filed one with its version; or `dismissed` |
+| `alert-request:<function>:<repositoryId>` | the repository's installation | the number of the request last written |
 | `mapping:<function>:<sourceRepositoryId>` | the source's installation | `function`, `source`, `target`, `setBy`, `setAt` |
 | `link:<targetRepositoryId>:<function>:<sourceInstallationId>:<sourceRepositoryId>` | the target's installation, when it differs from the source's | the source's ids |
 
@@ -29,7 +32,7 @@ A link points back to a mapping so that removing the target can find it. It is w
 
 ## Removal
 
-A removal first reads what it has to delete in other installations and in Notion workspaces' page indexes, then deletes it there, and deletes the installation's own data last. A mapping or link whose other half could not be deleted stays, so that redelivering the event continues from there. When an object call fails, or more than 40 other installations and workspaces together are involved, the webhook answers 500 and logs `installation-data-delete-failed` or `installation-data-delete-partial`.
+A removal deletes the alert records of the removed repositories, also of one whose entry is kept for its Notion section. It first reads what it has to delete in other installations and in Notion workspaces' page indexes, then deletes it there, and deletes the installation's own data last. A mapping or link whose other half could not be deleted stays, so that redelivering the event continues from there. When an object call fails, or more than 40 other installations and workspaces together are involved, the webhook answers 500 and logs `installation-data-delete-failed` or `installation-data-delete-partial`.
 
 ## Request budget
 
