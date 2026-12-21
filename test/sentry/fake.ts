@@ -74,6 +74,10 @@ export class FakeSite extends FakeGate {
   /** Faults by "METHOD path", the path relative to the repository, each used once in order. */
   faults = new Map<string, Fault[]>();
   requests: Sent[] = [];
+  /** Answers of `sentry.io`, where the public integration asks for a new token. */
+  renewals: (() => Response)[] = [];
+  /** Reads with this token are answered 401. */
+  expired: string | null = null;
 
   /** Adds an open request by hand, created a week before the fake's clock. */
   open(title: string, opts: Partial<FakeIssue> = {}, repo = REPO): FakeIssue {
@@ -100,7 +104,11 @@ export class FakeSite extends FakeGate {
     mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
       const method = init.method ?? 'GET';
       this.requests.push({ method, url, auth: new Headers(init.headers).get('Authorization'), signal: init.signal as AbortSignal });
+      if (url.startsWith('https://sentry.io/api/0/')) return (this.renewals.shift() as () => Response)();
       if (url.startsWith(SENTRY)) {
+        if (this.expired && new Headers(init.headers).get('Authorization') === `Bearer ${this.expired}`) {
+          return Response.json({}, { status: 401 });
+        }
         if (this.sentryStatus !== 200) return Response.json({ detail: ANSWER_DETAIL }, { status: this.sentryStatus });
         return Response.json(this.event);
       }

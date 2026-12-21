@@ -1,7 +1,7 @@
 import { filingClient } from '../filing/index.ts';
 import { type AppCredentials } from '../github/app.ts';
 import type { Context, Env } from '../index.ts';
-import type { SentryConnection } from '../sentry/connection.ts';
+import { isPublic, type SentryConnection, type SentryConnectionSection } from '../sentry/connection.ts';
 import { fileSentryIssue, type Delivery, type Outcome } from '../sentry/file.ts';
 import { buildPayload, isRecord, type SentryIssue } from '../sentry/payload.ts';
 import { signatureValid } from '../sentry/signature.ts';
@@ -37,7 +37,7 @@ type Line = {
  * Writes one JSON log line. Callers pass only fixed strings, statuses and event
  * identifiers: never secrets, tokens, signatures, bodies or error messages.
  */
-function log({ reason, requestId, installation, repository, shortId, step, status, decision, issue, verified }: Line): void {
+export function log({ reason, requestId, installation, repository, shortId, step, status, decision, issue, verified }: Line): void {
   console.log(JSON.stringify({
     reason,
     step: step ?? null,
@@ -59,7 +59,7 @@ function failedStatus(reason: string): number | null {
   return status ? Number(status) : null;
 }
 
-type Ids = { installation: number; repository: number };
+export type Ids = { installation: number; repository: number };
 
 /** What a log line says about a delivery, before it is known how it ended. */
 type Event = Ids & { requestId: string; shortId: string };
@@ -74,29 +74,63 @@ async function fileWith(token: string, delivery: Omit<Delivery, 'client'>, event
   log({ ...done, reason: decision === 'daily cap reached' ? 'sentry-daily-cap' : 'sentry-filed' });
 }
 
-type Connection = { fullName: string; connection: SentryConnection };
-
 function verificationOf({ organization, region, apiToken, verification }: SentryConnection): VerifyConfig | undefined {
   return apiToken && verification ? { ...verification, token: apiToken, organization, region } : undefined;
 }
 
+/** A saved connection as filing needs it, whichever integration it is of. */
+export type Source = {
+  fullName: string;
+  setBy: SentryConnection['setBy'];
+  /** How to check an error against a deployed build, when the connection says. */
+  verification?: VerifyConfig;
+};
+
+export type Received = Pick<Delivery, 'requestId' | 'receivedAt' | 'issue'>;
+
 /** Files a delivery of a saved connection, if the admin who saved it still is one. */
-async function fileFromConnection(
+export async function fileFromConnection(
   credentials: AppCredentials,
-  { fullName, connection }: Connection,
+  { fullName, setBy, verification }: Source,
   { installation, repository }: Ids,
-  delivery: Pick<Delivery, 'requestId' | 'receivedAt' | 'issue'>,
+  delivery: Received,
 ): Promise<void> {
   const event = { requestId: delivery.requestId, shortId: delivery.issue.shortId, installation, repository };
   const side = { installationId: installation, repositoryId: repository, fullName };
-  const token = await setterAdminToken(credentials, side, connection.setBy);
+  const token = await setterAdminToken(credentials, side, setBy);
   if (!token) return log({ ...event, reason: 'sentry-connection-inactive' });
-  await fileWith(token, {
-    ...delivery,
-    target: fullName,
-    assignee: connection.setBy.login,
-    verification: verificationOf(connection),
-  }, event);
+  await fileWith(token, { ...delivery, target: fullName, assignee: setBy.login, verification }, event);
+}
+
+/** The JSON object of a signed body, or the answer to a body that is not one. */
+export function payloadOf(raw: ArrayBuffer): Response | Record<string, unknown> {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(raw));
+  } catch {
+    return new Response('invalid JSON', { status: 400 });
+  }
+  return isRecord(payload) ? payload : new Response('invalid body', { status: 400 });
+}
+
+type Reported = { action: string; issue: Record<string, unknown> };
+
+/** The new or unresolved `issue` a payload reports, or the answer to one that reports none. */
+export function issueOf({ action, data }: Record<string, unknown>): Response | Reported {
+  if (typeof action !== 'string' || !isRecord(data) || !isRecord(data.issue)) {
+    return new Response('invalid body', { status: 400 });
+  }
+  if (action !== 'created' && action !== 'unresolved') return new Response('ignored');
+  return { action, issue: data.issue };
+}
+
+/** What is kept of a reported issue with the delivery's id, or the answer when either is malformed. */
+export function deliveryOf(request: Request, reportedIssue: Reported): Response | { requestId: string; issue: SentryIssue } {
+  const issue = buildPayload(reportedIssue.action, reportedIssue.issue);
+  if (!issue) return new Response('invalid issue fields', { status: 400 });
+  const requestId = request.headers.get('Request-ID');
+  if (!requestId || !REQUEST_ID.test(requestId)) return new Response('invalid Request-ID', { status: 400 });
+  return { requestId, issue };
 }
 
 /**
@@ -108,30 +142,18 @@ function reported(
   raw: ArrayBuffer,
   projectSlug: string | undefined,
 ): Response | { requestId: string; issue: SentryIssue } {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(new TextDecoder().decode(raw));
-  } catch {
-    return new Response('invalid JSON', { status: 400 });
-  }
-  if (!isRecord(payload)) return new Response('invalid body', { status: 400 });
+  const payload = payloadOf(raw);
+  if (payload instanceof Response) return payload;
   // Other resources (installation, event_alert, …) carry other bodies.
   if (request.headers.get('Sentry-Hook-Resource') !== 'issue') return new Response('ignored');
-  const { action, data } = payload;
-  if (typeof action !== 'string' || !isRecord(data) || !isRecord(data.issue)) {
-    return new Response('invalid body', { status: 400 });
-  }
-  if (action !== 'created' && action !== 'unresolved') return new Response('ignored');
-  const project = isRecord(data.issue.project) ? data.issue.project.slug : undefined;
+  const found = issueOf(payload);
+  if (found instanceof Response) return found;
+  const project = isRecord(found.issue.project) ? found.issue.project.slug : undefined;
   if (!projectSlug || project !== projectSlug) return new Response('ignored');
-  const issue = buildPayload(action, data.issue);
-  if (!issue) return new Response('invalid issue fields', { status: 400 });
-  const requestId = request.headers.get('Request-ID');
-  if (!requestId || !REQUEST_ID.test(requestId)) return new Response('invalid Request-ID', { status: 400 });
-  return { requestId, issue };
+  return deliveryOf(request, found);
 }
 
-const signedBy = (request: Request, secret: string, raw: ArrayBuffer) =>
+export const signedBy = (request: Request, secret: string, raw: ArrayBuffer) =>
   signatureValid(secret, request.headers.get('Sentry-Hook-Signature'), raw);
 
 const positive = (value: string | null): number | null =>
@@ -165,9 +187,10 @@ async function fromConnection(request: Request, env: Env, ctx: Context, query: U
     log({ reason: 'sentry-store-failed', requestId: null, ...ids });
     return new Response('unavailable', { status: 503 });
   }
-  // Only the settings routes write the section, after validating it.
-  const connection = entry?.sections.sentry as SentryConnection | undefined;
-  if (!entry || !connection) return refused();
+  // Only the settings routes write the section, after validating it. A section of the public
+  // integration has no client secret of its own, so it is never reachable here.
+  const connection = entry?.sections.sentry as SentryConnectionSection | undefined;
+  if (!entry || !connection || isPublic(connection)) return refused();
   const raw = await request.arrayBuffer();
   if (!await signedBy(request, connection.clientSecret, raw)) return refused();
   const delivery = reported(request, raw, connection.projectSlug);
@@ -180,7 +203,7 @@ async function fromConnection(request: Request, env: Env, ctx: Context, query: U
   }
   ctx.waitUntil(fileFromConnection(
     { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY },
-    { fullName: entry.fullName, connection },
+    { fullName: entry.fullName, setBy: connection.setBy, verification: verificationOf(connection) },
     ids,
     { ...delivery, receivedAt },
   ));

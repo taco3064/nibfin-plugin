@@ -10,6 +10,9 @@
  */
 import type { Alert } from '../alerts/types.ts';
 import type { Budget } from './budget.ts';
+import { SentryAuths, type SentryAuth, type SentryAuthSummary, type SentryChoice, type SentryTarget, type SentryToken } from './sentry-auth.ts';
+import type { PublicConnection } from '../sentry/connection.ts';
+import type { AppEnv } from '../sentry/integration.ts';
 import {
   ALERT_FUNCTIONS,
   DEFAULT_FUNCTIONS,
@@ -142,7 +145,12 @@ export type Cleanup = { links: string[]; mappings: MappingDrop[] };
 export type Dropped = { deleted: number; kept: number };
 
 /** What a removal has to delete elsewhere: in installations, and in the page index of workspaces. */
-export type RemovalPlan = { installations: Record<number, Cleanup>; workspaces: Record<string, PageKey[]> };
+export type RemovalPlan = {
+  installations: Record<number, Cleanup>;
+  workspaces: Record<string, PageKey[]>;
+  /** The Sentry installations whose index entry goes, only when the whole installation is removed. */
+  sentry: string[];
+};
 
 export const mappingKey = (name: FunctionName, sourceRepositoryId: number) => `mapping:${name}:${sourceRepositoryId}`;
 
@@ -183,7 +191,13 @@ type Command =
   | { command: 'put-link'; link: Link }
   | { command: 'drop'; links: string[]; mappings: MappingDrop[] }
   | { command: 'plan-removal'; installationId: number; scope: Scope }
-  | { command: 'finish-removal'; scope: Scope; done: number[]; workspaces: string[] }
+  | { command: 'finish-removal'; scope: Scope; done: number[]; workspaces: string[]; sentry: string[] }
+  | { command: 'put-sentry-auth'; sentryInstallation: string; auth: SentryAuth }
+  | { command: 'list-sentry-auths' }
+  | { command: 'sentry-token'; sentryInstallation: string; userId: number | null; rejected: string | null }
+  | { command: 'save-sentry-project'; repositoryId: number; fullName: string; userId: number; section: PublicConnection }
+  | { command: 'sentry-target'; sentryInstallation: string; projectId: string }
+  | { command: 'remove-sentry-auth'; sentryInstallation: string; userId: number | null }
   | { command: 'put-notion-auth'; auth: NotionAuth }
   | { command: 'list-notion-auths' }
   | { command: 'get-notion-auth'; key: NotionAuthKey }
@@ -221,9 +235,12 @@ const covers = (scope: Scope, id: number) => scope === 'all' || scope.includes(i
 /** The durable object that holds one installation's data. */
 export class PlusInstallation {
   private readonly storage: ObjectStorage;
+  private readonly sentry: SentryAuths;
 
-  constructor(state: { storage: ObjectStorage }) {
+  /** `env` holds the Sentry integration's secrets, which only renewing a Sentry token needs. */
+  constructor(state: { storage: ObjectStorage }, env: AppEnv = {}) {
     this.storage = state.storage;
+    this.sentry = new SentryAuths(state.storage, env);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -256,7 +273,19 @@ export class PlusInstallation {
       case 'plan-removal':
         return this.planRemoval(command.installationId, command.scope);
       case 'finish-removal':
-        return this.finishRemoval(command.scope, command.done, command.workspaces);
+        return this.finishRemoval(command.scope, command.done, command.workspaces, command.sentry);
+      case 'put-sentry-auth':
+        return this.sentry.put(command.sentryInstallation, command.auth);
+      case 'list-sentry-auths':
+        return this.sentry.list();
+      case 'sentry-token':
+        return this.sentry.token(command.sentryInstallation, command.userId, command.rejected);
+      case 'save-sentry-project':
+        return this.saveSentryProject(command);
+      case 'sentry-target':
+        return this.sentry.target(command.sentryInstallation, command.projectId);
+      case 'remove-sentry-auth':
+        return this.sentry.remove(command.sentryInstallation, command.userId);
       case 'put-notion-auth':
         return this.putNotionAuth(command.auth);
       case 'list-notion-auths':
@@ -506,6 +535,15 @@ export class PlusInstallation {
     return { ok: true as const, previous };
   }
 
+  /** Saves the section of a chosen Sentry project, unless the connection does not allow it. */
+  private async saveSentryProject({ repositoryId, fullName, userId, section }: Extract<Command, { command: 'save-sentry-project' }>) {
+    const choice = await this.sentry.choice(section.sentryInstallation, userId, repositoryId, section.projectId);
+    if (choice === 'saved') {
+      await this.putSection({ command: 'put-section', repositoryId, fullName, section: 'sentry', value: section });
+    }
+    return choice;
+  }
+
   /** The entry without its Notion section; the other sections stay. */
   private withoutNotion({ fullName, sections }: RepositoryEntry): RepositoryEntry {
     return { fullName, sections: Object.fromEntries(Object.entries(sections).filter(([name]) => name !== 'notion')) };
@@ -627,21 +665,28 @@ export class PlusInstallation {
         expectedTarget: { installationId, repositoryId: link.targetRepositoryId },
       });
     }
-    return { installations: plan, workspaces };
+    return { installations: plan, workspaces, sentry: scope === 'all' ? await this.sentry.indexed() : [] };
   }
 
   /**
    * Deletes this installation's data of the removed repositories. A mapping or link whose other
    * side lies in an installation not in `done`, and a repository whose Notion section names a
    * workspace not in `workspaces`, is kept, as the record of what is left to clean up; `kept` counts
-   * them. Such a repository keeps its Notion section only. Removing the whole installation deletes its Notion connections whatever is kept.
+   * them. Such a repository keeps its Notion section only. Removing the whole installation deletes
+   * its Notion and Sentry connections whatever is kept; a Sentry installation not in `sentry`
+   * leaves a marker of its index entry, which counts as kept.
    */
-  private async finishRemoval(scope: Scope, done: number[], workspaces: string[]): Promise<{ kept: number }> {
+  private async finishRemoval(scope: Scope, done: number[], workspaces: string[], sentry: string[]): Promise<{ kept: number }> {
     const keys: string[] = [];
     const pending = new Set((await this.notionSections(scope))
       .filter(([, section]) => !workspaces.includes(section.workspaceId))
       .map(([repositoryId]) => repositoryKey(repositoryId)));
     let kept = pending.size;
+    if (scope === 'all') {
+      const left = await this.sentry.leave(sentry);
+      keys.push(...left.keys);
+      kept += left.kept;
+    }
     for (const [key, { source, target }] of await this.storage.list<Mapping>({ prefix: 'mapping:' })) {
       const across = target.installationId !== source.installationId;
       const targetRemoved = !across && covers(scope, target.repositoryId);
@@ -768,7 +813,47 @@ export const finishRemoval = (
   scope: Scope,
   done: number[],
   workspaces: string[] = [],
-) => send<{ kept: number }>(installationId, store, { command: 'finish-removal', scope, done, workspaces });
+  sentry: string[] = [],
+) => send<{ kept: number }>(installationId, store, { command: 'finish-removal', scope, done, workspaces, sentry });
+
+export const putSentryAuth = (installationId: number, store: Store, sentryInstallation: string, auth: SentryAuth) =>
+  send<null>(installationId, store, { command: 'put-sentry-auth', sentryInstallation, auth });
+
+export const listSentryAuths = (installationId: number, store: Store) =>
+  send<SentryAuthSummary[]>(installationId, store, { command: 'list-sentry-auths' });
+
+/** A token of the connection; `rejected` names one Sentry refused, to be replaced. */
+export const sentryToken = (
+  installationId: number,
+  store: Store,
+  sentryInstallation: string,
+  userId: number | null = null,
+  rejected: string | null = null,
+) => send<SentryToken>(installationId, store, { command: 'sentry-token', sentryInstallation, userId, rejected });
+
+export const saveSentryProject = (
+  installationId: number,
+  store: Store,
+  repository: { id: number; fullName: string },
+  userId: number,
+  section: PublicConnection,
+) => send<SentryChoice>(installationId, store, {
+  command: 'save-sentry-project',
+  repositoryId: repository.id,
+  fullName: repository.fullName,
+  userId,
+  section,
+});
+
+export const sentryTarget = (installationId: number, store: Store, sentryInstallation: string, projectId: string) =>
+  send<SentryTarget | null>(installationId, store, { command: 'sentry-target', sentryInstallation, projectId });
+
+export const removeSentryAuth = (
+  installationId: number,
+  store: Store,
+  sentryInstallation: string,
+  userId: number | null = null,
+) => send<boolean>(installationId, store, { command: 'remove-sentry-auth', sentryInstallation, userId });
 
 export const putNotionAuth = (installationId: number, store: Store, auth: NotionAuth) =>
   send<null>(installationId, store, { command: 'put-notion-auth', auth });
