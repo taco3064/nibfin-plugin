@@ -19,7 +19,7 @@ The routes are `src/routes/notion-oauth.ts` (connect), `src/routes/settings.ts` 
 
 ## Filing
 
-The same job also files a Worker Proposal version, handed to it by the GitHub webhook (`src/routes/github.ts`), one job for each repository, project and version. Its `read` step takes 1 object call and 2 GitHub calls: it checks that the repository has Worker Proposal sync on (`proposal-sync-off`) and that the admin who turned it on is still its admin (`proposal-sync-inactive`). Its `file` step is the same.
+The same job also files a Worker Proposal version, handed to it by the GitHub webhook (`src/routes/github.ts`), one job for each repository, project and version. Its `read` step takes at most 2 object calls and 2 GitHub calls: it checks that Worker Proposal sync is on for the repository (`proposal-sync-off`) and that its owner is still admin of it (`proposal-sync-inactive`, which also records a pause; a passing check ends one). The new request is assigned to the owner. Its `file` step is the same.
 
 For a page event:
 
