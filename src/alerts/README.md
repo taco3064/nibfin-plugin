@@ -1,8 +1,10 @@
 # Alert requests
 
-While an admin has the function on for a repository, new alerts on its default branch are collected in one open `request` (Proposal R13.14, R13.16, R13.17). "CodeQL alerts" is the only such function; storage, job and settings routes take any `AlertFunction`, so another one adds a parser, a text and a page section.
+While an admin has a function on for a repository, its new alerts are collected in one open `request` (Proposal R13.14 to R13.17). There are two such functions, "CodeQL alerts" and "Dependency vulnerabilities"; storage, job and settings routes take any `AlertFunction`, so another one adds a parser, a text and a page section.
 
 - `codeql.ts` reads a `code_scanning_alert` delivery. Only alerts of the tool CodeQL count. `created`, `appeared_in_branch`, `reopened` and `reopened_by_user` raise an alert of the default branch (`ref`, or the most recent instance's when `ref` is empty); `closed_by_user` dismisses it. Only the number, link, rule id, severity, path, line and commit are kept: never the alert's message, the rule's description or source code.
+- `dependabot.ts` reads a `dependabot_alert` delivery. `created`, `reopened` and `auto_reopened` raise an alert whose `state` is `open`, whatever earlier dismissal time it still carries; the last two end a dismissal. `dismissed` and `auto_dismissed` dismiss it. Only the number, link, GHSA and CVE ids, package, ecosystem, severity, vulnerable range, patched version and manifest path are kept: never the advisory's summary, description or references, nor the dismissal comment.
+- `payload.ts` holds how both parsers read untrusted values.
 - `receive.ts` stores or dismisses the alert in the installation's object and wakes the repository's job. The webhook makes no GitHub call.
 - `job.ts` is the `AlertJob` Durable Object, one per function, installation and repository. It is the only writer of the request's title there, so that deliveries arriving together never open two.
 - `assignee.ts` finds who a new request is assigned to.
@@ -18,11 +20,11 @@ It has no timer and polls nothing: an alarm only runs the next step of work alre
 
 GitHub's Issue list may not show a request created moments ago, or still show one just closed. The number of the request last written is therefore stored, and that Issue is read on its own when the list gives another. A request that was closed, deleted, transferred, renamed or lost its `request` label is left alone, and the next alert opens a new one unless another open request has the title.
 
-The token of each step reaches one repository, with `issues: write` and `pull_requests: read`.
+The token of each step reaches one repository. CodeQL tokens have `issues: write` and `pull_requests: read`; Dependabot tokens have `issues: write` only.
 
 ## The Assignee
 
-The first Assignee of the Nibfin Issue whose merged pull request (branch `nibfin/issue-<n>`, from the repository itself) holds an alert's commit, taking the pull request merged last. Without one, or when that Issue is deleted, missing, transferred or unassigned, or its Assignee cannot be assigned, the request goes to the admin who turned the function on. A reused request keeps its Assignees.
+A Dependabot alert names no commit, so its request goes to the admin who turned the function on. For CodeQL it is the first Assignee of the Nibfin Issue whose merged pull request (branch `nibfin/issue-<n>`, from the repository itself) holds an alert's commit, taking the pull request merged last. Without one, or when that Issue is deleted, missing, transferred or unassigned, or its Assignee cannot be assigned, the request goes to the admin who turned the function on. A reused request keeps its Assignees.
 
 ## Limits
 

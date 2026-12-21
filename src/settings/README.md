@@ -7,6 +7,7 @@ This directory holds what Plus keeps for each App installation and the rules aro
 - `mapping.ts` is the same-admin rule: `checkMapping` when a mapping is saved, `mappingActive` (or `sideActive`, one side at a time) before a function acts on one. Retest (`src/routes/github.ts`) is the first function that acts on stored mappings. Run filing keeps its setting in the repository's `filing` section (`workflow`, `mode`, `format`, `setBy`, `setAt`) and checks the setter with `stillAdmin` before filing. `setterAdminToken` is the same check of one repository, which guards a Sentry connection.
 - A repository's `proposal` section (`setBy`, `setAt`) turns on Worker Proposal sync: the repository files the Worker's versions (see [`src/proposal/`](../proposal/README.md)), and the filing job checks the setter before filing.
 - A repository's `codeql` section (`setBy`, `setAt`) turns on CodeQL alert requests (see [`src/alerts/`](../alerts/README.md)). Turning it off deletes the section and its alert records.
+- A repository's `dependabot` section (`setBy`, `setAt`) does the same for Dependency vulnerabilities requests.
 - `reach.ts` reads the installations and repositories the signed-in user reaches.
 - `removal.ts` deletes what an uninstall or a repository removal leaves behind.
 - `budget.ts` bounds the calls of one request.
@@ -18,7 +19,7 @@ Only settings, mappings (the authorizations), users' Notion connections and, the
 
 | Key | In the object of | Value |
 |---|---|---|
-| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, proposal?, sentry?, codeql? } }` |
+| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, proposal?, sentry?, codeql?, dependabot? } }` |
 | `alert:<function>:<repositoryId>:<alert number>` | the repository's installation | a waiting alert with its fields, version (commit or `none`) and time; a filed one with its version; or `dismissed` |
 | `alert-request:<function>:<repositoryId>` | the repository's installation | the number of the request last written |
 | `mapping:<function>:<sourceRepositoryId>` | the source's installation | `function`, `source`, `target`, `setBy`, `setAt` |
