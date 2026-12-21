@@ -1,6 +1,6 @@
 # nibfin-plugin
 
-[![mcptry](https://mcptry.com/badge/io.github.taco3064/nibfin)](https://mcptry.com/servers/io.github.taco3064/nibfin)
+[![mcptry](https://mcptry.com/badge/io.github.taco3064/nibfin)](https://mcptry.com/servers/io.github.taco3064/nibfin) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/taco3064/nibfin-plugin/badge)](https://scorecard.dev/viewer/?uri=github.com/taco3064/nibfin-plugin)
 
 Nibfin Plus is an optional GitHub App and the Cloudflare Worker (`nibfin-plus`) behind it, for integrations run by the operator. It is separate from the Nibfin product: it is not part of the image, the `gh-nibfin` executable or `init`, and it puts no files in users' repositories.
 
