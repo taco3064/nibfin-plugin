@@ -6,7 +6,15 @@ import { declaration, lineOf, type Declaration } from '../../src/languages/decla
 import type { LanguageData, Release } from '../../src/releases/source.ts';
 
 const release = (version: string, line: string): Release => ({
-  version, line, date: '2026-12-01', security: true, fixVersions: [version], announcement: null, cves: [], severity: null, notice: 1,
+  version,
+  line,
+  date: '2026-12-01',
+  security: true,
+  fixVersions: [version],
+  announcement: null,
+  cves: [],
+  severity: null,
+  notice: 1,
 });
 const php = (releases: Release[]): LanguageData[] => [{ language: 'php', readAt: '2026-12-22T00:00:00Z', releases, lines: [{ line: '8.3', end: '2027-12-31' }], advisories: [] }];
 const declared = (text: string) => declaration('php', '.github/workflows/ci.yml', text) as Declaration;
