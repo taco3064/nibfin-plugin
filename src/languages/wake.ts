@@ -26,5 +26,5 @@ export async function wakeLanguageCheck(env: Env, installationId: number, reposi
 
 /** Deletes the queued and pending checks of the repositories in scope. Throws when the job cannot be reached. */
 export async function dropLanguageChecks(jobs: JobNamespace | undefined, installationId: number, scope: Scope): Promise<void> {
-  if (jobs) await send(jobs, installationId, 'drop', { repositories: scope });
+  if (jobs) await send(jobs, installationId, 'drop', { repositories: scope, installationId });
 }

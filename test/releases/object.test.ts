@@ -126,6 +126,14 @@ describe('the release object', () => {
     assert.equal(await drain(object), 2);
   });
 
+  it('answers the highest number alone at /sequence, 0 when none is stored', async () => {
+    const object = make();
+    const read = async () => (await (await object.fetch(new Request('https://releases.internal/sequence', { method: 'GET' }))).json()) as { sequence: number };
+    assert.deepEqual(await read(), { sequence: 0 });
+    storage.data.set('sequence', 7);
+    assert.deepEqual(await read(), { sequence: 7 });
+  });
+
   it('numbers security releases not seen before and keeps the old numbers', async () => {
     const object = make();
     await poke(object);
