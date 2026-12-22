@@ -10,7 +10,7 @@
  * data) and `sequence` (the highest notice number given).
  */
 import { commit, MAX_TRIES, type JobStorage } from '../filing/job.ts';
-import { SOURCES, type Entry, type EntryReader, type Language, type LanguageData, type ReleaseSource, type SourceStep } from './source.ts';
+import { SOURCES, type Entry, type Language, type LanguageData, type ReleaseSource, type SourceStep } from './source.ts';
 
 /** How long a read, successful or not, holds off the next one. */
 const HOUR_MS = 60 * 60 * 1000;
