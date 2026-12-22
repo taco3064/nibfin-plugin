@@ -75,8 +75,16 @@ Language security updates covers the language runtimes Node.js, PHP, .NET, Go, P
 
 **What is filed now.** Plus reads the Node.js version files `.nvmrc` and `.node-version` of the default branch, in any directory (not under `node_modules` or `.github/workflows/`, at most 30 files of at most 4 KB), and compares what they declare with the official Node.js security releases. A declaration is affected when the highest version it allows is below the fix version of its own line, so `24` is never affected, `24.1` is affected by a fix in `24.5.0`, and `24.6.0` is not. Values that cannot be decided, such as `lts/*` or `>=20`, are skipped. Plus then opens one `Language security updates` request, or comments on the open request with that title, listing for each declared version the files, the version to upgrade to and each release with its announcement link, CVE ids and severity where the data gives them. Every request reminds that a production runtime version set outside the repository is for the Owner to update. A release is raised once for a repository. A repository is checked once when the App is installed or the repository is added, and when an admin turns the function on, confirms it or takes it over; the owner's admin permission is checked first, and the function pauses when it is gone. A check that fails is kept pending and tried again at the next wake of the installation's checks. The other languages, `go.mod`, container images and matching on every new release come later. Turning the function off, removing the repository or uninstalling deletes the records of raised releases and any queued check; removing also deletes the choice and pause.
 
+<<<<<<< HEAD
 This version stores only the switch and the owner. Plus now keeps the official release data of the languages (Node.js, .NET, PHP and Java so far), shared by all installations and read at most once an hour on incoming GitHub events (see [`src/releases/`](src/releases/README.md)). The function still files no request yet and reads no repository file.
+=======
+<<<<<<< HEAD
+This version stores only the switch and the owner. Plus now keeps the official release data of the languages (Node.js, .NET and PHP for now), shared by all installations and read at most once an hour on incoming GitHub events (see [`src/releases/`](src/releases/README.md)). The function still files no request yet and reads no repository file.
+=======
+>>>>>>> d93e317 (Update README text on Language security updates to match the new behavior)
+>>>>>>> 153b35c (Update README text on Language security updates to match the new behavior)
 
+Plus also keeps the official release data of the languages (Node.js for now), shared by all installations and read at most once an hour on incoming GitHub events (see [`src/releases/`](src/releases/README.md)).
 ## Dependency updates
 
 Dependency updates is **off by default**. An admin of the repository turns it on in the repository's **Dependency updates** section of the settings page, and becomes the admin that its requests will go to. This version stores only the switch and its owner. It files no request yet, and has no timing.
