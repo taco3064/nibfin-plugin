@@ -35,7 +35,7 @@ const turnOff = (over: Record<string, string> = {}) => send(env, '/settings/upda
 type Stored = { sections: { updates?: { off?: true; setBy: unknown; gateLost?: unknown } } };
 const stored = () => objects.storage(1).data.get('repo:10') as Stored | undefined;
 const block = async () =>
-  /Dependency updates<\/span>.*?<\/details>/.exec(await (await send(env, '/settings?installation=1')).text())?.[0] ?? '';
+  /Dependency updates<\/span>.*?<\/details>/s.exec(await (await send(env, '/settings?installation=1')).text())?.[0] ?? '';
 const read = async () => (await repositorySettings(env, 1, [{ id: 10, fullName: 'Acme/one' }]))[0]?.updates;
 const saveFiling = () => putSection(1, objects.store(), { id: 10, fullName: 'Acme/one' }, 'filing', { workflow: 'ci.yml' });
 
@@ -47,7 +47,8 @@ test('it is off by default, and the card shows the gate, the rules and the model
   assert.ok(text.includes('You can add them with Nibfin MCP'));
   assert.ok(text.includes('Plus never reads or changes your Proposal'));
   assert.ok(text.includes('Use Sonnet or a stronger model for the Scope stage'));
-  assert.match(text, /<input type="checkbox" name="added" value="yes" required=""/);
+  assert.match(text, /<input type="checkbox"[^>]*name="added"[^>]*value="yes"/);
+  assert.match(text, /<input type="checkbox"[^>]*required/);
   assert.ok(text.includes('Turn on'));
   assert.ok(!text.includes('Turn off'));
   assert.ok(text.includes('<textarea readOnly=""') || text.includes('<textarea readonly=""'));

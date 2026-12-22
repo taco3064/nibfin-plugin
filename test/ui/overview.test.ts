@@ -58,7 +58,7 @@ test('every form of a repository is inside a disclosure that starts closed', asy
   for (const block of text.split('id="repository-').slice(1)) {
     assert.equal(block.match(/<details [^>]*>/g)?.length, 9);
     assert.ok(block.includes('<form'));
-    assert.ok(!block.replaceAll(/<details .*?<\/details>/g, '').includes('<form'));
+    assert.ok(!block.replaceAll(/<details .*?<\/details>/gs, '').includes('<form'));
   }
   assert.doesNotMatch(text, /<details [^>]*\bopen\b/);
   assert.ok(text.includes('2 repositories you administer'));
