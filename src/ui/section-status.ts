@@ -5,6 +5,7 @@
  */
 import type { RepositorySettings } from '../settings/index.ts';
 import { DEFAULT_FUNCTIONS, type FunctionState } from '../settings/defaults.ts';
+import type { UpdatesState } from '../settings/updates.ts';
 import { FUNCTIONS, type FunctionName } from '../settings/store.ts';
 import type { BadgeVariant } from './components/badge.tsx';
 
@@ -16,9 +17,17 @@ function toggleStatus({ state, paused }: FunctionState): Omit<Status, 'name'> {
   return state === 'on' ? { text: 'On', variant: 'success' } : { text: 'Off', variant: 'outline' };
 }
 
+function updatesStatus({ state, paused, gateLost }: UpdatesState): Omit<Status, 'name'> {
+  if (state === 'off') return { text: 'Off', variant: 'outline' };
+  if (paused) return { text: 'Paused', variant: 'info' };
+  if (gateLost) return { text: 'Stopped', variant: 'info' };
+  return { text: 'On', variant: 'success' };
+}
+
 /** The statuses of the functions, in the order the page shows them. */
-export function functionStatuses({ sections, mappings, functions }: RepositorySettings): Status[] {
+export function functionStatuses({ sections, mappings, functions, updates }: RepositorySettings): Status[] {
   return FUNCTIONS.map((name) => {
+    if (name === 'updates') return { name, ...updatesStatus(updates) };
     const toggle = DEFAULT_FUNCTIONS.find((known) => known === name);
     if (toggle) return { name, ...toggleStatus(functions[toggle]) };
     // Retest is saved as a mapping, the other functions as a section of the repository.

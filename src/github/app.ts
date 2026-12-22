@@ -210,24 +210,42 @@ export async function installationWideToken(
   return { ok: true, data: token, status: granted.status };
 }
 
-/** Whether the text of a `.nibfin/settings.json` declares a verification line; text that is not JSON declares none. */
-function declaresVerificationLine(content: unknown): boolean {
+/** What `.nibfin/settings.json` on the default branch declares about verification. */
+export type NibfinConfig = {
+  /** A `verify` object without `waitForCi: true`. */
+  verificationLine: boolean;
+  /** The verification line also declares a `test` stage, by `workflow` or by `run`. */
+  testStage: boolean;
+};
+
+const NO_CONFIG: NibfinConfig = { verificationLine: false, testStage: false };
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isText = (value: unknown): boolean => typeof value === 'string' && value !== '';
+
+/** What the text of a `.nibfin/settings.json` declares; text that is not JSON declares nothing. */
+function declaredConfig(content: unknown): NibfinConfig {
   try {
     const bytes = Uint8Array.from(atob(content as string), (char) => char.charCodeAt(0));
     const config = JSON.parse(new TextDecoder().decode(bytes));
     const verify: unknown = config?.verify;
-    return typeof verify === 'object' && verify !== null && !Array.isArray(verify) && config.waitForCi !== true;
+    if (!isObject(verify) || config.waitForCi === true) return NO_CONFIG;
+    const test = verify.test;
+    return { verificationLine: true, testStage: isObject(test) && (isText(test.workflow) || isText(test.run)) };
   } catch {
-    return false;
+    return NO_CONFIG;
   }
 }
 
 /**
- * Reads `.nibfin/settings.json` on the default branch of `repository` (`owner/repo`) and tells whether it
- * declares a verification line: a `verify` object without `waitForCi: true`. A missing file (404)
- * declares none; any other failed read is returned as a failure, since the mode is then unknown.
+ * Reads `.nibfin/settings.json` on the default branch of `repository` (`owner/repo`) and tells
+ * whether it declares a verification line (a `verify` object without `waitForCi: true`) and whether
+ * that line has a `test` stage. A missing file (404) declares none; any other failed read is
+ * returned as a failure, since the mode is then unknown.
  */
-export async function readNibfinConfig(token: string, repository: string): Promise<Result<boolean>> {
+export async function readNibfinConfig(token: string, repository: string): Promise<Result<NibfinConfig>> {
   const file = await githubRequest({
     step: 'config',
     method: 'GET',
@@ -235,9 +253,9 @@ export async function readNibfinConfig(token: string, repository: string): Promi
     bearer: token,
     attempts: CONFIG_ATTEMPTS,
   });
-  if (!file.ok) return file.status === 404 ? { ok: true, data: false, status: 404 } : file;
+  if (!file.ok) return file.status === 404 ? { ok: true, data: NO_CONFIG, status: 404 } : file;
   const content = (file.data as { content?: unknown } | null)?.content;
-  return { ok: true, data: declaresVerificationLine(content), status: file.status };
+  return { ok: true, data: declaredConfig(content), status: file.status };
 }
 
 /** The whole body, or null when it is, or says it is, longer than `max` bytes. */

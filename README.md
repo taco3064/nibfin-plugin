@@ -31,13 +31,13 @@ The Worker serves:
 - `POST /sentry/integration`: the one webhook of Plus's Sentry public integration (see [Plus's Sentry public integration](#pluss-sentry-public-integration)). A request whose `Sentry-Hook-Signature` does not match its body under the integration's client secret gets 401. A `created` or `unresolved` `issue` event is answered 200 and then filed, as above, into the repository chosen for its project. `installation` `deleted` removes that connection and its project choices before answering, and answers 503 if it cannot. Other signed events are ignored.
 - `GET /sentry/connect` and `GET /sentry/callback`: installing that integration in the signed-in admin's Sentry organization.
 - `GET /login`, `GET /login/callback` and `POST /logout`: sign-in with GitHub through the App's user authorization, and sign-out.
-- `GET /settings`, `POST /settings/mapping`, `POST /settings/mapping/delete`, `POST /settings/filing`, `POST /settings/filing/delete`, `POST /settings/proposal`, `POST /settings/proposal/delete`, `POST /settings/alerts`, `POST /settings/alerts/delete`, `POST /settings/sentry`, `POST /settings/sentry/delete`, `GET /settings/sentry/project`, `POST /settings/sentry/project`, `POST /settings/sentry/revoke`, `POST /settings/notion`, `POST /settings/notion/delete` and `POST /settings/notion/revoke`: the settings page and its forms, as described below.
+- `GET /settings`, `POST /settings/mapping`, `POST /settings/mapping/delete`, `POST /settings/filing`, `POST /settings/filing/delete`, `POST /settings/proposal`, `POST /settings/proposal/delete`, `POST /settings/alerts`, `POST /settings/alerts/delete`, `POST /settings/updates`, `POST /settings/updates/delete`, `POST /settings/sentry`, `POST /settings/sentry/delete`, `GET /settings/sentry/project`, `POST /settings/sentry/project`, `POST /settings/sentry/revoke`, `POST /settings/notion`, `POST /settings/notion/delete` and `POST /settings/notion/revoke`: the settings page and its forms, as described below.
 
 ## Per-installation settings
 
 Anyone can install the App. Each installation has its own settings and data, which are read and written only under that installation. Nothing is placed in users' repositories.
 
-- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing, spec sync (from Notion and from the Worker Proposal), CodeQL alerts, Dependency vulnerabilities and Language security updates have their forms. Spec sync from the Worker Proposal, CodeQL alerts, Dependency vulnerabilities and Language security updates are [on by default](#functions-that-are-on-by-default); the others do nothing until they are set up.
+- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing, spec sync (from Notion and from the Worker Proposal), CodeQL alerts, Dependency vulnerabilities, Language security updates and Dependency updates have their forms. Spec sync from the Worker Proposal, CodeQL alerts, Dependency vulnerabilities and Language security updates are [on by default](#functions-that-are-on-by-default); the others do nothing until they are set up.
 - A mapping from a source to a target repository can be saved only by a user who is admin of both, with Plus installed on both. It records who saved it. The retest function acts on its mappings; a mapping of another function takes effect when that function moves onto stored settings. A function does not act on a mapping whose setter has since lost admin permission.
 - Spec sync: each admin connects their own Notion and maps a page to a repository they administer. Only the owner of a connection can revoke it; other admins can delete a repository's mapping.
 - Sessions last at most an hour and live in an encrypted `HttpOnly` cookie. No GitHub user token is stored. Users' Notion tokens are stored under their installation, until they revoke the connection or the App is removed.
@@ -72,6 +72,20 @@ Before filing, Plus checks that the owner is still admin of the repository. If n
 Language security updates covers the language runtimes Node.js, PHP, .NET, Go, Python and Java. It is [on by default](#functions-that-are-on-by-default) with the same owner rules as the alert functions: the owner is who installed Plus or added the repository, or the admin who last changed its switch, and the function pauses when the owner is no longer an admin. An admin turns it off, turns it on or takes it over in the repository's **Language security updates** section of the settings page, which uses the same forms as the alert functions. Its requests will be assigned to the owner; a separate `Language security updates: owner action` request will cover versions declared in workflow files and version lines that have ended. Removing the repository or uninstalling deletes its choice and pause.
 
 This version stores only the switch and the owner. It files no request yet, reads no release data and reads no repository file.
+
+## Dependency updates
+
+Dependency updates is **off by default**. An admin of the repository turns it on in the repository's **Dependency updates** section of the settings page, and becomes the admin that its requests will go to. This version stores only the switch and its owner. It files no request yet, and has no timing.
+
+It is only for repositories whose default branch is gated by automated tests, and Plus checks this when the admin turns it on:
+
+- With a verification line (`verify` in `.nibfin/settings.json`, without `waitForCi: true`) that declares a `test` stage, the trigger is a default-branch commit that passes the verification line.
+- Otherwise the trigger is the default-branch success of the workflow saved under **Run filing**.
+- With neither, it cannot be turned on, and the page lists what is missing. If the gate is lost after it is on, filing stops and the page shows it as Stopped, with the missing settings. An admin can take over to check the gate again.
+
+Before turning it on the page shows the full upgrade rule text in English, in a read-only box that can be selected and copied in one go. The rules are for the project's Proposal; they can be added with Nibfin MCP. Plus never reads or changes the Proposal. The switch is accepted only after the admin ticks that the rules are added. The page also suggests Sonnet or a stronger model for the Scope stage, which plans the upgrade Issues.
+
+When the admin who turned it on is no longer an admin of the repository, the function pauses and the page asks another admin to take over. An admin turns it off with **Turn off**, which needs no tick and no gate. Removing the repository or uninstalling deletes its choice and pause.
 
 ## Filing a Sentry project's errors
 

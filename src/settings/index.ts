@@ -6,6 +6,7 @@ import type { Env } from '../index.ts';
 import { Budget } from './budget.ts';
 import { DEFAULT_FUNCTIONS, functionState, type DefaultFunction, type FunctionState, type Owner } from './defaults.ts';
 import { getRepositories, type FunctionName, type Mapping } from './store.ts';
+import { updatesState, type UpdatesState } from './updates.ts';
 
 export type RepositorySettings = {
   id: number;
@@ -15,6 +16,8 @@ export type RepositorySettings = {
   mappings: Mapping[];
   /** Whether each function that is on by default is on, and for whom. */
   functions: Record<DefaultFunction, FunctionState>;
+  /** Dependency updates: whether it is on, its owner, and whether it is paused or stopped. */
+  updates: UpdatesState;
 };
 
 /**
@@ -41,5 +44,6 @@ export async function repositorySettings(
     mappings: stored.mappings.filter((mapping) => mapping.source.repositoryId === id),
     functions: Object.fromEntries(DEFAULT_FUNCTIONS.map((name) =>
       [name, functionState(name, stored, id, account)])) as RepositorySettings['functions'],
+    updates: updatesState(stored.repositories[id]?.sections.updates, stored.pauses[id]?.updates),
   }));
 }
