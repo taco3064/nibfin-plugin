@@ -8,8 +8,16 @@ import type { Group } from '../../src/languages/affected.ts';
 import type { LanguageData, Release } from '../../src/releases/source.ts';
 
 const release = (version: string, over: Partial<Release> = {}): Release => ({
-  version, line: version.split('.')[0] as string, date: '2026-12-01', security: true, fixVersions: [version],
-  announcement: `https://nodejs.org/en/blog/release/v${version}`, cves: ['CVE-2026-9'], severity: 'high', notice: 1, ...over,
+  version,
+  line: version.split('.')[0] as string,
+  date: '2026-12-01',
+  security: true,
+  fixVersions: [version],
+  announcement: `https://nodejs.org/en/blog/release/v${version}`,
+  cves: ['CVE-2026-9'],
+  severity: 'high',
+  notice: 1,
+  ...over,
 });
 const node = (releases: Release[], lines: LanguageData['lines']): LanguageData[] =>
   [{ language: 'node', readAt: '2026-12-22T00:00:00Z', releases, lines, advisories: [] }];
@@ -66,8 +74,15 @@ test('the owner action text without link or CVE says so, lists at most ten files
   const { body } = ownerText([], ended ? [ended] : []);
   assert.ok(body.includes('announcement link not given. CVE: not given. Severity: not given.'));
   assert.ok(body.includes('- and 2 more'));
-  const long: Group = { language: 'php', version: '8.3.1', line: '8.3', paths: ['p'], upgrade: '8.3.99', omitted: 0,
-    releases: Array.from({ length: 800 }, (_, at) => release(`8.3.${at + 2}`, { line: '8.3', announcement: `https://php.net/${'x'.repeat(100)}` })) };
+  const long: Group = {
+    language: 'php',
+    version: '8.3.1',
+    line: '8.3',
+    paths: ['p'],
+    upgrade: '8.3.99',
+    omitted: 0,
+    releases: Array.from({ length: 800 }, (_, at) => release(`8.3.${at + 2}`, { line: '8.3', announcement: `https://php.net/${'x'.repeat(100)}` })),
+  };
   const cut = ownerText([long], []);
   assert.ok(cut.body.length <= 60000 - 200);
   assert.ok(cut.body.includes('earlier security releases of this line'));

@@ -25,7 +25,7 @@ const owner = () => world.gate.repo(REPO).filter((issue) => issue.title === OWNE
 
 test('a PHP workflow declaration goes to the owner action request only, assigned to the owner', async () => {
   world.languages = [php([phpRelease])];
-  world.files.set(WORKFLOW, "jobs:\n  a:\n    steps:\n      - with:\n          php-version: '8.3.10'\n");
+  world.files.set(WORKFLOW, 'jobs:\n  a:\n    steps:\n      - with:\n          php-version: \'8.3.10\'\n');
   await check();
   assert.equal(world.requests().length, 0);
   assert.equal(owner().length, 1);
@@ -60,7 +60,10 @@ test('findings for both requests are filed in two steps, the automatic one first
   const order = world.gate.writes.length;
   assert.ok(order > 0);
   assert.deepEqual(world.recordKeys().sort(), [
-    'language-owner-request:10', 'language-owner:10:node:24.5.0', 'language-request:10', 'language:10:node:24.5.0',
+    'language-owner-request:10',
+    'language-owner:10:node:24.5.0',
+    'language-request:10',
+    'language:10:node:24.5.0',
   ]);
   const writes = world.gate.writes.length;
   await check();
@@ -118,7 +121,10 @@ test('a job record from before the owner action request is read as an automatic 
   assert.equal((await world.wake()).status, 202);
   while ((world.storage.data.get('job') as { step?: string } | undefined)?.step !== 'file') await world.step();
   const job = world.storage.data.get('job') as Record<string, unknown>;
-  for (const key of ['ownerFindings', 'ended', 'filing', 'ownerRequest']) delete job[key];
+  delete job.ownerFindings;
+  delete job.ended;
+  delete job.filing;
+  delete job.ownerRequest;
   await world.run();
   assert.equal(world.requests().length, 1);
   assert.equal(owner().length, 0);
