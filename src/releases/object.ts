@@ -1,0 +1,169 @@
+/*
+ * The Durable Object that holds the public release data of the languages, one object for all
+ * installations. A poke from a GitHub webhook starts a read when an hour has passed since the last
+ * one started; the read then runs one source request per alarm. The alarm only runs the next step of
+ * a read already started: no timer or polling starts one. A failed or partial read of a language
+ * keeps that language's previous data, and still counts as a read.
+ *
+ * Keys: `checked` (when the last read started), `read` (the read in progress and its cursor),
+ * `part:<language>:<step>` (parsed parts of the language being read), `data:<language>` (the current
+ * data) and `sequence` (the highest notice number given).
+ */
+import { commit, MAX_TRIES, type JobStorage } from '../filing/job.ts';
+import { SOURCES, type Language, type LanguageData, type ReleaseSource, type SourceStep } from './source.ts';
+
+/** How long a read, successful or not, holds off the next one. */
+const HOUR_MS = 60 * 60 * 1000;
+const FETCH_TIMEOUT_MS = 10_000;
+/** The most bytes of one source answer that are read. */
+const MAX_BYTES = 8 * 1024 * 1024;
+
+const CHECKED = 'checked';
+const READ = 'read';
+const SEQUENCE = 'sequence';
+const dataKey = (language: Language): string => `data:${language}`;
+const partKey = (language: Language, step: number): string => `part:${language}:${step}`;
+
+/** The read in progress: where it started and the source and step to run next. */
+type ReadRecord = { startedAt: string; source: number; step: number; tries: number };
+
+/** What one request gave: the text, or the HTTP status (0 when none) of the failure. */
+type Fetched = { text: string } | { status: number };
+
+/** The text of the body, or null once it is longer than `MAX_BYTES`. */
+async function readCapped(response: Response): Promise<string | null> {
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for await (const chunk of response.body as ReadableStream<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > MAX_BYTES) return null;
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
+async function request(url: string): Promise<Fetched> {
+  try {
+    const response = await fetch(url, { headers: { 'User-Agent': 'nibfin-plus' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    if (!response.ok) return { status: response.status };
+    const text = await readCapped(response);
+    return text === null ? { status: response.status } : { text };
+  } catch {
+    return { status: 0 };
+  }
+}
+
+export class LanguageReleases {
+  private readonly storage: JobStorage;
+  private readonly sources: readonly ReleaseSource[];
+  /** Whether a step is running now. */
+  private busy = false;
+
+  constructor(state: { storage: JobStorage }, _env: unknown, sources: readonly ReleaseSource[] = SOURCES) {
+    this.storage = state.storage;
+    this.sources = sources;
+  }
+
+  /** The poke of a webhook. It takes no input. */
+  async fetch(): Promise<Response> {
+    const now = Date.now();
+    const accepted = new Response('accepted', { status: 202 });
+    const read = await this.storage.get<ReadRecord>(READ);
+    if (read && now - Date.parse(read.startedAt) < HOUR_MS) {
+      // A read whose alarm was lost resumes here.
+      if (!this.busy && (await this.storage.getAlarm()) === null) await this.storage.setAlarm(now);
+      return accepted;
+    }
+    const checked = await this.storage.get<string>(CHECKED);
+    if (checked && now - Date.parse(checked) < HOUR_MS) return accepted;
+    const startedAt = new Date(now).toISOString();
+    const fresh: ReadRecord = { startedAt, source: 0, step: 0, tries: 0 };
+    await commit(this.storage, { [CHECKED]: startedAt, [READ]: fresh }, await this.partKeys());
+    await this.storage.setAlarm(now);
+    this.log('releases-read-started');
+    return accepted;
+  }
+
+  /** Runs the next step. An unexpected error is thrown again, so that the platform retries the alarm. */
+  async alarm(): Promise<void> {
+    const read = await this.storage.get<ReadRecord>(READ);
+    if (!read) return;
+    if (read.tries >= MAX_TRIES) return this.giveUp();
+    const tries = read.tries + 1;
+    await commit(this.storage, { [READ]: { ...read, tries } });
+    this.busy = true;
+    try {
+      await this.step({ ...read, tries });
+    } catch (error) {
+      if (tries >= MAX_TRIES) return await this.giveUp();
+      throw error;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async partKeys(): Promise<string[]> {
+    return [...(await this.storage.list({ prefix: 'part:' })).keys()];
+  }
+
+  /** Drops the read and its parts; all data stays, and the next read waits for the hour. */
+  private async giveUp(): Promise<void> {
+    await commit(this.storage, {}, [READ, ...await this.partKeys()]);
+    this.log('releases-read-given-up');
+  }
+
+  private async step(read: ReadRecord): Promise<void> {
+    const source = this.sources[read.source] as ReleaseSource;
+    const { language } = source;
+    const step = source.steps[read.step] as SourceStep;
+    const fetched = await request(step.url);
+    const part = 'text' in fetched ? step.parse(fetched.text) : null;
+    if (part === null) {
+      this.log('releases-source-failed', { language, step: step.name, status: 'status' in fetched ? fetched.status : 200 });
+      return this.next(read, {}, language);
+    }
+    if (read.step < source.steps.length - 1) {
+      await commit(this.storage, { [partKey(language, read.step)]: part, [READ]: { ...read, step: read.step + 1, tries: 0 } });
+      return this.storage.setAlarm(Date.now());
+    }
+    const parts: unknown[] = [];
+    for (let at = 0; at < read.step; at += 1) parts.push(await this.storage.get(partKey(language, at)));
+    const combined = source.combine([...parts, part]);
+    if (!combined) {
+      this.log('releases-source-failed', { language, step: step.name, status: 200 });
+      return this.next(read, {}, language);
+    }
+    const previous = await this.storage.get<LanguageData>(dataKey(language));
+    let sequence = await this.storage.get<number>(SEQUENCE) ?? 0;
+    const known = new Map((previous?.releases ?? []).map(({ version, notice }) => [version, notice]));
+    let fresh = 0;
+    const releases = combined.releases.map((release) => {
+      if (!release.security) return { ...release, notice: null };
+      let notice = known.get(release.version) ?? null;
+      if (notice === null) {
+        // The first read of a language is a baseline: its releases are not new.
+        notice = previous ? ++sequence : 0;
+        if (previous) fresh += 1;
+      }
+      return { ...release, notice };
+    });
+    const data: LanguageData = { language, readAt: new Date().toISOString(), releases, lines: combined.lines };
+    await this.next(read, { [dataKey(language)]: data, [SEQUENCE]: sequence }, language);
+    this.log('releases-language-read', { language, releases: releases.length, fresh });
+  }
+
+  /** Moves to the next source in one commit with `values`, drops the language's parts, and sets the alarm when one remains. */
+  private async next(read: ReadRecord, values: Record<string, unknown>, language: Language): Promise<void> {
+    const parts = [...(await this.storage.list({ prefix: `part:${language}:` })).keys()];
+    const more = read.source + 1 < this.sources.length;
+    if (more) await commit(this.storage, { ...values, [READ]: { ...read, source: read.source + 1, step: 0, tries: 0 } }, parts);
+    else await commit(this.storage, values, [READ, ...parts]);
+    if (more) await this.storage.setAlarm(Date.now());
+  }
+
+  /** One JSON line of a fixed reason, the language, the step, a status and counts: never a body or an error message. */
+  private log(reason: string, fields: Record<string, unknown> = {}): void {
+    console.log(JSON.stringify({ reason, ...fields }));
+  }
+}

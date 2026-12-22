@@ -10,6 +10,7 @@ import {
   type Failure,
 } from '../github/app.ts';
 import { verifySignature } from '../github/webhook.ts';
+import { checkReleases } from '../releases/check.ts';
 import type { Context, Env } from '../index.ts';
 import type { WorkerSyncInput } from '../notion/workspace.ts';
 import { workerEvent } from '../proposal/payload.ts';
@@ -408,7 +409,9 @@ async function remove(
 /**
  * Receives GitHub App webhooks. Nothing in the body is parsed or acted on before
  * its signature verifies, and GitHub is only called after the answer is decided,
- * so that the webhook is answered within GitHub's time limit.
+ * so that the webhook is answered within GitHub's time limit. Once the answer is
+ * decided, a verified delivery also pokes the shared release data, which reads
+ * the official sources when an hour has passed.
  */
 export async function github(request: Request, env: Env, ctx: Context): Promise<Response> {
   const delivery = request.headers.get('X-GitHub-Delivery');
@@ -421,7 +424,13 @@ export async function github(request: Request, env: Env, ctx: Context): Promise<
   if (!await verifySignature(env.GITHUB_WEBHOOK_SECRET, body, signature)) {
     return new Response('invalid signature', { status: 401 });
   }
+  const response = await answer(body, request.headers.get('X-GitHub-Event'), delivery, env, ctx);
+  checkReleases(env, ctx);
+  return response;
+}
 
+/** Decides the answer to a delivery whose signature verified, and hands its work to the background. */
+async function answer(body: string, name: string | null, delivery: string | null, env: Env, ctx: Context): Promise<Response> {
   let payload: Payload | null;
   try {
     payload = JSON.parse(body);
@@ -429,7 +438,6 @@ export async function github(request: Request, env: Env, ctx: Context): Promise<
     return new Response('invalid JSON', { status: 400 });
   }
 
-  const name = request.headers.get('X-GitHub-Event');
   if (name === 'workflow_run') return workflowRun(payload, delivery, env, ctx);
   const removal = removedData(name, payload);
   if (removal) return remove(removal, delivery, env);
