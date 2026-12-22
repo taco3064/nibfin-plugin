@@ -73,7 +73,7 @@ Before filing, Plus checks that the owner is still admin of the repository. If n
 
 Language security updates covers the language runtimes Node.js, PHP, .NET, Go, Python and Java. It is [on by default](#functions-that-are-on-by-default) with the same owner rules as the alert functions: the owner is who installed Plus or added the repository, or the admin who last changed its switch, and the function pauses when the owner is no longer an admin. An admin turns it off, turns it on or takes it over in the repository's **Language security updates** section of the settings page, which uses the same forms as the alert functions. Its requests will be assigned to the owner; a separate `Language security updates: owner action` request will cover versions declared in workflow files and version lines that have ended. Removing the repository or uninstalling deletes its choice and pause.
 
-This version stores only the switch and the owner. Plus now keeps the official release data of the languages (Node.js for now), shared by all installations and read at most once an hour on incoming GitHub events (see [`src/releases/`](src/releases/README.md)). The function still files no request yet and reads no repository file.
+This version stores only the switch and the owner. Plus now keeps the official release data of the languages (Node.js, .NET and PHP for now), shared by all installations and read at most once an hour on incoming GitHub events (see [`src/releases/`](src/releases/README.md)). The function still files no request yet and reads no repository file.
 
 ## Dependency updates
 
