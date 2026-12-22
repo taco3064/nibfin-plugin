@@ -12,7 +12,7 @@ export const TITLE = 'Language security updates';
 /** Room left under the body limit for the run marker. */
 const MARKER_ROOM = 200;
 
-const NAMES: Record<Language, string> = { node: 'Node.js' };
+const NAMES: Record<Language, string> = { node: 'Node.js', dotnet: '.NET', php: 'PHP' };
 
 const REMINDER = 'If the production environment sets its language version outside this repository, '
   + 'for example on the hosting platform, the Owner has to update it there.';
