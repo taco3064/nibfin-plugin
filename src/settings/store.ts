@@ -15,6 +15,7 @@ import type { PublicConnection } from '../sentry/connection.ts';
 import type { AppEnv } from '../sentry/integration.ts';
 import {
   ALERT_FUNCTIONS,
+  LANGUAGE_FUNCTION,
   DEFAULT_FUNCTIONS,
   resolveState,
   type AlertFunction,
@@ -23,9 +24,9 @@ import {
   type Owner,
 } from './defaults.ts';
 
-export { ALERT_FUNCTIONS, type AlertFunction };
+export { ALERT_FUNCTIONS, LANGUAGE_FUNCTION, type AlertFunction };
 
-export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql', 'dependabot'] as const;
+export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql', 'dependabot', 'language'] as const;
 export type FunctionName = (typeof FUNCTIONS)[number];
 
 export type RepositoryRef = { installationId: number; repositoryId: number; fullName: string };
