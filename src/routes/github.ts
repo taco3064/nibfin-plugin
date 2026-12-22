@@ -143,7 +143,7 @@ function verifiedCommit(payload: Payload | null): (Subject & Origin) | null {
 async function isTrigger(token: string, event: Trigger): Promise<boolean> {
   const line = await readNibfinConfig(token, event.repository);
   if (!line.ok) log(line.reason, event, line);
-  else if (line.data !== (event.sha !== undefined)) log('retest-left-to-other-trigger', event);
+  else if (line.data.verificationLine !== (event.sha !== undefined)) log('retest-left-to-other-trigger', event);
   else return true;
   return false;
 }

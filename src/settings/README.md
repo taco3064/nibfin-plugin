@@ -7,6 +7,7 @@ This directory holds what Plus keeps for each App installation and the rules aro
 - `mapping.ts` is the same-admin rule: `checkMapping` when a mapping is saved, `sideActive` (one side at a time) before a function acts on one. Retest (`src/routes/github.ts`) is the first function that acts on stored mappings. Run filing keeps its setting in the repository's `filing` section (`workflow`, `mode`, `format`, `setBy`, `setAt`) and checks the setter with `stillAdmin` before filing. `setterAdminToken` is the same check of one repository, which guards a Sentry connection.
 - `defaults.ts` decides whether Worker Proposal sync, the alert functions and Language security updates, which are on by default, are on for a repository, and who owns them (see [The state of a default function](#the-state-of-a-default-function)).
 - A repository's `proposal`, `codeql`, `dependabot` and `language` sections hold an admin's choice: `{ setBy, setAt }` is on, `{ off: true, setBy, setAt }` is off. Worker Proposal sync files the Worker's versions (see [`src/proposal/`](../proposal/README.md)); `codeql` and `dependabot` file alert requests (see [`src/alerts/`](../alerts/README.md)). The `language` section stores only the switch and owner and files nothing yet. Turning an alert function off deletes its alert records, then writes the off section. The filing jobs check the owner before filing.
+- `updates.ts` is the model of Dependency updates, which is opt-in (see [Dependency updates](#dependency-updates)).
 - `reach.ts` reads the installations and repositories the signed-in user reaches.
 - `sentry-auth.ts` keeps the Sentry organizations connected through the public integration: their tokens, renewed when needed, and the project choices that use them.
 - `removal.ts` deletes what an uninstall or a repository removal leaves behind.
@@ -19,18 +20,24 @@ Only settings, mappings (the authorizations), users' Notion and Sentry connectio
 
 | Key | In the object of | Value |
 |---|---|---|
-| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, proposal?, sentry?, codeql?, dependabot?, language? } }` |
+| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, proposal?, sentry?, codeql?, dependabot?, language?, updates? } }` |
 | `alert:<function>:<repositoryId>:<alert number>` | the repository's installation | a waiting alert with its fields, version (commit or `none`) and time; a filed one with its version; or `dismissed` |
 | `alert-request:<function>:<repositoryId>` | the repository's installation | the number of the request last written |
 | `sentry-auth:<Sentry installation id>` | the installation | organization slug, token, expiry, `connectedBy { id, login }`, time |
 | `sentry-left:<Sentry installation id>` | the installation | a marker without credentials, only while its index entry could not be deleted |
 | `installer` | the installation | `{ id, login }` of who installed the App |
 | `owner:<repositoryId>` | the repository's installation | `{ id, login }` of who added the repository |
-| `paused:<function>:<repositoryId>` | the repository's installation | the id of the owner found not to be admin |
+| `paused:<function>:<repositoryId>` | the repository's installation | the id of the owner found not to be admin; the function is one that is on by default, or `updates` |
 | `mapping:<function>:<sourceRepositoryId>` | the source's installation | `function`, `source`, `target`, `setBy`, `setAt` |
 | `link:<targetRepositoryId>:<function>:<sourceInstallationId>:<sourceRepositoryId>` | the target's installation, when it differs from the source's | the source's ids |
 
 Keys use repository ids, so a rename keeps the setting. The Notion connections, the `notion` section and the page index are described in [`src/notion/`](../notion/README.md).
+
+## Dependency updates
+
+The `updates` section is the opt-in function's choice: `{ setBy, setAt }` is on and `{ off: true, setBy, setAt }` is off; no section is off. `gateLost: { missing, at }` may be added while on, to record that the test gate was found gone; the next save replaces the whole section, so it clears the field and the pause. `repositorySettings` reports `updates: { state, owner, choice, paused, gateLost }`: the owner is the admin who turned it on, and it is paused while `paused:updates:<repositoryId>` names that owner. Nothing in this version writes the pause or `gateLost`; the filing job that comes next does.
+
+Turning it on (`POST /settings/updates`) needs `added=yes` and checks the gate once, at that moment: the page budget cannot read `.nibfin/settings.json` for every listed repository. It makes at most 10 GitHub calls, of which 8 are the list calls of the admin check, one is the installation token (contents read, one repository) and one reads the settings file, and 2 object calls (read the `filing` section, write the section). Turning it off writes the off choice and needs neither the tick nor the gate.
 
 ## The state of a default function
 

@@ -10,6 +10,7 @@ export const TITLES: Record<FunctionName, string> = {
   codeql: 'CodeQL alerts',
   dependabot: 'Dependency vulnerabilities',
   language: 'Language security updates',
+  updates: 'Dependency updates',
 };
 
 /** The names the overview shows, where there is little room. */
@@ -22,4 +23,5 @@ export const SHORT_TITLES: Record<FunctionName, string> = {
   codeql: 'CodeQL',
   dependabot: 'Dependencies',
   language: 'Languages',
+  updates: 'Updates',
 };

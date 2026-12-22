@@ -16,17 +16,17 @@ import type { AppEnv } from '../sentry/integration.ts';
 import {
   ALERT_FUNCTIONS,
   LANGUAGE_FUNCTION,
-  DEFAULT_FUNCTIONS,
   resolveState,
   type AlertFunction,
   type Choice,
   type DefaultFunction,
   type Owner,
 } from './defaults.ts';
+import { PAUSABLE_FUNCTIONS, type PausableFunction } from './updates.ts';
 
 export { ALERT_FUNCTIONS, LANGUAGE_FUNCTION, type AlertFunction };
 
-export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql', 'dependabot', 'language'] as const;
+export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql', 'dependabot', 'language', 'updates'] as const;
 export type FunctionName = (typeof FUNCTIONS)[number];
 
 export type RepositoryRef = { installationId: number; repositoryId: number; fullName: string };
@@ -101,7 +101,7 @@ export type StoredRepositories = {
   /** Who added each repository, or else who installed the App, where recorded. */
   owners: Record<number, Owner | undefined>;
   /** The owner found not to be admin, by repository and function. */
-  pauses: Record<number, Partial<Record<DefaultFunction, number>> | undefined>;
+  pauses: Record<number, Partial<Record<PausableFunction, number>> | undefined>;
 };
 
 export type WaitingAlert = { version: string; alert: Alert; storedAt: string };
@@ -173,10 +173,10 @@ const alertPrefix = ({ function: name, repositoryId }: AlertScope) => `alert:${n
 const requestKey = ({ function: name, repositoryId }: AlertScope) => `alert-request:${name}:${repositoryId}`;
 const INSTALLER = 'installer';
 const ownerKey = (repositoryId: number) => `owner:${repositoryId}`;
-const pauseKey = (name: DefaultFunction, repositoryId: number) => `paused:${name}:${repositoryId}`;
+const pauseKey = (name: PausableFunction, repositoryId: number) => `paused:${name}:${repositoryId}`;
 const isAlertFunction = (name: FunctionName): name is AlertFunction => (ALERT_FUNCTIONS as readonly string[]).includes(name);
-const isDefaultFunction = (name: FunctionName): name is DefaultFunction =>
-  (DEFAULT_FUNCTIONS as readonly string[]).includes(name);
+const isPausableFunction = (name: FunctionName): name is PausableFunction =>
+  (PAUSABLE_FUNCTIONS as readonly string[]).includes(name);
 
 const notionSection = (entry: RepositoryEntry | undefined) => entry?.sections.notion as NotionSection | undefined;
 
@@ -186,7 +186,7 @@ type Command =
   | { command: 'delete-section'; repositoryId: number; section: FunctionName }
   | { command: 'turn-off'; repositoryId: number; fullName: string; section: DefaultFunction; value: Choice }
   | { command: 'record-owner'; repositoryIds: number[] | null; owner: Owner }
-  | { command: 'set-pause'; function: DefaultFunction; repositoryId: number; ownerId: number | null }
+  | { command: 'set-pause'; function: PausableFunction; repositoryId: number; ownerId: number | null }
   | { command: 'put-mapping'; mapping: Mapping }
   | { command: 'delete-mapping'; function: FunctionName; sourceRepositoryId: number }
   | { command: 'put-link'; link: Link }
@@ -350,14 +350,14 @@ export class PlusInstallation {
     const stored = await this.getMany<unknown>([
       INSTALLER,
       ...ids.map(ownerKey),
-      ...DEFAULT_FUNCTIONS.flatMap((name) => ids.map((id) => pauseKey(name, id))),
+      ...PAUSABLE_FUNCTIONS.flatMap((name) => ids.map((id) => pauseKey(name, id))),
     ]);
     const owners: StoredRepositories['owners'] = {};
     const pauses: StoredRepositories['pauses'] = {};
     for (const id of ids) {
       const owner = stored.get(ownerKey(id)) ?? stored.get(INSTALLER);
       if (owner) owners[id] = owner as Owner;
-      for (const name of DEFAULT_FUNCTIONS) {
+      for (const name of PAUSABLE_FUNCTIONS) {
         const paused = stored.get(pauseKey(name, id)) as number | undefined;
         if (paused !== undefined) (pauses[id] ??= {})[name] = paused;
       }
@@ -369,7 +369,7 @@ export class PlusInstallation {
     const key = repositoryKey(repositoryId);
     const sections = { ...(await this.getOne<RepositoryEntry>(key))?.sections, [section]: value };
     // A new choice starts without the pause of an earlier owner.
-    if (isDefaultFunction(section)) await this.remove([pauseKey(section, repositoryId)]);
+    if (isPausableFunction(section)) await this.remove([pauseKey(section, repositoryId)]);
     await this.storage.put({ [key]: { fullName, sections } satisfies RepositoryEntry });
     return null;
   }
@@ -785,7 +785,7 @@ export const recordOwner = (installationId: number, store: Store, owner: Owner, 
 export const setPause = (
   installationId: number,
   store: Store,
-  name: DefaultFunction,
+  name: PausableFunction,
   repositoryId: number,
   ownerId: number | null,
 ) => send<null>(installationId, store, { command: 'set-pause', function: name, repositoryId, ownerId });

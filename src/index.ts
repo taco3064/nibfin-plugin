@@ -5,6 +5,7 @@ export { SpecSyncJob } from './notion/job.ts';
 export { NotionWorkspace } from './notion/workspace.ts';
 export { SentryInstallation } from './sentry/installation.ts';
 import { removeAlerts, saveAlerts } from './routes/alerts-settings.ts';
+import { removeUpdates, saveUpdates } from './routes/updates-settings.ts';
 import { github } from './routes/github.ts';
 import { health } from './routes/health.ts';
 import { callback, login, logout } from './routes/login.ts';
@@ -109,6 +110,8 @@ const routes = new Map<string, Handler>([
   ['POST /settings/proposal/delete', removeProposal],
   ['POST /settings/alerts', saveAlerts],
   ['POST /settings/alerts/delete', removeAlerts],
+  ['POST /settings/updates', saveUpdates],
+  ['POST /settings/updates/delete', removeUpdates],
 ]);
 
 export default {
