@@ -87,3 +87,33 @@ test('the owner action text without link or CVE says so, lists at most ten files
   assert.ok(cut.body.length <= 60000 - 200);
   assert.ok(cut.body.includes('earlier security releases of this line'));
 });
+
+test('several ended lines come back by language, then by numeric line, whatever the declaration order', () => {
+  const python: LanguageData = {
+    language: 'python',
+    readAt: '2026-12-22T00:00:00Z',
+    releases: [release('3.13.1', { line: '3.13' })],
+    lines: [{ line: '3.9', end: '2025-10-31' }, { line: '3.10', end: '2026-10-31' }],
+    advisories: [],
+  };
+  const data = [...node([release('24.5.0')], lines), python];
+  const found = endedLines(
+    [declaration('python', 'a', '3.10') as Declaration, declaration('python', 'b', '3.9') as Declaration, declared('c', '18')],
+    data,
+    today,
+    none,
+  );
+  assert.deepEqual(found.map(({ language, line }) => `${language}:${line}`), ['node:18', 'python:3.9', 'python:3.10']);
+});
+
+test('of two later security releases on the same date, the higher version is chosen numerically', () => {
+  const data = node([release('24.9.0'), release('24.10.0')], lines);
+  const found = endedLines([declared('a', '18')], data, today, none);
+  assert.equal(found[0]?.release.version, '24.10.0');
+});
+
+test('one path declaring two versions of an ended line lists both, sorted by version', () => {
+  const path = '.github/workflows/ci.yml';
+  const found = endedLines([declared(path, '18.20.1'), declared(path, '18')], node([release('24.5.0')], lines), today, none);
+  assert.deepEqual(found[0]?.declared, [{ path, version: '18' }, { path, version: '18.20.1' }]);
+});
