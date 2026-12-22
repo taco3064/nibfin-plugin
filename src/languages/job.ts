@@ -31,6 +31,8 @@ import { declaration, isWorkflow, versionFiles, type Declaration, type VersionFi
 import { endedKey, endedLines, type Ended } from './ended.ts';
 import { ownerText } from './owner-text.ts';
 import { requestText } from './text.ts';
+import { goModDeclarations } from './gomod.ts';
+import { imageDeclarations } from './images.ts';
 import { workflowDeclarations } from './workflows.ts';
 
 export type LanguageJobStorage = JobStorage & { deleteAll(): Promise<void> };
@@ -321,7 +323,9 @@ export class LanguageJob {
         if (blob.encoding !== 'base64' || typeof blob.content !== 'string') continue;
         const text = decode(blob.content);
         // A workflow file has no language of its own: each set-up input names one.
-        if (file.language === null) declarations.push(...workflowDeclarations(file.path, text));
+        if (file.kind === 'container') declarations.push(...imageDeclarations(file.path, text));
+        else if (file.kind === 'go.mod') declarations.push(...goModDeclarations(file.path, text));
+        else if (file.language === null) declarations.push(...workflowDeclarations(file.path, text));
         else {
           const declared = declaration(file.language, file.path, text);
           if (declared) declarations.push(declared);
