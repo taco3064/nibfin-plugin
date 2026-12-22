@@ -27,7 +27,11 @@ const ANY = Number.MAX_SAFE_INTEGER;
 export type Triple = [number, number, number];
 
 /** A version file found in the tree; a workflow file has no language of its own (`null`). */
-export type VersionFile = { language: Language | null; path: string; sha: string };
+export type VersionFile = { language: Language | null; path: string; sha: string; kind?: 'go.mod' | 'container' };
+
+/** The most `go.mod`, Dockerfile and Containerfile files one check reads, and the largest one it reads. */
+export const MAX_MANIFESTS = 20;
+export const MAX_MANIFEST_BYTES = 65536;
 
 /** How many numbers make up a version line of each language. */
 const LINE_PARTS: Record<Language, 1 | 2> = { node: 1, java: 1, php: 2, dotnet: 2, go: 2, python: 2 };
@@ -59,16 +63,32 @@ function languageOf(path: string): Language | null {
   return null;
 }
 
-/** The version files of a tree, then its workflow files, each sorted by path and cut to their maximum; `capped` says whether any was left out. */
+/** The kind of manifest `path` is (`go.mod`, or a Dockerfile or Containerfile), when it may be read. */
+export function manifestKind(path: string): 'go.mod' | 'container' | null {
+  if (path.length > MAX_PATH || path.startsWith('.github/workflows/')) return null;
+  if (path.split('/').includes('node_modules')) return null;
+  const name = baseName(path);
+  if (name === 'go.mod') return 'go.mod';
+  if (/\.dockerignore$/i.test(name)) return null;
+  return /^(dockerfile|containerfile)(\..+)?$/i.test(name) || /^.+\.(dockerfile|containerfile)$/i.test(name) ? 'container' : null;
+}
+
+/** The version files of a tree, then its workflow files and its manifests, each sorted by path and cut to their maximum; `capped` says whether any was left out. */
 export function versionFiles(tree: unknown[]): { files: VersionFile[]; capped: boolean } {
   const found: VersionFile[] = [];
   const workflows: VersionFile[] = [];
+  const manifests: VersionFile[] = [];
   for (const entry of tree as TreeEntry[]) {
     const { path, type, sha, size } = entry ?? {};
     if (type !== 'blob' || typeof path !== 'string' || typeof sha !== 'string' || !SHA.test(sha)) continue;
     if (typeof size !== 'number') continue;
     if (isWorkflow(path)) {
       if (size <= MAX_WORKFLOW_BYTES) workflows.push({ language: null, path, sha });
+      continue;
+    }
+    const kind = manifestKind(path);
+    if (kind) {
+      if (size <= MAX_MANIFEST_BYTES) manifests.push({ language: kind === 'go.mod' ? 'go' : null, path, sha, kind });
       continue;
     }
     if (size > MAX_FILE_BYTES) continue;
@@ -79,9 +99,10 @@ export function versionFiles(tree: unknown[]): { files: VersionFile[]; capped: b
   const byPath = (a: VersionFile, b: VersionFile) => (a.path < b.path ? -1 : 1);
   found.sort(byPath);
   workflows.sort(byPath);
+  manifests.sort(byPath);
   return {
-    files: [...found.slice(0, MAX_FILES), ...workflows.slice(0, MAX_WORKFLOWS)],
-    capped: found.length > MAX_FILES || workflows.length > MAX_WORKFLOWS,
+    files: [...found.slice(0, MAX_FILES), ...workflows.slice(0, MAX_WORKFLOWS), ...manifests.slice(0, MAX_MANIFESTS)],
+    capped: found.length > MAX_FILES || workflows.length > MAX_WORKFLOWS || manifests.length > MAX_MANIFESTS,
   };
 }
 
