@@ -50,9 +50,10 @@ test('scalar set-up inputs are read, with quotes, comments and list items', () =
   assert.deepEqual(found.map(({ language, version, line, top }) => [language, version, line, top]), [
     ['node', '24.1.0', '24', [24, 1, 0]],
     ['php', '8.3.10', '8.3', [8, 3, 10]],
-    ['dotnet', '8.0.404', '8.0', null],
+    ['dotnet', '8.0.404', '8.0', [8, 0, 404]],
     ['node', '22', '22', null],
   ]);
+  assert.equal(found[2]?.sdk, true);
   assert.equal(found[0]?.path, '.github/workflows/ci.yml');
 });
 
@@ -94,6 +95,14 @@ test('the line of a PHP and a .NET declaration is major and minor, and only PHP 
   for (const text of ['8', '8.x', '8.x.x', '8.3.4xx', '8.3.1.2', 'x.3']) assert.equal(declaration('php', 'p', text), null, text);
   assert.deepEqual(declaration('dotnet', 'p', '8.0.404'), { language: 'dotnet', path: 'p', version: '8.0.404', line: '8.0', top: null });
   assert.deepEqual(declaration('dotnet', 'p', '8.0.4xx'), { language: 'dotnet', path: 'p', version: '8.0.4xx', line: '8.0', top: null });
+  assert.deepEqual(declaration('dotnet', 'p', '8.0.4xx', 'sdk'), { language: 'dotnet', path: 'p', version: '8.0.4xx', line: '8.0', top: [8, 0, 499], sdk: true });
+  assert.deepEqual(declaration('dotnet', 'p', '8.0.130', 'sdk'), { language: 'dotnet', path: 'p', version: '8.0.130', line: '8.0', top: [8, 0, 130], sdk: true });
+  assert.deepEqual(declaration('dotnet', 'p', '8.0.8', 'runtime'), { language: 'dotnet', path: 'p', version: '8.0.8', line: '8.0', top: [8, 0, 8] });
+  assert.deepEqual(declaration('dotnet', 'p', '8.0.x', 'sdk'), { language: 'dotnet', path: 'p', version: '8.0', line: '8.0', top: null });
+  for (const [text, kind] of [['8.0.8', 'sdk'], ['8.0.0xx', 'sdk'], ['8.0.4xx', 'runtime'], ['8.0.zz', 'sdk']] as const) assert.equal(declaration('dotnet', 'p', text, kind), null, text);
+  assert.deepEqual(declaration('java', 'p', '8u514'), { language: 'java', path: 'p', version: '8u514', line: '8', top: [8, 0, 514] });
+  assert.deepEqual(declaration('java', 'p', '21.0.13.0.3'), { language: 'java', path: 'p', version: '21.0.13.0.3', line: '21', top: [21, 0, 13, 0, 3] });
+  for (const text of ['21.0.13.0.3.1', '21.0.x.1', '8u']) assert.equal(declaration('java', 'p', text), null, text);
   assert.deepEqual(declaration('dotnet', 'p', '8.0'), { language: 'dotnet', path: 'p', version: '8.0', line: '8.0', top: null });
   assert.equal(declaration('dotnet', 'p', '8'), null);
   assert.equal(declaration('dotnet', 'p', '8.0.4yy'), null);

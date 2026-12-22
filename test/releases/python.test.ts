@@ -89,7 +89,9 @@ describe('the CVE record of a Python entry', () => {
           { version: '3.14.0', lessThan: '3.14.4', status: 'affected', versionType: 'python' },
           { version: '3.13.0', lessThan: '3.14.4', status: 'affected' },
           { version: '3.9.0', status: 'affected' },
+          { version: '3.10.0', lessThanOrEqual: '3.10.5', status: 'affected' },
           { version: '3.8.0', lessThan: 'soon', status: 'affected' },
+          { version: '3.6.0', lessThanOrEqual: 'soon', status: 'affected' },
           { version: '3.7.0', lessThan: '3.7.1', status: 'unaffected' },
           { version: 'unspecified', lessThan: '3.7.1', status: 'affected' },
           'junk',
@@ -101,8 +103,10 @@ describe('the CVE record of a Python entry', () => {
     assert.deepEqual(advisory.ranges, [
       { component: 'cpython', introduced: '3.14.0', fixed: '3.14.4' },
       { component: 'cpython', introduced: '3.13.0', fixed: '3.14.4' },
-      { component: 'cpython', introduced: '3.9.0', fixed: null },
+      { component: 'cpython', introduced: '3.9.0', fixed: null, last: '3.9.0' },
+      { component: 'cpython', introduced: '3.10.0', fixed: null, last: '3.10.5' },
       { component: 'cpython', introduced: '3.8.0', fixed: null },
+      { component: 'cpython', introduced: '3.6.0', fixed: null },
     ]);
     assert.deepEqual(advisory.fixVersions, ['3.14.4']);
     assert.equal(advisory.severity, 'medium');

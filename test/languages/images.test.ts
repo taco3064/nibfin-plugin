@@ -23,9 +23,14 @@ test('the official images of the six languages are read, with their namespace sp
     { language: 'java', version: '21.0.3', line: '21', top: [21, 0, 3] },
   ]);
   assert.deepEqual(read('FROM mcr.microsoft.com/dotnet/sdk:8.0.428-alpine3.24\nFROM mcr.microsoft.com/dotnet/aspnet:8.0\nFROM mcr.microsoft.com/dotnet/runtime:8.0.8-noble').map(({ line, top }) => [line, top]), [
+    ['8.0', [8, 0, 428]],
     ['8.0', null],
-    ['8.0', null],
-    ['8.0', null],
+    ['8.0', [8, 0, 8]],
+  ]);
+  assert.deepEqual(imageDeclarations('Dockerfile', 'FROM mcr.microsoft.com/dotnet/sdk:8.0.428-alpine3.24\nFROM mcr.microsoft.com/dotnet/aspnet:8.0.8\nFROM mcr.microsoft.com/dotnet/sdk:8.0.8').map(({ sdk }) => sdk), [true, undefined]);
+  assert.deepEqual(read('FROM eclipse-temurin:8u514-b01-jre-noble\nFROM eclipse-temurin:21.0.13.1_2-jdk-noble').map(({ version, line, top }) => [version, line, top]), [
+    ['8u514', '8', [8, 0, 514]],
+    ['21.0.13.1', '21', [21, 0, 13, 1]],
   ]);
 });
 
@@ -56,8 +61,8 @@ test('what cannot be decided is skipped', () => {
     'FROM golang:tip-20261212',
     'FROM python:3',
     'FROM python:3.16.0a3',
-    'FROM eclipse-temurin:21.0.13.1_2-jre-noble',
-    'FROM eclipse-temurin:8u514-b01-jre',
+    'FROM eclipse-temurin:21.0.13.1.2.3-jre-noble',
+    'FROM node:8u514',
     'FROM node:24 \\\n  AS x',
     'FROM node:24 `\n AS x',
   ]) assert.deepEqual(read(text), [], text);

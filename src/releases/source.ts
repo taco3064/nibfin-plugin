@@ -33,6 +33,11 @@ export type Release = {
    * of the line later than this, and `fixVersions` is then empty.
    */
   fixedAfter?: string;
+  /**
+   * The stable SDK versions shipped with a .NET security release, sorted. Set only on security
+   * releases of lines whose release list was read; data stored earlier has none.
+   */
+  sdks?: string[];
   /** The official announcement page of the release. */
   announcement: string | null;
   /** The CVE ids of the release, where the source gives them. */
@@ -51,7 +56,16 @@ export type Release = {
 export type Line = { line: string; end: string | null };
 
 /** One affected range of an advisory: the component, the version it began in, and the version that fixes it. */
-export type AdvisoryRange = { component: string; introduced: string; fixed: string | null };
+export type AdvisoryRange = {
+  component: string;
+  introduced: string;
+  fixed: string | null;
+  /**
+   * The last affected version, inclusive, when the source gives an inclusive end (or one single
+   * version) instead of a fixed version. With neither `fixed` nor `last`, every later version is affected.
+   */
+  last?: string;
+};
 
 /** One security advisory of a language's standard library or runtime. */
 export type Advisory = {

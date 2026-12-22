@@ -10,15 +10,16 @@ import { declaration, type Declaration } from './declarations.ts';
 import { MAX_PER_FILE } from './workflows.ts';
 
 const DOCKER_HUB: Record<string, Language> = { 'node': 'node', 'python': 'python', 'golang': 'go', 'php': 'php', 'eclipse-temurin': 'java' };
-const DOTNET: Record<string, Language> = {
-  'mcr.microsoft.com/dotnet/sdk': 'dotnet',
-  'mcr.microsoft.com/dotnet/aspnet': 'dotnet',
-  'mcr.microsoft.com/dotnet/runtime': 'dotnet',
+/** The .NET images, and whether the tag of each names an SDK version or a runtime version. */
+const DOTNET: Record<string, 'sdk' | 'runtime'> = {
+  'mcr.microsoft.com/dotnet/sdk': 'sdk',
+  'mcr.microsoft.com/dotnet/aspnet': 'runtime',
+  'mcr.microsoft.com/dotnet/runtime': 'runtime',
 };
 
 /** The image names that are read, and the language of each; Docker Hub images also with their default namespace spelled out. */
 export const IMAGES: Record<string, Language> = {
-  ...DOTNET,
+  ...Object.fromEntries(Object.keys(DOTNET).map((name) => [name, 'dotnet' as const])),
   ...Object.fromEntries(
     Object.entries(DOCKER_HUB).flatMap(([name, language]) => ['', 'library/', 'docker.io/', 'docker.io/library/'].map((prefix) => [`${prefix}${name}`, language])),
   ),
@@ -26,6 +27,8 @@ export const IMAGES: Record<string, Language> = {
 
 const FROM = /^\s*FROM\s+(.*)$/i;
 const TAG = /^(\d{1,6}(?:\.\d{1,6}){0,2})(?:_\d{1,6})?(?:-([0-9A-Za-z.-]+))?$/;
+/** The tag of a Temurin (Java) image: an update such as `8u514`, or up to five numbers, then a build number. */
+const JAVA_TAG = /^(\d{1,6}u\d{1,6}|\d{1,6}(?:\.\d{1,6}){0,4})(?:_\d{1,6})?(?:-([0-9A-Za-z.-]+))?$/;
 const PRE_RELEASE = /^(rc|alpha|beta|ea|preview|tip)/;
 
 /** The declaration of one image reference, or null. */
@@ -34,10 +37,10 @@ function imageDeclaration(path: string, reference: string): Declaration | null {
   const colon = reference.lastIndexOf(':');
   if (colon < reference.lastIndexOf('/')) return null;
   const language = IMAGES[reference.slice(0, colon)];
-  const tag = TAG.exec(reference.slice(colon + 1));
+  const tag = (language === 'java' ? JAVA_TAG : TAG).exec(reference.slice(colon + 1));
   if (!language || !tag) return null;
   if (PRE_RELEASE.test(tag[2] ?? '')) return null;
-  return declaration(language, path, tag[1] as string);
+  return declaration(language, path, tag[1] as string, DOTNET[reference.slice(0, colon)]);
 }
 
 /** The declarations the `FROM` lines of one Dockerfile or Containerfile give. */

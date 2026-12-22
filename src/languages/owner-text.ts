@@ -6,14 +6,15 @@
  */
 import { code } from '../alerts/text.ts';
 import { MAX_BODY } from '../filing/types.ts';
+import type { Unfixed } from './advisories.ts';
 import type { Group } from './affected.ts';
 import type { Ended } from './ended.ts';
-import { entry, NAMES, REMINDER, shorten } from './text.ts';
+import { entry, item, NAMES, REMINDER, shorten } from './text.ts';
 
 export const OWNER_TITLE = 'Language security updates: owner action';
 /** Room left under the body limit for the run marker. */
 const MARKER_ROOM = 200;
-/** The most declaring files one ended line lists. */
+/** The most declaring files and advisories one line lists. */
 const MAX_DECLARED = 10;
 
 const INTRO = 'Plus found language versions in this repository that only the Owner can change. Plus does not change them itself.';
@@ -33,7 +34,22 @@ function endedEntry({ language, line, end, declared, release }: Ended): string {
   ].join('\n');
 }
 
-function render(groups: Group[], ended: Ended[], intro: string): string {
+function unfixedEntry({ language, line, declared, fix, advisories }: Unfixed): string {
+  return [
+    `### ${NAMES[language]} line ${code(line)}, no fix on this line`,
+    '',
+    'Declared in:',
+    ...declared.slice(0, MAX_DECLARED).map(({ path, version }) => `- ${code(path)} (${code(version)})`),
+    ...(declared.length > MAX_DECLARED ? [`- and ${declared.length - MAX_DECLARED} more`] : []),
+    '',
+    `Fixed from ${code(fix)} on a later line.`,
+    '',
+    ...advisories.slice(0, MAX_DECLARED).map(item),
+    ...(advisories.length > MAX_DECLARED ? [`- and ${advisories.length - MAX_DECLARED} more`] : []),
+  ].join('\n');
+}
+
+function render(groups: Group[], ended: Ended[], unfixed: Unfixed[], intro: string): string {
   const parts = [intro];
   if (groups.length) {
     parts.push(
@@ -50,13 +66,21 @@ function render(groups: Group[], ended: Ended[], intro: string): string {
       ...ended.map(endedEntry),
     );
   }
+  if (unfixed.length) {
+    parts.push(
+      '## Version lines without a fix',
+      'These security advisories are fixed only on another version line. '
+      + 'The Owner has to decide which line to move to, then change the declarations.',
+      ...unfixed.map(unfixedEntry),
+    );
+  }
   return [...parts, REMINDER].join('\n\n');
 }
 
 /** The body of a new owner action request and the comment on an open one, which list the same findings. */
-export function ownerText(found: Group[], ended: Ended[]): { title: string; body: string; comment: string } {
+export function ownerText(found: Group[], ended: Ended[], unfixed: Unfixed[] = []): { title: string; body: string; comment: string } {
   const groups = found.map((group) => ({ ...group }));
   const limit = MAX_BODY - MARKER_ROOM;
-  while (Math.max(render(groups, ended, INTRO).length, render(groups, ended, AGAIN).length) > limit && shorten(groups)) { /* shorten */ }
-  return { title: OWNER_TITLE, body: render(groups, ended, INTRO), comment: render(groups, ended, AGAIN) };
+  while (Math.max(render(groups, ended, unfixed, INTRO).length, render(groups, ended, unfixed, AGAIN).length) > limit && shorten(groups)) { /* shorten */ }
+  return { title: OWNER_TITLE, body: render(groups, ended, unfixed, INTRO), comment: render(groups, ended, unfixed, AGAIN) };
 }

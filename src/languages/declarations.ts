@@ -24,7 +24,8 @@ const SHA = /^[0-9a-f]{40}$/;
 /** Stands for "any patch" in the highest version a declaration allows. */
 const ANY = Number.MAX_SAFE_INTEGER;
 
-export type Triple = [number, number, number];
+/** The numbers of a version; a version with fewer numbers is padded with zeros when compared. */
+export type Parts = number[];
 
 /** A version file found in the tree; a workflow file has no language of its own (`null`). */
 export type VersionFile = { language: Language | null; path: string; sha: string; kind?: 'go.mod' | 'container' };
@@ -46,7 +47,15 @@ export function lineOf(language: Language, [major, minor]: readonly number[]): s
 export const isWorkflow = (path: string): boolean => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) && path.length <= MAX_PATH;
 
 /** One declared version. `top` is the highest version it allows, null when it allows its whole line. */
-export type Declaration = { language: Language; path: string; version: string; line: string; top: Triple | null };
+export type Declaration = {
+  language: Language;
+  path: string;
+  version: string;
+  line: string;
+  top: Parts | null;
+  /** Set for a .NET SDK version or feature band, which is compared with the SDK versions of a release. */
+  sdk?: true;
+};
 
 type TreeEntry = { path?: unknown; type?: unknown; sha?: unknown; size?: unknown };
 
@@ -109,21 +118,35 @@ export function versionFiles(tree: unknown[]): { files: VersionFile[]; capped: b
 const WILDCARD = /^[xX]$/;
 const NUMBER = /^\d{1,6}$/;
 
-/** The declaration a version file holds, or null when it cannot be decided. */
-export function declaration(language: Language, path: string, text: string): Declaration | null {
+const JAVA_UPDATE = /^(\d{1,6})u(\d{1,6})$/;
+
+/**
+ * The declaration a version file holds, or null when it cannot be decided. `dotnet` says whether a
+ * .NET version names an SDK or a runtime; without it a .NET version gives its line only.
+ */
+export function declaration(language: Language, path: string, text: string, dotnet?: 'sdk' | 'runtime'): Declaration | null {
   const first = text.split(/\r?\n/).map((line) => (line.split('#')[0] as string).trim()).find((line) => line !== '');
   if (first === undefined) return null;
-  const parts = first.replace(/^v/, '').split('.');
+  const word = first.replace(/^v/, '');
+  const update = language === 'java' ? JAVA_UPDATE.exec(word) : null;
+  if (update) return { language, path, version: word, line: update[1] as string, top: [Number(update[1]), 0, Number(update[2])] };
+  const parts = word.split('.');
+  if (language === 'java' && parts.length > 3) {
+    // Four and five numbers name one exact update (`21.0.13.1`).
+    return parts.length <= 5 && parts.every((part) => NUMBER.test(part))
+      ? { language, path, version: word, line: lineOf(language, [Number(parts[0]), Number(parts[1])]), top: parts.map(Number) }
+      : null;
+  }
   if (parts.length > 3) return null;
   const [major, minor, patch] = parts as [string, string | undefined, string | undefined];
   if (!NUMBER.test(major)) return null;
   const numeric = (value: string | undefined) => value !== undefined && NUMBER.test(value);
-  if (LINE_PARTS[language] === 2) return twoPart(language, path, major, minor, patch);
+  if (LINE_PARTS[language] === 2) return twoPart(language, path, major, minor, patch, dotnet);
   const open = (value: string | undefined) => value === undefined || WILDCARD.test(value);
   // A wildcard allows everything after it, so only a wildcard may follow one.
   if (!(numeric(minor) || open(minor)) || !(numeric(patch) || open(patch))) return null;
   if (open(minor) && patch !== undefined && !open(patch)) return null;
-  const top: Triple | null = open(minor)
+  const top: Parts | null = open(minor)
     ? null
     : [Number(major), Number(minor), numeric(patch) ? Number(patch) : ANY];
   if (major === '0' && top === null) return null;
@@ -132,20 +155,33 @@ export function declaration(language: Language, path: string, text: string): Dec
   return { language, path, version: open(minor) ? major : version, line, top };
 }
 
-const BAND = /^\d{1,6}xx$/;
+const BAND = /^(\d{1,6})xx$/;
 
 /**
  * A declaration of a language whose line is major and minor, so it needs both numbers (`8` and
  * `8.x` are skipped). `top` is set for a plain patch version only: `8.3` and `8.3.x` allow the
- * whole line. A .NET declaration names an SDK, which cannot be compared with the runtime versions
- * that fix a release, so it gives its line only; its patch may also be a feature band (`8.0.4xx`).
+ * whole line. A .NET declaration is either a runtime version, which is exact, or an SDK version,
+ * whose patch is at least 100 (its hundreds are the feature band) and may also be a band
+ * (`8.0.4xx`, which allows up to `8.0.499`). A .NET version of unknown kind gives its line only.
  */
-function twoPart(language: Language, path: string, major: string, minor: string | undefined, patch: string | undefined): Declaration | null {
+function twoPart(
+  language: Language,
+  path: string,
+  major: string,
+  minor: string | undefined,
+  patch: string | undefined,
+  dotnet?: 'sdk' | 'runtime',
+): Declaration | null {
   if (!NUMBER.test(major) || minor === undefined || !NUMBER.test(minor)) return null;
   const line = lineOf(language, [Number(major), Number(minor)]);
   if (patch === undefined || WILDCARD.test(patch)) return { language, path, version: line, line, top: null };
+  const base = { language, path, version: `${line}.${patch}`, line };
+  const band = language === 'dotnet' && dotnet !== 'runtime' ? BAND.exec(patch) : null;
   const numeric = NUMBER.test(patch);
-  if (!numeric && !(language === 'dotnet' && BAND.test(patch))) return null;
-  const top: Triple | null = numeric && language !== 'dotnet' ? [Number(major), Number(minor), Number(patch)] : null;
-  return { language, path, version: `${line}.${patch}`, line, top };
+  if (!numeric && !band) return null;
+  if (language !== 'dotnet') return { ...base, top: [Number(major), Number(minor), Number(patch)] };
+  if (dotnet === undefined) return { ...base, top: null };
+  if (dotnet === 'runtime') return { ...base, top: [Number(major), Number(minor), Number(patch)] };
+  const number = band ? Number(band[1]) * 100 + 99 : Number(patch);
+  return number < 100 ? null : { ...base, top: [Number(major), Number(minor), number], sdk: true };
 }
