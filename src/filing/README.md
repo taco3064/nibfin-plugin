@@ -9,7 +9,7 @@ This directory files `request` Issues for subjects someone else has decided on (
 - `write.ts` writes requests and comments with their markers and reads them back.
 - `cover.ts` finds a covering Issue through `Origin:` lines and comments there.
 - `list.ts` is the public list format (version 2): it validates a list (`parseList`), merges a run's lists into subjects (`mergeLists`) and decides the `Job failed` request of a version 2 run (`listFailure`).
-- `e2e-run.ts` files what a completed nibfin-e2e run decided on: the pieces a step runs (`planRun`, `readRunArtifact`, `failedJobs`, `fileBatch`) and `fileE2eRun`, which composes them in one pass.
+- `e2e-run.ts` files what a completed nibfin-e2e run decided on: the pieces a step runs (`planRun`, `readRunArtifact`, `failedJobs`, `logBatch`, `logDecision`).
 - `job.ts` is the `FilingJob` Durable Object that runs those pieces as persisted steps, one per alarm. A write-mode batch is filed over many steps (see "Batches").
 - `journal.ts` is the client the job files through: it records each GitHub call, replays recorded ones, and stops a step after its budget of live calls.
 - `zip.ts` reads one entry of an artifact's zip archive in memory.
@@ -51,7 +51,7 @@ The job's input names the workflow, the list version the setting declares (`form
 The sections below describe version 1.
 
 
-`fileE2eRun` (and the filing job, step by step) takes the run, its artifacts, the jobs of its latest attempt, a download function, the mode (`log` or `write`) and a log function. The only request it adds to what the run decided is the one for a job whose requests file cannot be used. The format and the treatment of such a job follow nibfin-e2e at the commit above (`src/gate/requests.ts`, `report.ts`, `delivery-retest.ts`, `zip.ts`).
+The filing job, step by step, takes the run, its artifacts, the jobs of its latest attempt, a download function, the mode (`log` or `write`) and a log function. The only request it adds to what the run decided is the one for a job whose requests file cannot be used. The format and the treatment of such a job follow nibfin-e2e at the commit above (`src/gate/requests.ts`, `report.ts`, `delivery-retest.ts`, `zip.ts`).
 
 ### Artifacts
 

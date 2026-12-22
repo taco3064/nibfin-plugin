@@ -351,7 +351,7 @@ Requires Node 24 or later. Install the locked dependencies with `npm ci`.
 | `npm run build` | Compiles the stylesheet and bundles the Worker into `dist/` with a Wrangler dry run; nothing is uploaded. |
 | `npm run build:css` | Compiles `src/styles/theme.css` into `src/ui/stylesheet.ts`. |
 | `npm run typecheck` | Type-checks the sources and tests. |
-| `npm run lint` | Checks code and formatting with ESLint. |
+| `npm run lint` | Checks code and formatting with ESLint, then runs knip's production dead-code check (configured in `knip.jsonc`). |
 | `npm test` | Runs the tests with Node's test runner and requires full coverage of the source files they load. |
 | `npm run screenshots` | Captures the pages at 375, 768, 1280 and 1920 px, in dark and light, into `.screenshots/` and fails when one is wider than the screen. First run `npx playwright install --only-shell chromium`. |
 

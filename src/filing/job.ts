@@ -2,7 +2,7 @@
  * The durable job that files one completed run attempt of a filing workflow. The `workflow_run` webhook only
  * hands the run over; the job then advances one persisted step per alarm, so that no single
  * invocation has to read the whole run and file every batch within one invocation's limits. The
- * steps are those of `fileE2eRun`: read the run, read each artifact, decide the `Job failed`
+ * steps are: read the run, read each artifact, decide the `Job failed`
  * requests, file each batch, finish. A batch is filed in steps too: what its subjects share is read
  * once for the run, and each subject is filed by its own steps, each making a bounded number of
  * GitHub calls however many subjects and earlier requests the run has.

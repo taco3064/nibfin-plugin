@@ -3,7 +3,6 @@ import { beforeEach, mock, test } from 'node:test';
 
 import {
   failedJobs,
-  fileE2eRun,
   laterRetest,
   parseRequestsFile,
   type Artifact,
@@ -14,6 +13,7 @@ import {
 } from '../../src/filing/e2e-run.ts';
 import { filingClient } from '../../src/filing/client.ts';
 import { FakeGate } from './fake.ts';
+import { fileE2eRun } from './one-pass.ts';
 import { E2E, legMarker, legSubject, origin, runMarker } from './helpers.ts';
 import { zipOf } from './zip-build.ts';
 
