@@ -1,8 +1,10 @@
 /*
- * Reads the language versions a repository declares in its version files. A file is recognized by
- * its base name, in any directory of the default branch. Only values that match a strict pattern
- * are kept; anything else (an alias such as `lts/*`, a comparison range, a bare `0`) cannot be
- * decided and is skipped.
+ * Reads the language versions a repository declares in its version files, and lists the workflow
+ * files whose set-up inputs are read too (see `workflows.ts`). A file is recognized by its base
+ * name, in any directory of the default branch. Only values that match a strict pattern are kept;
+ * anything else (an alias such as `lts/*`, a comparison range, a bare `0`) cannot be decided and
+ * is skipped. A version line is the major version for Node.js and Java, and major and minor for
+ * PHP, .NET, Go and Python; a fix version is placed on a line by the same rule.
  */
 import type { Language } from '../releases/source.ts';
 
@@ -14,6 +16,9 @@ export const VERSION_FILES: Record<Language, readonly string[]> = { node: ['.nvm
 export const MAX_FILES = 30;
 /** A version file larger than this is skipped. */
 export const MAX_FILE_BYTES = 4096;
+/** The most workflow files one check reads, and the largest one it reads. */
+export const MAX_WORKFLOWS = 20;
+export const MAX_WORKFLOW_BYTES = 65536;
 const MAX_PATH = 300;
 const SHA = /^[0-9a-f]{40}$/;
 /** Stands for "any patch" in the highest version a declaration allows. */
@@ -21,8 +26,20 @@ const ANY = Number.MAX_SAFE_INTEGER;
 
 export type Triple = [number, number, number];
 
-/** A version file found in the tree. */
-export type VersionFile = { language: Language; path: string; sha: string };
+/** A version file found in the tree; a workflow file has no language of its own (`null`). */
+export type VersionFile = { language: Language | null; path: string; sha: string };
+
+/** How many numbers make up a version line of each language. */
+const LINE_PARTS: Record<Language, 1 | 2> = { node: 1, java: 1, php: 2, dotnet: 2, go: 2, python: 2 };
+
+/** The version line of a version whose first two numbers are `major` and `minor`. */
+export function lineOf(language: Language, [major, minor]: readonly number[]): string {
+  if (LINE_PARTS[language] === 2) return `${major}.${minor}`;
+  return major === 0 ? `0.${minor}` : String(major);
+}
+
+/** Whether `path` is a workflow file that is read: a YAML file directly in the workflows directory. */
+export const isWorkflow = (path: string): boolean => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) && path.length <= MAX_PATH;
 
 /** One declared version. `top` is the highest version it allows, null when it allows its whole line. */
 export type Declaration = { language: Language; path: string; version: string; line: string; top: Triple | null };
@@ -42,19 +59,30 @@ function languageOf(path: string): Language | null {
   return null;
 }
 
-/** The version files of a tree, sorted by path and cut to `MAX_FILES`; `capped` says whether any was left out. */
+/** The version files of a tree, then its workflow files, each sorted by path and cut to their maximum; `capped` says whether any was left out. */
 export function versionFiles(tree: unknown[]): { files: VersionFile[]; capped: boolean } {
   const found: VersionFile[] = [];
+  const workflows: VersionFile[] = [];
   for (const entry of tree as TreeEntry[]) {
     const { path, type, sha, size } = entry ?? {};
     if (type !== 'blob' || typeof path !== 'string' || typeof sha !== 'string' || !SHA.test(sha)) continue;
-    if (typeof size !== 'number' || size > MAX_FILE_BYTES) continue;
+    if (typeof size !== 'number') continue;
+    if (isWorkflow(path)) {
+      if (size <= MAX_WORKFLOW_BYTES) workflows.push({ language: null, path, sha });
+      continue;
+    }
+    if (size > MAX_FILE_BYTES) continue;
     const language = languageOf(path);
     if (language) found.push({ language, path, sha });
   }
   // Paths in a tree are unique.
-  found.sort((a, b) => (a.path < b.path ? -1 : 1));
-  return { files: found.slice(0, MAX_FILES), capped: found.length > MAX_FILES };
+  const byPath = (a: VersionFile, b: VersionFile) => (a.path < b.path ? -1 : 1);
+  found.sort(byPath);
+  workflows.sort(byPath);
+  return {
+    files: [...found.slice(0, MAX_FILES), ...workflows.slice(0, MAX_WORKFLOWS)],
+    capped: found.length > MAX_FILES || workflows.length > MAX_WORKFLOWS,
+  };
 }
 
 const WILDCARD = /^[xX]$/;
@@ -69,6 +97,7 @@ export function declaration(language: Language, path: string, text: string): Dec
   const [major, minor, patch] = parts as [string, string | undefined, string | undefined];
   if (!NUMBER.test(major)) return null;
   const numeric = (value: string | undefined) => value !== undefined && NUMBER.test(value);
+  if (LINE_PARTS[language] === 2) return twoPart(language, path, major, minor, patch);
   const open = (value: string | undefined) => value === undefined || WILDCARD.test(value);
   // A wildcard allows everything after it, so only a wildcard may follow one.
   if (!(numeric(minor) || open(minor)) || !(numeric(patch) || open(patch))) return null;
@@ -78,6 +107,24 @@ export function declaration(language: Language, path: string, text: string): Dec
     : [Number(major), Number(minor), numeric(patch) ? Number(patch) : ANY];
   if (major === '0' && top === null) return null;
   const version = [major, ...(open(minor) ? [] : [minor as string, ...(numeric(patch) ? [patch as string] : [])])].join('.');
-  const line = major === '0' ? `0.${minor}` : major;
+  const line = open(minor) ? major : lineOf(language, [Number(major), Number(minor)]);
   return { language, path, version: open(minor) ? major : version, line, top };
+}
+
+const BAND = /^\d{1,6}xx$/;
+
+/**
+ * A declaration of a language whose line is major and minor, so it needs both numbers (`8` and
+ * `8.x` are skipped). `top` is set for a plain patch version only: `8.3` and `8.3.x` allow the
+ * whole line. A .NET declaration names an SDK, which cannot be compared with the runtime versions
+ * that fix a release, so it gives its line only; its patch may also be a feature band (`8.0.4xx`).
+ */
+function twoPart(language: Language, path: string, major: string, minor: string | undefined, patch: string | undefined): Declaration | null {
+  if (!NUMBER.test(major) || minor === undefined || !NUMBER.test(minor)) return null;
+  const line = lineOf(language, [Number(major), Number(minor)]);
+  if (patch === undefined || WILDCARD.test(patch)) return { language, path, version: line, line, top: null };
+  const numeric = NUMBER.test(patch);
+  if (!numeric && !(language === 'dotnet' && BAND.test(patch))) return null;
+  const top: Triple | null = numeric && language !== 'dotnet' ? [Number(major), Number(minor), Number(patch)] : null;
+  return { language, path, version: `${line}.${patch}`, line, top };
 }
