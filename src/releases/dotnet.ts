@@ -13,6 +13,8 @@ import type { Line, Release, ReleaseSource, SourceStep } from './source.ts';
 const INDEX_URL = 'https://raw.githubusercontent.com/dotnet/core/main/release-notes/releases-index.json';
 const LINE = /^\d+\.\d+$/;
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
+/** A stable SDK version: the patch has the feature band in its hundreds. */
+const SDK = /^\d{1,6}\.\d{1,6}\.\d{3,6}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CVE = /^CVE-\d{4}-\d{4,}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -26,7 +28,7 @@ type Entry = { version: string; date: string };
 type IndexLine = { line: string; end: string | null; latest: (Entry & { security: boolean }) | null };
 type IndexPart = { lines: IndexLine[] };
 /** What the `releases.json` of one line gives: its stable security releases, and its newest stable release. */
-type LinePart = { line: string; security: Array<Entry & { cves: string[] }>; newest: Entry };
+type LinePart = { line: string; security: Array<Entry & { cves: string[]; sdks: string[] }>; newest: Entry };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -86,7 +88,12 @@ function parseLine(line: string): (text: string) => LinePart | null {
       if (flag) {
         const cves = Array.isArray(item['cve-list']) ? item['cve-list'] : [];
         const ids = cves.flatMap((cve) => (isRecord(cve) && typeof cve['cve-id'] === 'string' && CVE.test(cve['cve-id']) ? [cve['cve-id']] : []));
-        security.push({ version, date, cves: [...new Set(ids)] });
+        const sdks = Array.isArray(item.sdks) ? item.sdks : [];
+        const versions = sdks.flatMap((sdk) => {
+          const version = isRecord(sdk) ? sdk.version : null;
+          return typeof version === 'string' && SDK.test(version) && lineOfVersion(version) === line ? [version] : [];
+        });
+        security.push({ version, date, cves: [...new Set(ids)], sdks: [...new Set(versions)].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) });
       }
       if (!newest || newer(version, newest.version)) newest = { version, date };
     }
@@ -107,7 +114,7 @@ function followUps(first: unknown, startedAt: number): SourceStep[] {
     }));
 }
 
-const release = (line: string, { version, date }: Entry, security: boolean, cves: string[]): Release => ({
+const release = (line: string, { version, date }: Entry, security: boolean, cves: string[], sdks?: string[]): Release => ({
   version,
   line,
   date,
@@ -115,6 +122,7 @@ const release = (line: string, { version, date }: Entry, security: boolean, cves
   fixVersions: security ? [version] : [],
   announcement: `https://github.com/dotnet/core/blob/main/release-notes/${line}/${version}/${version}.md`,
   cves,
+  ...(sdks ? { sdks } : {}),
   severity: null,
   notice: null,
 });
@@ -132,7 +140,7 @@ export const dotnetSource: ReleaseSource = {
     for (const { line, latest } of lines) {
       const part = read.get(line);
       if (part) {
-        for (const entry of part.security) releases.push(release(line, entry, true, entry.cves));
+        for (const entry of part.security) releases.push(release(line, entry, true, entry.cves, entry.sdks));
         if (!part.security.some(({ version }) => version === part.newest.version)) releases.push(release(line, part.newest, false, []));
       } else if (latest) releases.push(release(line, latest, latest.security, []));
     }

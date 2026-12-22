@@ -104,7 +104,7 @@ describe('a .NET line step', () => {
 
   it('drops CVE ids that do not match, repeated ids and a missing list', () => {
     const part = ten?.parse(listOf(
-      item('10.0.2', { 'security': true, 'cve-list': [{ 'cve-id': 'CVE-2026-0001' }, { 'cve-id': 'CVE-2026-0001' }, { 'cve-id': 'bad' }, { 'cve-id': 4 }, 'junk'] }),
+      item('10.0.2', { 'security': true, 'sdks': [{ version: '10.0.200' }, { version: '10.0.103' }, { version: '10.0.103' }, { version: '10.0.100-preview.1.1' }, { version: '9.0.300' }, { version: '10.0.9' }, { version: 5 }, 'junk'], 'cve-list': [{ 'cve-id': 'CVE-2026-0001' }, { 'cve-id': 'CVE-2026-0001' }, { 'cve-id': 'bad' }, { 'cve-id': 4 }, 'junk'] }),
       item('10.0.1', { security: true }),
       item('10.0.3', { 'security': true, 'cve-list': 'none' }),
       item('9.0.1'),
@@ -115,9 +115,9 @@ describe('a .NET line step', () => {
     assert.deepEqual(part, {
       line: '10.0',
       security: [
-        { version: '10.0.2', date: '2026-01-02', cves: ['CVE-2026-0001'] },
-        { version: '10.0.1', date: '2026-01-02', cves: [] },
-        { version: '10.0.3', date: '2026-01-02', cves: [] },
+        { version: '10.0.2', date: '2026-01-02', cves: ['CVE-2026-0001'], sdks: ['10.0.103', '10.0.200'] },
+        { version: '10.0.1', date: '2026-01-02', cves: [], sdks: [] },
+        { version: '10.0.3', date: '2026-01-02', cves: [], sdks: [] },
       ],
       newest: { version: '10.0.3', date: '2026-01-02' },
     });

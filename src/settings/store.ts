@@ -221,7 +221,7 @@ type Command =
   | ({ command: 'settle-alerts'; alerts: SettledAlert[]; filed: boolean; request: number | null } & AlertScope);
 
 /** The most keys one storage call takes. */
-const MAX_KEYS = 128;
+export const MAX_KEYS = 128;
 
 /** The part of a Durable Object's storage the installation object uses. */
 export type ObjectStorage = {
@@ -232,7 +232,7 @@ export type ObjectStorage = {
   deleteAll(): Promise<void>;
 };
 
-function batches<T>(items: T[]): T[][] {
+export function batches<T>(items: T[]): T[][] {
   const out: T[][] = [];
   for (let at = 0; at < items.length; at += MAX_KEYS) out.push(items.slice(at, at + MAX_KEYS));
   return out;

@@ -34,7 +34,8 @@ export function workflowDeclarations(path: string, text: string): Declaration[] 
     const input = INPUT.exec(line);
     const value = input ? scalar(input[2] as string) : null;
     if (!input || value === null) continue;
-    const declared = declaration(WORKFLOW_INPUTS[input[1] as string] as Language, path, value);
+    // `dotnet-version` names an SDK version.
+    const declared = declaration(WORKFLOW_INPUTS[input[1] as string] as Language, path, value, input[1] === 'dotnet-version' ? 'sdk' : undefined);
     if (declared) found.push(declared);
   }
   return found;

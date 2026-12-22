@@ -5,7 +5,7 @@
  * own records (R13.26): releases, ended version lines (one per line) and its request number. They
  * are all deleted when the function is turned off and when the repository or installation is removed.
  */
-import type { ObjectStorage } from './store.ts';
+import { batches, type ObjectStorage } from './store.ts';
 
 /** A security release of a language, as raised. */
 export type RaisedRelease = { language: string; version: string };
@@ -67,7 +67,8 @@ export class LanguageRecords {
       .map(({ language, version }) => [`${prefix}${language}:${version}`, { at }]));
     if (owner) for (const line of lines) writes[`${endedPrefix(repositoryId)}${line}`] = { at };
     if (request !== null) writes[owner ? ownerRequestKey(repositoryId) : requestKey(repositoryId)] = request;
-    await this.storage.put(writes);
+    // A storage call takes a limited number of keys; an old Go line can be in nearly every advisory.
+    await Promise.all(batches(Object.entries(writes)).map((batch) => this.storage.put(Object.fromEntries(batch))));
     return null;
   }
 

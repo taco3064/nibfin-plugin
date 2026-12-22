@@ -46,6 +46,20 @@ function parseEntry(text: string, entry: Entry): Parsed | null {
   };
 }
 
+const readable = (value: unknown): value is string => typeof value === 'string' && VERSION.test(value);
+
+/**
+ * The end of one affected entry, as the CVE record format defines it: `lessThan` is an exclusive
+ * limit (the fixed version), `lessThanOrEqual` an inclusive one, and an entry with neither names a
+ * single version. A limit that cannot be read leaves both out, which reads as every later version.
+ */
+function end(item: Record<string, unknown>): Pick<AdvisoryRange, 'fixed' | 'last'> {
+  if (readable(item.lessThan)) return { fixed: item.lessThan };
+  if (readable(item.lessThanOrEqual)) return { fixed: null, last: item.lessThanOrEqual };
+  if (item.lessThan === undefined && item.lessThanOrEqual === undefined) return { fixed: null, last: item.version as string };
+  return { fixed: null };
+}
+
 /** The ranges and severity of a CVE record, added to the advisory; a 404 (null text) leaves it as it is. */
 function parseRecord(text: string | null, part: unknown): Parsed | null {
   if (text === null) return part as Parsed;
@@ -57,8 +71,7 @@ function parseRecord(text: string | null, part: unknown): Parsed | null {
     if (!isRecord(product) || typeof product.product !== 'string' || product.product.toLowerCase() !== 'cpython') continue;
     for (const item of Array.isArray(product.versions) ? product.versions : []) {
       if (!isRecord(item) || item.status !== 'affected' || typeof item.version !== 'string' || !VERSION.test(item.version)) continue;
-      const fixed = typeof item.lessThan === 'string' && VERSION.test(item.lessThan) ? item.lessThan : null;
-      ranges.push({ component: 'cpython', introduced: item.version, fixed });
+      ranges.push({ component: 'cpython', introduced: item.version, ...end(item) });
     }
   }
   const metrics = Array.isArray(cna.metrics) ? cna.metrics : [];

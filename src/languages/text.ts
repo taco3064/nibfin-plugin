@@ -6,7 +6,7 @@
 import { code } from '../alerts/text.ts';
 import { MAX_BODY } from '../filing/types.ts';
 import type { Language } from '../releases/source.ts';
-import type { Group } from './affected.ts';
+import type { Fix, Group } from './affected.ts';
 
 export const TITLE = 'Language security updates';
 /** Room left under the body limit for the run marker. */
@@ -17,18 +17,30 @@ export const NAMES: Record<Language, string> = { node: 'Node.js', dotnet: '.NET'
 export const REMINDER = 'If the production environment sets its language version outside this repository, '
   + 'for example on the hosting platform, the Owner has to update it there.';
 
-export function entry({ language, version, line, paths, releases, upgrade, omitted }: Group): string {
+/** The link, CVE ids and severity that end every item. */
+const details = ({ announcement, cves, severity }: Fix): string =>
+  `${announcement ?? 'announcement link not given'}. CVE: ${cves.length ? cves.join(', ') : 'not given'}. Severity: ${severity ?? 'not given'}.`;
+
+/** One item of a group: a release, a Java advisory, a .NET security release with its SDK, or a Go or Python advisory. */
+export function item(release: Fix): string {
+  if (release.after !== undefined) return `- Advisory of ${release.version.split(':')[0]}, affects ${code(release.after)} and earlier: ${details(release)}`;
+  if (release.advisory) return `- ${code(release.version)}, fixed in ${code(release.fix as string)}: ${details(release)}`;
+  if (release.fix !== undefined) return `- Fixed in SDK ${code(release.fix)} (security release ${code(release.version)}): ${details(release)}`;
+  return `- Fixed in ${code(release.version)}: ${details(release)}`;
+}
+
+export function entry({ language, version, line, paths, releases, upgrade, omitted, after, sdk }: Group): string {
   const lines = [
-    `### ${NAMES[language]} ${code(version)}`,
+    `### ${NAMES[language]}${sdk ? ' SDK' : ''} ${code(version)}`,
     '',
     'Declared in:',
     ...paths.map((path) => `- ${code(path)}`),
     '',
-    `Upgrade to ${code(upgrade)}, the fixed version of the ${code(line)} line.`,
+    after
+      ? `Upgrade to an update of the ${code(line)} line later than ${code(upgrade)}.`
+      : `Upgrade to ${code(upgrade)}, the fixed version of the ${code(line)} line.`,
     '',
-    ...releases.map(({ version: fixed, announcement, cves, severity }) =>
-      `- Fixed in ${code(fixed)}: ${announcement ?? 'announcement link not given'}. `
-      + `CVE: ${cves.length ? cves.join(', ') : 'not given'}. Severity: ${severity ?? 'not given'}.`),
+    ...releases.map(item),
   ];
   if (omitted) lines.push(`- and ${omitted} earlier security releases of this line, also fixed by the version above.`);
   return lines.join('\n');

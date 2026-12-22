@@ -27,7 +27,8 @@ import { Budget } from '../settings/budget.ts';
 import { repositorySettings, type RepositorySettings } from '../settings/index.ts';
 import { ownerStillAdmin } from '../settings/mapping.ts';
 import { languageRaised, recordLanguage, setPause, type ObjectNamespace, type Store } from '../settings/store.ts';
-import { findings, type Group } from './affected.ts';
+import { advisoryGroups, unfixedLines, type Unfixed } from './advisories.ts';
+import { byLanguageVersion, findings, type Group } from './affected.ts';
 import { declaration, isWorkflow, versionFiles, type Declaration, type VersionFile } from './declarations.ts';
 import { endedKey, endedLines, type Ended } from './ended.ts';
 import { ownerText } from './owner-text.ts';
@@ -78,6 +79,8 @@ type JobRecord = {
   /** The findings for the owner action request: workflow declarations, and the ended lines. */
   ownerFindings?: Group[];
   ended?: Ended[];
+  /** The version lines of Go and Python that only another line fixes; a record from before them reads as none. */
+  unfixed?: Unfixed[];
   /** Which request the `file` step writes; a record from before the owner action request reads as `request`. */
   filing?: 'request' | 'owner';
   /** The number of the request last written, and of the owner action request last written. */
@@ -421,10 +424,15 @@ export class LanguageJob {
     const today = new Date().toISOString().slice(0, 10);
     const files = job.declarations.filter(({ path }) => !isWorkflow(path));
     const workflows = job.declarations.filter(({ path }) => isWorkflow(path));
-    const groups = findings(files, languages, today, new Set(raised.releases));
-    const ownerFindings = findings(workflows, languages, today, new Set(raised.owner.releases));
+    const found = (declarations: Declaration[], keys: string[]) => [
+      ...findings(declarations, languages, today, new Set(keys)),
+      ...advisoryGroups(declarations, languages, today, new Set(keys)),
+    ].sort(byLanguageVersion);
+    const groups = found(files, raised.releases);
+    const ownerFindings = found(workflows, raised.owner.releases);
     const ended = endedLines(job.declarations, languages, today, new Set(raised.owner.lines));
-    if (!groups.length && !ownerFindings.length && !ended.length) {
+    const unfixed = unfixedLines(job.declarations, languages, today, new Set([...raised.owner.lines, ...ended.map(({ language, line }) => endedKey(language, line))]));
+    if (!groups.length && !ownerFindings.length && !ended.length && !unfixed.length) {
       this.log('language-check-clear', job, { declarations: job.declarations.length });
       return this.finish(job);
     }
@@ -434,6 +442,7 @@ export class LanguageJob {
       findings: groups,
       ownerFindings,
       ended,
+      unfixed,
       filing: groups.length ? 'request' : 'owner',
       request: raised.request,
       ownerRequest: raised.owner.request,
@@ -449,6 +458,7 @@ export class LanguageJob {
     // A record from before the owner action request never has `filing` set to `owner`, so these are set when it is.
     const groups = owned ? job.ownerFindings as Group[] : job.findings;
     const ended = owned ? job.ended as Ended[] : [];
+    const unfixed = owned ? job.unfixed ?? [] : [];
     const store = this.store();
     // The function may have been turned off, or the repository removed, since `decide`.
     const [settings] = await repositorySettings(this.env, this.installation, [{ id: repositoryId, fullName }], store.budget) as [RepositorySettings];
@@ -465,7 +475,7 @@ export class LanguageJob {
       await commit(this.storage, values, keys);
     };
     const { client, halted } = journaledClient({ token: () => this.token(repositoryId), journal, budget: MAX_STEP_CALLS, persist });
-    const { title, body, comment } = owned ? ownerText(groups, ended) : requestText(groups);
+    const { title, body, comment } = owned ? ownerText(groups, ended, unfixed) : requestText(groups);
     const subject: Subject = { title, body, comment, assignee: owner.login };
     const run = {
       marker: `<!-- nibfin-plus:language${owned ? '-owner' : ''} ${batch.id} -->`,
@@ -489,12 +499,12 @@ export class LanguageJob {
       // Saved first, so that a step run again after recording answers its writes from the journal.
       await persist();
       const releases = groups.flatMap(({ language, releases: found }) => found.map(({ version }) => ({ language, version })));
-      const lines = ended.map(({ language, line }) => endedKey(language, line));
+      const lines = [...ended, ...unfixed].map(({ language, line }) => endedKey(language, line));
       await recordLanguage(this.installation, store, repositoryId, releases, number as number, owned ? 'owner' : 'request', lines);
-      this.log(owned ? 'language-owner-filed' : 'language-check-filed', job, { decision, issue: number, groups: groups.length, ended: ended.length });
+      this.log(owned ? 'language-owner-filed' : 'language-check-filed', job, { decision, issue: number, groups: groups.length, ended: ended.length, unfixed: unfixed.length });
       // Findings for the Owner are filed next, as a step of their own with a journal of its own; a function
       // turned off meanwhile ends that step, which reads its state first.
-      if (!owned && (job.ownerFindings?.length || job.ended?.length)) {
+      if (!owned && (job.ownerFindings?.length || job.ended?.length || job.unfixed?.length)) {
         const next = { id: crypto.randomUUID(), startedAt: new Date().toISOString() };
         await commit(this.storage, { [JOB]: { ...job, filing: 'owner', batch: next, tries: 0, restarts: 0 } }, await this.journalKeys());
         return this.storage.setAlarm(Date.now());
