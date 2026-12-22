@@ -12,7 +12,7 @@ type Props = { installation: number; repository: RepositorySettings; status: Sta
 
 const MISSING = {
   'verify-test': 'a verification line with a test stage',
-  filing: 'a workflow saved under Run filing',
+  'filing': 'a workflow saved under Run filing',
 } as const;
 
 function State({ updates }: { updates: RepositorySettings['updates'] }) {
