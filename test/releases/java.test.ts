@@ -6,8 +6,9 @@ import { javaSource } from '../../src/releases/java.ts';
 import type { SourceStep } from '../../src/releases/source.ts';
 
 const fixture = (name: string): string => readFileSync(new URL(`./fixtures/java/${name}.html`, import.meta.url), 'utf8');
-const [index, first] = javaSource.steps as [SourceStep, SourceStep, ...SourceStep[]];
 const DATES = ['2026-11-17', '2026-10-24', '2026-10-21', '2026-10-20', '2026-08-18', '2026-07-21', '2026-04-21', '2026-01-20'];
+const [index] = javaSource.steps as [SourceStep];
+const [first] = (javaSource.followUps as NonNullable<typeof javaSource.followUps>)(DATES, 0) as [SourceStep];
 const BASE = 'https://openjdk.org/groups/vulnerability/advisories/';
 
 /** The page of the 2026-11-17 fixture with one text replaced. */
@@ -30,9 +31,10 @@ describe('the Java source index', () => {
   });
 
   it('builds each page URL from the dates of the index only', () => {
-    const urls = javaSource.steps.slice(1).map((step) => (step.url as (parts: unknown[]) => string)([DATES]));
+    const steps = [...javaSource.steps, ...(javaSource.followUps?.(DATES, 0) ?? [])];
+    const urls = steps.slice(1).map((step) => step.url);
     assert.deepEqual(urls, DATES.map((date) => BASE + date));
-    assert.deepEqual(javaSource.steps.map((step) => step.name), ['index', ...DATES.map((_, at) => `advisory-${at + 1}`)]);
+    assert.deepEqual(steps.map((step) => step.name), ['index', ...DATES.map((_, at) => `advisory-${at + 1}`)]);
   });
 });
 
