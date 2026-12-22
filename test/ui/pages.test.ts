@@ -68,8 +68,8 @@ test('each disclosure says whether its function is set, and who set it when', as
 
   const text = await (await send(env, '/settings?installation=1')).text();
   const [, one = '', two = ''] = text.split('id="repository-');
-  assert.deepEqual(badges(one), ['outline Not set', 'success Set', 'success Set', 'success On', 'success Set', 'info Confirm', 'info Confirm', 'info Confirm']);
-  assert.deepEqual(badges(two), ['outline Not set', 'outline Not set', 'outline Not set', 'info Confirm', 'outline Not set', 'info Confirm', 'info Confirm', 'info Confirm']);
+  assert.deepEqual(badges(one), ['outline Not set', 'success Set', 'success Set', 'success On', 'success Set', 'info Confirm', 'info Confirm', 'info Confirm', 'outline Off']);
+  assert.deepEqual(badges(two), ['outline Not set', 'outline Not set', 'outline Not set', 'info Confirm', 'outline Not set', 'info Confirm', 'info Confirm', 'info Confirm', 'outline Off']);
   assert.ok(one.includes('>Set by unknown on unknown</p>'));
   assert.equal(one.split('>Set by alice on 2026-12-10 00:00 UTC</p>').length, 4);
   assert.ok(!text.includes(setAt));
@@ -119,6 +119,7 @@ test('every form posts the fields its route reads', async () => {
     '/settings/alerts/delete: function installation repository',
     '/settings/alerts: function installation repository',
     '/settings/alerts/delete: function installation repository',
+    '/settings/updates: installation repository added',
   ]);
   assert.deepEqual(forms(await (await send(env, '/settings')).text()), ['/logout:']);
 });
