@@ -4,6 +4,7 @@ import { Card } from '../components/card.tsx';
 import { functionStatuses, type Status } from '../section-status.ts';
 import { AlertsSection } from '../sections/alerts.tsx';
 import { FilingSection } from '../sections/filing.tsx';
+import { LanguageSection } from '../sections/language.tsx';
 import { MappingRow } from '../sections/mapping-row.tsx';
 import { type Connections, NotionSection } from '../sections/notion.tsx';
 import { ProposalSection } from '../sections/proposal.tsx';
@@ -25,7 +26,8 @@ export function RepositoryCard({ repository, installation: owner, origin, connec
   const { id, fullName, sections, mappings } = repository;
   const others = mappings.filter((mapping) => mapping.function !== 'retest');
   // One status for each function, in the order of the functions.
-  const [retest, filing, notion, proposal, sentry, codeql, dependabot] = functionStatuses(repository) as [
+  const [retest, filing, notion, proposal, sentry, codeql, dependabot, language] = functionStatuses(repository) as [
+    Status,
     Status,
     Status,
     Status,
@@ -52,6 +54,7 @@ export function RepositoryCard({ repository, installation: owner, origin, connec
         />
         <AlertsSection name="codeql" installation={owner} repository={repository} status={codeql} />
         <AlertsSection name="dependabot" installation={owner} repository={repository} status={dependabot} />
+        <LanguageSection installation={installation} repository={repository} status={language} />
       </div>
       {others.length > 0 && (
         <div className="grid min-w-0 grid-cols-1 gap-3 border-t border-border-subtle pt-4">

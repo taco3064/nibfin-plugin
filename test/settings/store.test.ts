@@ -29,7 +29,7 @@ test('what one installation saves is not returned for another', async () => {
 
   const other = await repositorySettings(environment(objects), 2, [{ id: 10, fullName: 'a/one' }]);
   const waiting = { state: 'confirm', owner: null, choice: null, paused: false };
-  const functions = { proposal: waiting, codeql: waiting, dependabot: waiting };
+  const functions = { proposal: waiting, codeql: waiting, dependabot: waiting, language: waiting };
   assert.deepEqual(other, [{ id: 10, fullName: 'a/one', sections: {}, mappings: [], functions }]);
 });
 

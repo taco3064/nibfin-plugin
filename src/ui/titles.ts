@@ -9,6 +9,7 @@ export const TITLES: Record<FunctionName, string> = {
   sentry: 'Error filing / Sentry',
   codeql: 'CodeQL alerts',
   dependabot: 'Dependency vulnerabilities',
+  language: 'Language security updates',
 };
 
 /** The names the overview shows, where there is little room. */
@@ -20,4 +21,5 @@ export const SHORT_TITLES: Record<FunctionName, string> = {
   sentry: 'Sentry',
   codeql: 'CodeQL',
   dependabot: 'Dependencies',
+  language: 'Languages',
 };

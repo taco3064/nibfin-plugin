@@ -37,7 +37,7 @@ The Worker serves:
 
 Anyone can install the App. Each installation has its own settings and data, which are read and written only under that installation. Nothing is placed in users' repositories.
 
-- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing, spec sync (from Notion and from the Worker Proposal), CodeQL alerts and Dependency vulnerabilities have their forms. Spec sync from the Worker Proposal, CodeQL alerts and Dependency vulnerabilities are [on by default](#functions-that-are-on-by-default); the others do nothing until they are set up.
+- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing, spec sync (from Notion and from the Worker Proposal), CodeQL alerts, Dependency vulnerabilities and Language security updates have their forms. Spec sync from the Worker Proposal, CodeQL alerts, Dependency vulnerabilities and Language security updates are [on by default](#functions-that-are-on-by-default); the others do nothing until they are set up.
 - A mapping from a source to a target repository can be saved only by a user who is admin of both, with Plus installed on both. It records who saved it. The retest function acts on its mappings; a mapping of another function takes effect when that function moves onto stored settings. A function does not act on a mapping whose setter has since lost admin permission.
 - Spec sync: each admin connects their own Notion and maps a page to a repository they administer. Only the owner of a connection can revoke it; other admins can delete a repository's mapping.
 - Sessions last at most an hour and live in an encrypted `HttpOnly` cookie. No GitHub user token is stored. Users' Notion tokens are stored under their installation, until they revoke the connection or the App is removed.
@@ -55,7 +55,7 @@ The `installation` and `installation_repositories` events reach every GitHub App
 
 ## Functions that are on by default
 
-Worker Proposal sync, CodeQL alert requests and Dependency vulnerabilities requests work as soon as Plus is installed or a repository is added to it, with no settings step. **Alerts are filed as Issues that everyone who can read the repository sees**, so on a public repository the vulnerable packages and code scanning findings become public. Turn a function off on the settings page if that is not what you want. Plus needs no Administration permission.
+Worker Proposal sync, CodeQL alert requests, Dependency vulnerabilities requests and Language security updates work as soon as Plus is installed or a repository is added to it, with no settings step. **Alerts are filed as Issues that everyone who can read the repository sees**, so on a public repository the vulnerable packages and code scanning findings become public. Turn a function off on the settings page if that is not what you want. Plus needs no Administration permission.
 
 Each function of a repository has an owner, who is assigned its requests:
 
@@ -66,6 +66,12 @@ Each function of a repository has an owner, who is assigned its requests:
 **Turn off** stops the function, and for alerts deletes their records. It stays off through later events, redeliveries and other people adding the repository, until an admin turns it on. An open request keeps its assignees when the owner changes.
 
 Before filing, Plus checks that the owner is still admin of the repository. If not, nothing is filed and the settings page shows the function as paused until another admin takes over, or until the owner is admin again at a later event. Plus learns of a lost permission only from such an event.
+
+## Language security updates
+
+Language security updates covers the language runtimes Node.js, PHP, .NET, Go, Python and Java. It is [on by default](#functions-that-are-on-by-default) with the same owner rules as the alert functions: the owner is who installed Plus or added the repository, or the admin who last changed its switch, and the function pauses when the owner is no longer an admin. An admin turns it off, turns it on or takes it over in the repository's **Language security updates** section of the settings page, which uses the same forms as the alert functions. Its requests will be assigned to the owner; a separate `Language security updates: owner action` request will cover versions declared in workflow files and version lines that have ended. Removing the repository or uninstalling deletes its choice and pause.
+
+This version stores only the switch and the owner. It files no request yet, reads no release data and reads no repository file.
 
 ## Filing a Sentry project's errors
 

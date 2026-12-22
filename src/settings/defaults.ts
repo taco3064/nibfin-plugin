@@ -1,5 +1,5 @@
 /*
- * The functions that are on without a saved choice: Worker Proposal sync and the alert functions.
+ * The functions that are on without a saved choice: Worker Proposal sync, the alert functions and Language security updates.
  * Each has an owner, who is assigned its requests. This is the one place that decides whether such
  * a function is on for a repository, and who owns it; every reader uses it.
  */
@@ -9,7 +9,10 @@ import type { StoredRepositories } from './store.ts';
 export const ALERT_FUNCTIONS = ['codeql', 'dependabot'] as const;
 export type AlertFunction = (typeof ALERT_FUNCTIONS)[number];
 
-export const DEFAULT_FUNCTIONS = ['proposal', ...ALERT_FUNCTIONS] as const;
+/** The function that files security releases of language runtimes the repository declares. */
+export const LANGUAGE_FUNCTION = 'language' as const;
+
+export const DEFAULT_FUNCTIONS = ['proposal', ...ALERT_FUNCTIONS, LANGUAGE_FUNCTION] as const;
 export type DefaultFunction = (typeof DEFAULT_FUNCTIONS)[number];
 
 /** A GitHub user. */

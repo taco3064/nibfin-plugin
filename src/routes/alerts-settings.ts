@@ -1,19 +1,19 @@
 /*
- * The routes that turn an alert function on and off for a repository. Only its admin may, checked
+ * The routes that turn an alert function, or Language security updates, on and off for a repository. Only its admin may, checked
  * live with the user's own token.
  */
 import type { Env } from '../index.ts';
 import { Budget } from '../settings/budget.ts';
 import { log } from '../settings/log.ts';
-import { ALERT_FUNCTIONS, putSection, turnOff, type AlertSection } from '../settings/store.ts';
+import { ALERT_FUNCTIONS, LANGUAGE_FUNCTION, putSection, turnOff, type AlertSection } from '../settings/store.ts';
 import { message, redirect } from './page.ts';
 import { connectionChange, connectionTarget, storeFailed } from './settings.ts';
 
-/** The checks both changes start with, and the alert function the form names. */
+/** The checks both changes start with, and the function the form names. */
 async function alertChange(request: Request, env: Env) {
   const input = await connectionChange(request, env);
   if (input instanceof Response) return input;
-  const name = ALERT_FUNCTIONS.find((known) => known === input.form.get('function'));
+  const name = [...ALERT_FUNCTIONS, LANGUAGE_FUNCTION].find((known) => known === input.form.get('function'));
   if (!name) return message(400, 'The form is incomplete.');
   const budget = new Budget();
   const target = await connectionTarget(input, budget, 'alerts-setting-refused');
