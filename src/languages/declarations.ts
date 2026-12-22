@@ -7,8 +7,8 @@
 import type { Language } from '../releases/source.ts';
 
 /** The base names of each language's version files. */
-/** .NET, PHP and Java version files are not read yet: only Node.js declarations are matched. */
-export const VERSION_FILES: Record<Language, readonly string[]> = { node: ['.nvmrc', '.node-version'], dotnet: [], php: [], java: [] };
+/** .NET, PHP, Java, Go and Python version files are not read yet: only Node.js declarations are matched. */
+export const VERSION_FILES: Record<Language, readonly string[]> = { node: ['.nvmrc', '.node-version'], dotnet: [], php: [], java: [], go: [], python: [] };
 
 /** The most version files one check reads. */
 export const MAX_FILES = 30;

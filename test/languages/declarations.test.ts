@@ -70,7 +70,7 @@ const release = (version: string, over: Partial<Release> = {}): Release => ({
 });
 
 const data = (releases: Release[], lines: LanguageData['lines'] = []): LanguageData[] =>
-  [{ language: 'node', readAt: '2026-12-22T00:00:00Z', releases, lines }];
+  [{ language: 'node', readAt: '2026-12-22T00:00:00Z', releases, lines, advisories: [] }];
 const declared = (path: string, text: string): Declaration => declaration('node', path, text) as Declaration;
 const today = '2026-12-22';
 

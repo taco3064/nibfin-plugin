@@ -96,7 +96,7 @@ test('the records of the repositories in scope go with a removal, and the others
 });
 
 test('the release object answers a GET with the stored data and any other call is the poke', async () => {
-  const data: LanguageData = { language: 'node', readAt: '2026-12-22T00:00:00Z', releases: [], lines: [] };
+  const data: LanguageData = { language: 'node', readAt: '2026-12-22T00:00:00Z', releases: [], lines: [], advisories: [] };
   const storage = new Map<string, unknown>([['data:node', data]]);
   const object = new LanguageReleases({
     storage: {
