@@ -66,12 +66,20 @@ test('a line without a fix goes to the owner action request, once per line', asy
   assert.equal(world.gate.writes.length, writes);
 });
 
-test('a Go workflow-free repository with Node.js findings is unchanged, and a job record from before the no-fix lines still files', async () => {
-  world.files.set('.nvmrc', 'v24.1.0\n');
+test('a job record from before the no-fix lines still files in the owner action request', async () => {
+  world.languages = [goData([advisory('GO-2026-1', '0', '1.26.12')])];
+  world.files.set('go.mod', gomod('1.25.3'));
   assert.equal((await world.wake()).status, 202);
   while ((world.storage.data.get('job') as { step?: string } | undefined)?.step !== 'file') await world.step();
   delete (world.storage.data.get('job') as Record<string, unknown>).unfixed;
   await world.run();
+  assert.equal(world.requests().length, 0);
+  assert.equal(owner().length, 1);
+});
+
+test('a repository with Node.js findings only is unchanged', async () => {
+  world.files.set('.nvmrc', 'v24.1.0\n');
+  await check();
   assert.equal(world.requests().length, 1);
   assert.equal(owner().length, 0);
 });

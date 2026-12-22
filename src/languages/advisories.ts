@@ -152,7 +152,7 @@ export function unfixedLines(declarations: Declaration[], data: LanguageData[], 
       known = { entry: { language, line, declared: [], fix: '', advisories: [] }, fix: decided.otherLine, fixes: new Map() };
       lines.set(key, known);
     }
-    if (compareParts(decided.otherLine, known.fix) > 0) known.fix = decided.otherLine;
+    // Every declaration of a line is searched against the same ranges, so they all get the same other-line fix.
     if (!known.entry.declared.some((entry) => entry.path === path && entry.version === version)) known.entry.declared.push({ path, version });
     for (const { id, fix } of decided.considered) {
       const before = known.fixes.get(id);
