@@ -79,17 +79,17 @@ Plus also keeps the official release data of the languages (Node.js, .NET, PHP a
 
 ## Dependency updates
 
-Dependency updates is **off by default**. An admin of the repository turns it on in the repository's **Dependency updates** section of the settings page, and becomes the admin that its requests will go to. This version stores only the switch and its owner. It files no request yet, and has no timing.
+Dependency updates is **off by default**. An admin of the repository turns it on in the repository's **Dependency updates** section of the settings page, and becomes the admin that its requests will go to. Once it is on, Plus files a `Dependency updates` `request` Issue, assigned to that admin, after a gated pass on the default branch (see below), and at most once every 30 days: the 30 days count from the last request Plus filed in the repository, and turning the function off and on does not restart them. Plus asks for the upgrade work and does not check package versions: the request tells the Job to find the outdated direct dependencies of each language with that language's own package tool (for example `npm outdated` or `go list -m -u`), or the language's official registry when the tool is missing or shows no major versions, to put the minor updates in one Issue and each new major version in its own, and to split the work as the project's Proposal says. Nothing is opened, and nothing is commented, while a `request` titled `Dependency updates` is open, or while an Issue split from the last request (its `Origin:` line points to it) is open. How it works is in [`src/updates/`](src/updates/README.md).
 
 It is only for repositories whose default branch is gated by automated tests, and Plus checks this when the admin turns it on:
 
 - With a verification line (`verify` in `.nibfin/settings.json`, without `waitForCi: true`) that declares a `test` stage, the trigger is a default-branch commit that passes the verification line.
 - Otherwise the trigger is the default-branch success of the workflow saved under **Run filing**.
-- With neither, it cannot be turned on, and the page lists what is missing. If the gate is lost after it is on, filing stops and the page shows it as Stopped, with the missing settings. An admin can take over to check the gate again.
+- With neither, it cannot be turned on, and the page lists what is missing. If the gate is lost after it is on, filing stops and the page shows it as Stopped, with the missing settings. An admin can take over to check the gate again. Plus sees a lost gate when a trigger arrives, so the page shows Stopped after the next gated event or successful default-branch run.
 
 Before turning it on the page shows the full upgrade rule text in English, in a read-only box that can be selected and copied in one go. The rules are for the project's Proposal; they can be added with Nibfin MCP. Plus never reads or changes the Proposal. The switch is accepted only after the admin ticks that the rules are added. The page also suggests Sonnet or a stronger model for the Scope stage, which plans the upgrade Issues.
 
-When the admin who turned it on is no longer an admin of the repository, the function pauses and the page asks another admin to take over. An admin turns it off with **Turn off**, which needs no tick and no gate. Removing the repository or uninstalling deletes its choice and pause.
+When the admin who turned it on is no longer an admin of the repository, checked when a request is due, the function pauses and nothing is filed; the page asks another admin to take over. An admin turns it off with **Turn off**, which needs no tick and no gate. Removing the repository or uninstalling deletes its choice, pause and the record of the last request.
 
 ## Filing a Sentry project's errors
 

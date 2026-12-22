@@ -23,6 +23,7 @@
   // one installation of the Sentry public integration to the App installation that connected it.
   // LanguageReleases holds the shared public language release data, one object for all installations.
   // LanguageJob checks the repositories of one installation for Language security updates.
+  // UpdatesJob files one repository's Dependency updates request after a gated pass.
   "durable_objects": {
     "bindings": [
       { "name": "FILING_JOB", "class_name": "FilingJob" },
@@ -32,7 +33,8 @@
       { "name": "ALERT_JOB", "class_name": "AlertJob" },
       { "name": "SENTRY_INSTALLATIONS", "class_name": "SentryInstallation" },
       { "name": "LANGUAGE_RELEASES", "class_name": "LanguageReleases" },
-      { "name": "LANGUAGE_JOB", "class_name": "LanguageJob" }
+      { "name": "LANGUAGE_JOB", "class_name": "LanguageJob" },
+      { "name": "UPDATES_JOB", "class_name": "UpdatesJob" }
     ]
   },
   "migrations": [
@@ -42,7 +44,8 @@
     { "tag": "v4", "new_sqlite_classes": ["AlertJob"] },
     { "tag": "v5", "new_sqlite_classes": ["SentryInstallation"] },
     { "tag": "v6", "new_sqlite_classes": ["LanguageReleases"] },
-    { "tag": "v7", "new_sqlite_classes": ["LanguageJob"] }
+    { "tag": "v7", "new_sqlite_classes": ["LanguageJob"] },
+    { "tag": "v8", "new_sqlite_classes": ["UpdatesJob"] }
   ],
   "vars": {
     // The Nibfin App bots, production and staging, whose Worker Proposal events are filed.

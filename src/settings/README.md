@@ -25,6 +25,7 @@ Only settings, mappings (the authorizations), users' Notion and Sentry connectio
 | `alert-request:<function>:<repositoryId>` | the repository's installation | the number of the request last written |
 | `language:<repositoryId>:<language>:<release version>` | the repository's installation | `{ at }`: a security release raised for the repository, so that it is never raised twice |
 | `language-request:<repositoryId>` | the repository's installation | the number of the Language security updates request last written |
+| `updates-filed:<repositoryId>` | the repository's installation | `{ at, number }`: when and as which Issue Plus last filed the Dependency updates request there |
 | `sentry-auth:<Sentry installation id>` | the installation | organization slug, token, expiry, `connectedBy { id, login }`, time |
 | `sentry-left:<Sentry installation id>` | the installation | a marker without credentials, only while its index entry could not be deleted |
 | `installer` | the installation | `{ id, login }` of who installed the App |
@@ -37,7 +38,7 @@ Keys use repository ids, so a rename keeps the setting. The Notion connections, 
 
 ## Dependency updates
 
-The `updates` section is the opt-in function's choice: `{ setBy, setAt }` is on and `{ off: true, setBy, setAt }` is off; no section is off. `gateLost: { missing, at }` may be added while on, to record that the test gate was found gone; the next save replaces the whole section, so it clears the field and the pause. `repositorySettings` reports `updates: { state, owner, choice, paused, gateLost }`: the owner is the admin who turned it on, and it is paused while `paused:updates:<repositoryId>` names that owner. Nothing in this version writes the pause or `gateLost`; the filing job that comes next does.
+The `updates` section is the opt-in function's choice: `{ setBy, setAt }` is on and `{ off: true, setBy, setAt }` is off; no section is off. `gateLost: { missing, at }` may be added while on, to record that the test gate was found gone; the next save replaces the whole section, so it clears the field and the pause. `repositorySettings` reports `updates: { state, owner, choice, paused, gateLost }`: the owner is the admin who turned it on, and it is paused while `paused:updates:<repositoryId>` names that owner. The filing job (see [`src/updates/`](../updates/README.md)) writes the pause (`set-pause`) and `gateLost` (`updates-gate`, only while the section is on and its `setAt` is the one the job read, so that an admin's newer choice is never overwritten; `missing: null` removes the field), and the request record (`record-updates`, refused while the function is off). `updates-filed:<repositoryId>` is kept when the function is turned off, so that turning it off and on does not restart the 30 days; removing the repository or the installation deletes it.
 
 Turning it on (`POST /settings/updates`) needs `added=yes` and checks the gate once, at that moment: the page budget cannot read `.nibfin/settings.json` for every listed repository. It makes at most 10 GitHub calls, of which 8 are the list calls of the admin check, one is the installation token (contents read, one repository) and one reads the settings file, and 2 object calls (read the `filing` section, write the section). Turning it off writes the off choice and needs neither the tick nor the gate.
 
