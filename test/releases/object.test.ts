@@ -53,7 +53,7 @@ let now: number;
 const second = (): ReleaseSource => ({
   language: 'node',
   steps: [{ name: 'only', url: OTHER, parse: (text) => (text === 'bad' ? null : text) }],
-  combine: ([text]) => (text === 'nocombine' ? null : { releases: [], lines: [{ line: String(text), end: null }] }),
+  combine: ([text]) => (text === 'nocombine' ? null : { releases: [], lines: [{ line: String(text), end: null }], advisories: [] }),
 });
 
 const make = (list: readonly ReleaseSource[] = [nodeSource]) => new LanguageReleases({ storage }, {}, list);

@@ -136,6 +136,6 @@ export const dotnetSource: ReleaseSource = {
         if (!part.security.some(({ version }) => version === part.newest.version)) releases.push(release(line, part.newest, false, []));
       } else if (latest) releases.push(release(line, latest, latest.security, []));
     }
-    return { releases, lines: lines.map(({ line, end }): Line => ({ line, end })) };
+    return { releases, lines: lines.map(({ line, end }): Line => ({ line, end })), advisories: [] };
   },
 };

@@ -95,6 +95,6 @@ export const nodeSource: ReleaseSource = {
     const seen = new Set(security.map(({ version }) => version));
     for (const entry of latest) if (!seen.has(entry.version)) releases.push(release(entry, false));
     const lines = new Set([...ends.keys(), ...releases.map(({ line }) => line)]);
-    return { releases, lines: [...lines].map((line) => ({ line, end: ends.get(line) ?? null })) };
+    return { releases, lines: [...lines].map((line) => ({ line, end: ends.get(line) ?? null })), advisories: [] };
   },
 };
