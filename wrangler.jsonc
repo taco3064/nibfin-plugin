@@ -21,6 +21,7 @@
   // NotionWorkspace indexes the mapped pages of one Notion workspace; SpecSyncJob files one change
   // event into one repository. AlertJob files one repository's new alerts. SentryInstallation leads
   // one installation of the Sentry public integration to the App installation that connected it.
+  // LanguageReleases holds the shared public language release data, one object for all installations.
   "durable_objects": {
     "bindings": [
       { "name": "FILING_JOB", "class_name": "FilingJob" },
@@ -28,7 +29,8 @@
       { "name": "NOTION_WORKSPACES", "class_name": "NotionWorkspace" },
       { "name": "SPEC_SYNC_JOB", "class_name": "SpecSyncJob" },
       { "name": "ALERT_JOB", "class_name": "AlertJob" },
-      { "name": "SENTRY_INSTALLATIONS", "class_name": "SentryInstallation" }
+      { "name": "SENTRY_INSTALLATIONS", "class_name": "SentryInstallation" },
+      { "name": "LANGUAGE_RELEASES", "class_name": "LanguageReleases" }
     ]
   },
   "migrations": [
@@ -36,7 +38,8 @@
     { "tag": "v2", "new_sqlite_classes": ["PlusInstallation"] },
     { "tag": "v3", "new_sqlite_classes": ["NotionWorkspace", "SpecSyncJob"] },
     { "tag": "v4", "new_sqlite_classes": ["AlertJob"] },
-    { "tag": "v5", "new_sqlite_classes": ["SentryInstallation"] }
+    { "tag": "v5", "new_sqlite_classes": ["SentryInstallation"] },
+    { "tag": "v6", "new_sqlite_classes": ["LanguageReleases"] }
   ],
   "vars": {
     // The Nibfin App bots, production and staging, whose Worker Proposal events are filed.

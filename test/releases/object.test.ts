@@ -1,0 +1,283 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+
+import { MAX_TRIES, type JobStorage } from '../../src/filing/job.ts';
+import { LanguageReleases } from '../../src/releases/object.ts';
+import type { LanguageData, ReleaseSource, SourceStep } from '../../src/releases/source.ts';
+import { nodeSource } from '../../src/releases/node.ts';
+
+class FakeStorage implements JobStorage {
+  data = new Map<string, unknown>();
+  alarm: number | null = null;
+  async get<T>(key: string) {
+    const value = this.data.get(key);
+    return value === undefined ? undefined : structuredClone(value) as T;
+  }
+
+  async put(entries: Record<string, unknown>) {
+    for (const [key, value] of Object.entries(entries)) this.data.set(key, structuredClone(value));
+  }
+
+  async delete(keys: string[]) {
+    return keys.filter((key) => this.data.delete(key)).length;
+  }
+
+  async list({ prefix }: { prefix: string }) {
+    return new Map([...this.data].filter(([key]) => key.startsWith(prefix)));
+  }
+
+  async getAlarm() {
+    return this.alarm;
+  }
+
+  async setAlarm(time: number) {
+    this.alarm = time;
+  }
+}
+
+const [{ url: INDEX }, { url: SCHEDULE }] = nodeSource.steps as [SourceStep, SourceStep];
+const OTHER = 'https://other.example/data.json';
+
+const stable = (version: string, security = false) => ({ version: `v${version}`, date: '2026-01-02', security });
+const indexText = (...versions: Array<[string, boolean]>) => JSON.stringify(versions.map(([v, s]) => stable(v, s)));
+const SCHEDULE_TEXT = JSON.stringify({ v24: { end: '2028-04-30' }, v22: { end: '2027-04-30' } });
+
+let storage: FakeStorage;
+let sources: Record<string, () => Response | Promise<Response>>;
+let requested: string[];
+let logs: string[];
+let now: number;
+
+const second = (): ReleaseSource => ({
+  language: 'node',
+  steps: [{ name: 'only', url: OTHER, parse: (text) => (text === 'bad' ? null : text) }],
+  combine: ([text]) => (text === 'nocombine' ? null : { releases: [], lines: [{ line: String(text), end: null }] }),
+});
+
+const make = (list?: readonly ReleaseSource[]) => new LanguageReleases({ storage }, {}, list);
+const poke = (object: LanguageReleases) => object.fetch();
+const data = () => storage.data.get('data:node') as LanguageData | undefined;
+const reasons = () => logs.map((line) => (JSON.parse(line) as { reason: string }).reason);
+
+/** Runs alarms until no alarm is left; returns how many ran. */
+async function drain(object: LanguageReleases): Promise<number> {
+  let ran = 0;
+  while (storage.alarm !== null) {
+    storage.alarm = null;
+    ran += 1;
+    await object.alarm();
+  }
+  return ran;
+}
+
+beforeEach(() => {
+  storage = new FakeStorage();
+  requested = [];
+  logs = [];
+  now = Date.parse('2026-12-22T10:00:00Z');
+  sources = {
+    [INDEX]: () => new Response(indexText(['24.1.0', true], ['24.2.0', false], ['22.5.0', false])),
+    [SCHEDULE]: () => new Response(SCHEDULE_TEXT),
+    [OTHER]: () => new Response('x'),
+  };
+  mock.method(Date, 'now', () => now);
+  mock.method(console, 'log', (line: string) => logs.push(line));
+  mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    requested.push(url);
+    assert.equal((init.headers as Record<string, string>)['User-Agent'], 'nibfin-plus');
+    return (sources[url] as () => Response)();
+  });
+});
+
+afterEach(() => mock.restoreAll());
+
+describe('the release object', () => {
+  it('reads once, one request per alarm, and the first read is a baseline', async () => {
+    const object = make();
+    assert.equal((await poke(object)).status, 202);
+    assert.deepEqual(requested, []);
+    storage.alarm = null;
+    await object.alarm();
+    assert.deepEqual(requested, [INDEX]);
+    assert.notEqual(storage.alarm, null);
+    storage.alarm = null;
+    await object.alarm();
+    assert.deepEqual(requested, [INDEX, SCHEDULE]);
+    assert.equal(storage.alarm, null);
+    assert.equal(storage.data.has('read'), false);
+    assert.deepEqual([...storage.data.keys()].filter((key) => key.startsWith('part:')), []);
+    assert.deepEqual(data()?.releases.map(({ version, notice }) => [version, notice]), [['24.1.0', 0], ['24.2.0', null], ['22.5.0', null]]);
+    assert.deepEqual(data()?.lines, [{ line: '24', end: '2028-04-30' }, { line: '22', end: '2027-04-30' }]);
+    assert.deepEqual(reasons(), ['releases-read-started', 'releases-language-read']);
+  });
+
+  it('does not read again within the hour, and reads at the first poke after it', async () => {
+    const object = make();
+    await poke(object);
+    await drain(object);
+    now += 59 * 60 * 1000;
+    await poke(object);
+    assert.equal(storage.alarm, null);
+    now += 2 * 60 * 1000;
+    await poke(object);
+    assert.notEqual(storage.alarm, null);
+    assert.equal(await drain(object), 2);
+  });
+
+  it('numbers security releases not seen before and keeps the old numbers', async () => {
+    const object = make();
+    await poke(object);
+    await drain(object);
+    now += 61 * 60 * 1000;
+    sources[INDEX] = () => new Response(indexText(['24.3.0', true], ['24.1.0', true], ['22.6.0', true], ['22.5.0', false]));
+    await poke(object);
+    await drain(object);
+    assert.deepEqual(data()?.releases.map(({ version, notice }) => [version, notice]), [['24.3.0', 1], ['24.1.0', 0], ['22.6.0', 2]]);
+    assert.equal(storage.data.get('sequence'), 2);
+    assert.match(logs.at(-1) as string, /"fresh":2/);
+    now += 61 * 60 * 1000;
+    await poke(object);
+    await drain(object);
+    assert.equal(storage.data.get('sequence'), 2);
+  });
+
+  const failures: Array<[string, () => Response | Promise<Response>]> = [
+    ['an error status', () => new Response('no', { status: 503 })],
+    ['a network error', () => { throw new Error('down'); }],
+    ['an unusable format', () => new Response('{}')],
+    ['a body over the cap', () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(5 * 1024 * 1024));
+        controller.enqueue(new Uint8Array(4 * 1024 * 1024));
+        controller.close();
+      },
+    }))],
+  ];
+  for (const [label, failure] of failures) {
+    for (const [name, url] of [['index', INDEX], ['schedule', SCHEDULE]] as const) {
+      it(`keeps the previous data when the ${name} step has ${label}, and the read counts`, async () => {
+        const object = make();
+        await poke(object);
+        await drain(object);
+        const before = data();
+        const sequence = storage.data.get('sequence');
+        now += 61 * 60 * 1000;
+        sources[url] = failure;
+        sources[INDEX] ??= failure;
+        await poke(object);
+        await drain(object);
+        assert.deepEqual(data(), before);
+        assert.equal(storage.data.get('sequence'), sequence);
+        assert.equal(storage.data.has('read'), false);
+        assert.deepEqual([...storage.data.keys()].filter((key) => key.startsWith('part:')), []);
+        assert.equal(reasons().filter((reason) => reason === 'releases-source-failed').length, 1);
+        assert.equal(storage.data.get('checked'), new Date(now).toISOString());
+        const lines = logs.filter((line) => line.includes('source-failed')).join('');
+        assert.doesNotMatch(lines, /down/);
+      });
+    }
+  }
+
+  it('records a timeout as a failed step', async () => {
+    sources[INDEX] = () => {
+      throw new DOMException('timed out', 'TimeoutError');
+    };
+    const object = make();
+    await poke(object);
+    await drain(object);
+    assert.equal(data(), undefined);
+    assert.match(logs.at(-1) as string, /"status":0/);
+  });
+
+  it('resumes a read that has no alarm on the next poke, but not while a step runs', async () => {
+    const object = make();
+    await poke(object);
+    storage.alarm = null;
+    now += 1000;
+    await poke(object);
+    assert.notEqual(storage.alarm, null);
+    storage.alarm = null;
+    let release!: () => void;
+    sources[INDEX] = () => new Promise((resolve) => {
+      release = () => resolve(new Response(indexText(['24.1.0', true])));
+    });
+    const running = object.alarm();
+    await new Promise((resolve) => setImmediate(resolve));
+    await poke(object);
+    assert.equal(storage.alarm, null);
+    release();
+    await running;
+  });
+
+  it('replaces a read stuck for an hour with a fresh one', async () => {
+    const object = make();
+    await poke(object);
+    await storage.put({ 'part:node:0': { stale: true } });
+    storage.alarm = null;
+    now += 61 * 60 * 1000;
+    await poke(object);
+    assert.equal(storage.data.has('part:node:0'), false);
+    assert.equal((storage.data.get('read') as { startedAt: string }).startedAt, new Date(now).toISOString());
+    assert.notEqual(storage.alarm, null);
+  });
+
+  it('ignores an alarm with no read', async () => {
+    await make().alarm();
+    assert.deepEqual(requested, []);
+  });
+
+  it('gives up a read cut off too often, and keeps the data', async () => {
+    const object = make();
+    await poke(object);
+    await drain(object);
+    const before = data();
+    now += 61 * 60 * 1000;
+    await poke(object);
+    await storage.put({ 'part:node:0': { x: 1 }, 'read': { ...(storage.data.get('read') as object), tries: MAX_TRIES } });
+    await object.alarm();
+    assert.equal(storage.data.has('read'), false);
+    assert.equal(storage.data.has('part:node:0'), false);
+    assert.deepEqual(data(), before);
+    assert.equal(reasons().at(-1), 'releases-read-given-up');
+  });
+
+  it('throws an unexpected error again, and gives up on the last try', async () => {
+    const object = make();
+    await poke(object);
+    const put = storage.put.bind(storage);
+    storage.put = async (entries) => {
+      if ('part:node:0' in entries) throw new Error('storage');
+      return put(entries);
+    };
+    await assert.rejects(object.alarm(), /storage/);
+    assert.equal((storage.data.get('read') as { tries: number }).tries, 1);
+    await put({ read: { ...(storage.data.get('read') as object), tries: MAX_TRIES - 1 } });
+    await object.alarm();
+    assert.equal(storage.data.has('read'), false);
+    assert.equal(reasons().at(-1), 'releases-read-given-up');
+  });
+
+  it('goes on to the next source, and keeps that source parsing separate', async () => {
+    const object = make([second(), { ...second(), steps: [{ ...(second().steps[0] as SourceStep), name: 'b' }] }]);
+    await poke(object);
+    assert.equal(await drain(object), 2);
+    assert.equal(data()?.lines[0]?.line, 'x');
+  });
+
+  it('survives a failure of the first of two sources', async () => {
+    sources[OTHER] = () => new Response('bad');
+    const object = make([second(), second()]);
+    await poke(object);
+    assert.equal(await drain(object), 2);
+    assert.equal(reasons().filter((reason) => reason === 'releases-source-failed').length, 2);
+  });
+
+  it('fails a source whose parts do not combine', async () => {
+    sources[OTHER] = () => new Response('nocombine');
+    const object = make([second()]);
+    await poke(object);
+    await drain(object);
+    assert.equal(data(), undefined);
+    assert.equal(reasons().includes('releases-source-failed'), true);
+  });
+});

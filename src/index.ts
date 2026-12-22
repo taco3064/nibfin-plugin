@@ -1,5 +1,6 @@
 export { AlertJob } from './alerts/job.ts';
 export { FilingJob } from './filing/job.ts';
+export { LanguageReleases } from './releases/object.ts';
 export { PlusInstallation } from './settings/store.ts';
 export { SpecSyncJob } from './notion/job.ts';
 export { NotionWorkspace } from './notion/workspace.ts';
@@ -64,6 +65,8 @@ export type Env = {
   SPEC_SYNC_JOB?: JobNamespace;
   /** The Durable Object binding of the job that files a repository's new alerts. */
   ALERT_JOB?: JobNamespace;
+  /** The Durable Object binding of the shared public language release data, one object. */
+  LANGUAGE_RELEASES?: JobNamespace;
   /** The client id and secret of Plus's Sentry public integration, and the slug Sentry gave it. */
   SENTRY_INTEGRATION_CLIENT_ID?: string;
   SENTRY_INTEGRATION_CLIENT_SECRET?: string;
