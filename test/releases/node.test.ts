@@ -77,7 +77,7 @@ describe('the Node.js combine', () => {
         latest: [{ version: '24.1.0', line: '24', date: '2026-01-01' }, { version: '30.0.0', line: '30', date: '2026-12-01' }],
       },
       [{ line: '24', end: '2028-04-30' }, { line: '4', end: '2018-04-30' }],
-    ]);
+    ], null);
     assert.deepEqual(data?.releases.map(({ version, security, fixVersions }) => [version, security, fixVersions]), [
       ['24.1.0', true, ['24.1.0']],
       ['4.0.1', true, ['4.0.1']],

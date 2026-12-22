@@ -4,12 +4,14 @@
  * into the language's release data. Each further language adds one file and one entry below.
  */
 import { dotnetSource } from './dotnet.ts';
+import { goSource } from './go.ts';
 import { javaSource } from './java.ts';
 import { nodeSource } from './node.ts';
 import { phpSource } from './php.ts';
+import { pythonSource } from './python.ts';
 
 /** The languages whose release data is kept. */
-export type Language = 'node' | 'dotnet' | 'php' | 'java';
+export type Language = 'node' | 'dotnet' | 'php' | 'java' | 'go' | 'python';
 
 /** One release that is kept: a security release, or the latest release of its line. */
 export type Release = {
@@ -48,6 +50,27 @@ export type Release = {
 /** A version line and the date its support ends, when the source gives one. */
 export type Line = { line: string; end: string | null };
 
+/** One affected range of an advisory: the component, the version it began in, and the version that fixes it. */
+export type AdvisoryRange = { component: string; introduced: string; fixed: string | null };
+
+/** One security advisory of a language's standard library or runtime. */
+export type Advisory = {
+  /** The id the official source gives it, such as `GO-2026-1234` or `PSF-2026-1`. */
+  id: string;
+  /** What marks a change at the source: the modified time of a Go entry, or the blob sha of a Python file. */
+  revision: string;
+  ranges: AdvisoryRange[];
+  /** The distinct versions that fix it. */
+  fixVersions: string[];
+  /** The official page of the advisory. */
+  link: string;
+  cves: string[];
+  /** `low`, `medium`, `high` or `critical`, where the official data gives it. */
+  severity: string | null;
+  /** Like the notice of a release: 0 for the baseline of the first read, then 1, 2 and so on. */
+  notice: number | null;
+};
+
 /** The release data of one language, as the last successful read left it. */
 export type LanguageData = {
   language: Language;
@@ -55,10 +78,25 @@ export type LanguageData = {
   readAt: string;
   releases: Release[];
   lines: Line[];
+  /** Data stored before advisories existed has none; it is read as empty. */
+  advisories: Advisory[];
 };
 
 /** What a source gives before the object adds the notice numbers and the read time. */
-export type SourceData = Pick<LanguageData, 'releases' | 'lines'>;
+export type SourceData = Pick<LanguageData, 'releases' | 'lines' | 'advisories'>;
+
+/** One advisory file or record to read, as planned from the fixed steps. */
+export type Entry = { id: string; revision: string; url: string };
+
+/** What a source that reads one request per advisory adds to its fixed steps. */
+export type EntryReader = {
+  /** Lists the entries to read from the fixed steps' parts: the new or changed ones. */
+  plan(parts: unknown[], previous: LanguageData | null): Entry[];
+  /** Parses one entry's answer into a part, or null when its format is unusable. */
+  parse(text: string, entry: Entry): unknown | null;
+  /** A second request in the same step, when the part names one; `parse` gets null for a 404 answer. */
+  follow?(part: unknown): { url: string; parse(text: string | null, part: unknown): unknown | null } | null;
+};
 
 /** One public GET of a source. `parse` returns a compact part, or null when the format is unusable. */
 export type SourceStep = {
@@ -77,8 +115,13 @@ export type ReleaseSource = {
    * of one read. A source without it has only its static steps.
    */
   followUps?(first: unknown, startedAt: number): readonly SourceStep[];
-  /** Joins the parts, in step order, into the language's data; null when they do not fit together. */
-  combine(parts: unknown[]): SourceData | null;
+  /** Reads one request per planned advisory after the fixed steps (the static steps and any follow-ups). */
+  entries?: EntryReader;
+  /**
+   * Joins the parts, in step order (the fixed steps' parts, then the entries' parts), into the
+   * language's data; null when they do not fit together. `previous` is the last data of the language.
+   */
+  combine(parts: unknown[], previous: LanguageData | null): SourceData | null;
 };
 
-export const SOURCES: readonly ReleaseSource[] = [nodeSource, phpSource, dotnetSource, javaSource];
+export const SOURCES: readonly ReleaseSource[] = [nodeSource, phpSource, dotnetSource, javaSource, goSource, pythonSource];

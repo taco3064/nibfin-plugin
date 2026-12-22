@@ -120,6 +120,6 @@ export const phpSource: ReleaseSource = {
       const seen = new Set(security.map(({ version }) => version));
       for (const entry of latest) if (!seen.has(entry.version)) releases.push(release(entry, false));
     }
-    return { releases, lines };
+    return { releases, lines, advisories: [] };
   },
 };

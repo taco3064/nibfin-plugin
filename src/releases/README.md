@@ -1,6 +1,6 @@
 # Language release data
 
-Plus keeps the official release data of the languages in one Durable Object, `LanguageReleases`, named `shared`. It is public data, shared by all installations (Proposal R13.10), holds nothing of any installation and is not deleted when an installation is removed. Node.js, .NET, PHP and Java are read so far.
+Plus keeps the official release data of the languages in one Durable Object, `LanguageReleases`, named `shared`. It is public data, shared by all installations (Proposal R13.10), holds nothing of any installation and is not deleted when an installation is removed. Node.js, .NET, PHP, Java, Go and Python are read so far.
 
 ## When it is read
 
@@ -14,7 +14,7 @@ A `GET` to the object answers `{ languages: LanguageData[] }`, the stored data o
 
 A read goes through the sources in order, and through each source's steps one request per alarm (a public GET, 10-second timeout, 8 MB cap, no credentials). Each step is parsed into a compact part that is stored; after the last step the parts are combined into the language's data. A step that cannot be reached, answers other than 2xx, is too large or has a changed format ends that language's read (`releases-source-failed`): its parts are dropped and its previous data stays. Release sources get one try per read; the retries of R13.7 are for GitHub calls. An unexpected error such as a storage error makes the platform retry the alarm, at most 5 times; then the read is dropped (`releases-read-given-up`). A read left without an alarm resumes at the next poke; one older than an hour is replaced.
 
-Keys: `checked` (when the last read started), `read` (the read in progress and its cursor), `part:<language>:<step>`, `data:<language>` and `sequence` (the highest notice number given).
+Keys: `checked` (when the last read started), `read` (the read in progress and its cursor), `part:<language>:<step>` (and `part:<language>:plan`, the advisory entries to read), `data:<language>` and `sequence` (the highest notice number given).
 
 ## Node.js
 
@@ -46,10 +46,22 @@ OpenJDK publishes its security advisories only as web pages, so the source parse
 
 Each advisory and each line with at least one bulleted CVE is one record. Its `version` is `<advisory date>:<line>` (the advisory names no fixed release, and several advisories share the same newest affected update). `fixedAfter` holds the newest affected update of the line as the page writes it; the fix is any later update of that line, and `fixVersions` is empty. `cves` are the line's CVE ids, `severity` is `CVSS <highest score>` as the page writes it (no rating is derived), and `announcement` is the advisory link. The page gives no end-of-support dates, so every line has `end: null`. One page that cannot be parsed fails the whole Java read (`releases-source-failed` with that step's name) and the previous Java data stays.
 
+## Go
+
+`https://vuln.go.dev/index/modules.json` (the official Go vulnerability database, OSV format) lists each vulnerability of the modules `stdlib` (standard library) and `toolchain` (the go command) with the time it was last modified. Each advisory that is new, or whose modified time changed since the last read, is then fetched from `https://vuln.go.dev/ID/<id>.json`, one request per alarm. Only the `stdlib` and `toolchain` ranges are kept, each `introduced` paired with the `fixed` that follows; withdrawn advisories and those of other modules are left out. The source gives no severity.
+
+## Python
+
+The list of CPython advisories comes from psf/advisory-database (OSV format): one unauthenticated read of the repository tree (`api.github.com`, counted against GitHub's 60 requests an hour for the Worker's address; an exhausted limit is a failed read, retried an hour later). The blob sha of each advisory file marks a change; only new or changed files are read from `raw.githubusercontent.com`. Those OSV files hold commit ranges only, with no versions and no severity. So, in the same step, the advisory's first CVE id is looked up in the PSF's own CVE record (`https://cveawg.mitre.org/api/cve/<id>`, the record the OSV files are generated from) for the CPython version ranges, fix versions and severity. An answer of 404, or an advisory without a CVE id, keeps the advisory with no ranges and no severity; any other failure fails the read.
+
+## Advisories
+
+Go and Python data also hold `advisories`: id, `revision` (what marks a change at the source), affected ranges per component, fix versions, link (built from the id on a fixed host), CVE ids, severity and `notice`. An advisory the source no longer lists is dropped. These sources add a plan after their fixed step: the entries to read are stored as `part:<language>:plan` with the last fixed part, and a cursor step at or above the number of fixed steps is entry number `step - steps` of the plan. A failed read removes the plan with the parts and keeps the previous data.
+
 ## Notice numbers
 
-Each security release carries a `notice` number. On a language's first read every security release is a baseline (0). Later, each security release not seen before gets the next number of `sequence`, and the ones seen before keep theirs. The data and `sequence` are written in one commit, so a redo never numbers a release twice. A consumer keeps the highest number it has handled and acts on higher ones.
+Each security release carries a `notice` number. On a language's first read every security release is a baseline (0). Later, each security release not seen before gets the next number of `sequence`, and the ones seen before keep theirs. Advisories follow the same rule, and an advisory that gains a fix version its previous record lacked also gets the next number. The data and `sequence` are written in one commit, so a redo never numbers a release twice. A consumer keeps the highest number it has handled and acts on higher ones.
 
 ## Adding a language
 
-Add a file that exports a `ReleaseSource` (`source.ts`): its steps (URL and `parse`) and `combine`; widen `Language`; and add it to `SOURCES`. When the URLs after the first depend on what the first answer lists (which lines exist and are supported), the source also gives `followUps(first, startedAt)`: the steps that follow its static steps, derived from the stored first part and the read's start time, so every alarm of one read sees the same list. A source without it has only its static steps.
+Add a file that exports a `ReleaseSource` (`source.ts`): its steps (URL and `parse`), `combine` and, for a source that reads one request per advisory, `entries`; widen `Language`; and add it to `SOURCES`. When the URLs after the first depend on what the first answer lists (which lines exist and are supported), the source also gives `followUps(first, startedAt)`: the steps that follow its static steps, derived from the stored first part and the read's start time, so every alarm of one read sees the same list. A source without it has only its static steps.

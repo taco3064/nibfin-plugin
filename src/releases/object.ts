@@ -6,11 +6,11 @@
  * keeps that language's previous data, and still counts as a read.
  *
  * Keys: `checked` (when the last read started), `read` (the read in progress and its cursor),
- * `part:<language>:<step>` (parsed parts of the language being read), `data:<language>` (the current
+ * `part:<language>:<step>` (parsed parts of the language being read, and `part:<language>:plan`, the entries to read), `data:<language>` (the current
  * data) and `sequence` (the highest notice number given).
  */
 import { commit, MAX_TRIES, type JobStorage } from '../filing/job.ts';
-import { SOURCES, type Language, type LanguageData, type ReleaseSource, type SourceStep } from './source.ts';
+import { SOURCES, type Entry, type EntryReader, type Language, type LanguageData, type ReleaseSource, type SourceStep } from './source.ts';
 
 /** How long a read, successful or not, holds off the next one. */
 const HOUR_MS = 60 * 60 * 1000;
@@ -23,6 +23,8 @@ const READ = 'read';
 const SEQUENCE = 'sequence';
 const dataKey = (language: Language): string => `data:${language}`;
 const partKey = (language: Language, step: number): string => `part:${language}:${step}`;
+/** The entries still to read, stored with the parts so that every cleanup of parts removes it. */
+const planKey = (language: Language): string => `part:${language}:plan`;
 
 /** The read in progress: where it started and the source and step to run next. */
 type ReadRecord = { startedAt: string; source: number; step: number; tries: number };
@@ -133,28 +135,78 @@ export class LanguageReleases {
   private async step(read: ReadRecord): Promise<void> {
     const source = this.sources[read.source] as ReleaseSource;
     const { language } = source;
-    const stored = read.step === 0 ? undefined : await this.storage.get(partKey(language, 0));
+    const stored = read.step === 0 || !source.followUps ? undefined : await this.storage.get(partKey(language, 0));
     const listed = read.step === 0 ? source.steps : stepsOf(source, stored, read);
+    if (read.step >= listed.length) return this.entryStep(read, source, listed.length);
     const step = listed[read.step] as SourceStep;
     const fetched = await request(step.url);
     const part = 'text' in fetched ? step.parse(fetched.text) : null;
-    if (part === null) {
-      this.log('releases-source-failed', { language, step: step.name, status: 'status' in fetched ? fetched.status : 200 });
-      return this.next(read, {}, language);
-    }
+    if (part === null) return this.fail(read, language, step.name, fetched);
     const steps = read.step === 0 ? stepsOf(source, part, read) : listed;
+    const key = partKey(language, read.step);
     if (read.step < steps.length - 1) {
-      await commit(this.storage, { [partKey(language, read.step)]: part, [READ]: { ...read, step: read.step + 1, tries: 0 } });
+      await commit(this.storage, { [key]: part, [READ]: { ...read, step: read.step + 1, tries: 0 } });
       return this.storage.setAlarm(Date.now());
     }
-    const parts: unknown[] = [];
-    for (let at = 0; at < read.step; at += 1) parts.push(await this.storage.get(partKey(language, at)));
-    const combined = source.combine([...parts, part]);
-    if (!combined) {
-      this.log('releases-source-failed', { language, step: step.name, status: 200 });
-      return this.next(read, {}, language);
+    if (source.entries) {
+      const parts: unknown[] = [];
+      for (let at = 0; at < read.step; at += 1) parts.push(await this.storage.get(partKey(language, at)));
+      const plan = source.entries.plan([...parts, part], await this.previous(language));
+      if (plan.length) {
+        await commit(this.storage, { [key]: part, [planKey(language)]: plan, [READ]: { ...read, step: steps.length, tries: 0 } });
+        return this.storage.setAlarm(Date.now());
+      }
     }
-    const previous = await this.storage.get<LanguageData>(dataKey(language));
+    return this.finish(read, source, new Map([[key, part]]), steps.length, step.name);
+  }
+
+  /** One planned entry: its request, and the second request its part names, in one alarm. `fixed` is the number of fixed steps. */
+  private async entryStep(read: ReadRecord, source: ReleaseSource, fixed: number): Promise<void> {
+    const { language } = source;
+    const reader = source.entries;
+    const plan = await this.storage.get<Entry[]>(planKey(language));
+    const entry = plan?.[read.step - fixed];
+    if (!reader || !plan || !entry) return this.fail(read, language, 'entry', { status: 0 });
+    const fetched = await request(entry.url);
+    let part = 'text' in fetched ? reader.parse(fetched.text, entry) : null;
+    if (part === null) return this.fail(read, language, 'entry', fetched);
+    const follow = reader.follow?.(part);
+    if (follow) {
+      const second = await request(follow.url);
+      part = 'text' in second ? follow.parse(second.text, part) : second.status === 404 ? follow.parse(null, part) : null;
+      if (part === null) return this.fail(read, language, 'cve', second);
+    }
+    const key = partKey(language, read.step);
+    if (read.step + 1 < fixed + plan.length) {
+      await commit(this.storage, { [key]: part, [READ]: { ...read, step: read.step + 1, tries: 0 } });
+      return this.storage.setAlarm(Date.now());
+    }
+    return this.finish(read, source, new Map([[key, part]]), fixed, 'entry');
+  }
+
+  private async previous(language: Language): Promise<LanguageData | null> {
+    const stored = await this.storage.get<LanguageData>(dataKey(language));
+    return stored ? { ...stored, advisories: stored.advisories ?? [] } : null;
+  }
+
+  /** A step that gave nothing usable: the language keeps its previous data and the read moves on. */
+  private async fail(read: ReadRecord, language: Language, step: string, fetched: Fetched): Promise<void> {
+    this.log('releases-source-failed', { language, step, status: 'status' in fetched ? fetched.status : 200 });
+    return this.next(read, {}, language);
+  }
+
+  /** Combines the parts (those stored, and `last` not yet stored), numbers what is new, and writes the data. */
+  private async finish(read: ReadRecord, source: ReleaseSource, last: Map<string, unknown>, fixed: number, stepName: string): Promise<void> {
+    const { language } = source;
+    const stored = new Map(await this.storage.list({ prefix: `part:${language}:` }));
+    for (const [key, value] of last) stored.set(key, value);
+    const parts: unknown[] = [];
+    for (let at = 0; at < fixed; at += 1) parts.push(stored.get(partKey(language, at)));
+    const plan = stored.get(planKey(language)) as Entry[] | undefined;
+    for (let at = 0; at < (plan?.length ?? 0); at += 1) parts.push(stored.get(partKey(language, fixed + at)));
+    const previous = await this.previous(language);
+    const combined = source.combine(parts, previous);
+    if (!combined) return this.fail(read, language, stepName, { text: '' });
     let sequence = await this.storage.get<number>(SEQUENCE) ?? 0;
     const known = new Map((previous?.releases ?? []).map(({ version, notice }) => [version, notice]));
     let fresh = 0;
@@ -168,9 +220,22 @@ export class LanguageReleases {
       }
       return { ...release, notice };
     });
-    const data: LanguageData = { language, readAt: new Date().toISOString(), releases, lines: combined.lines };
+    const seen = new Map((previous?.advisories ?? []).map((advisory) => [advisory.id, advisory]));
+    let freshAdvisories = 0;
+    const advisories = combined.advisories.map((advisory) => {
+      const old = seen.get(advisory.id);
+      let notice = old?.notice ?? null;
+      // A new id, or a fix version the previous record lacked, is a new fixing release.
+      if (!previous) notice = 0;
+      else if (!old || advisory.fixVersions.some((version) => !old.fixVersions.includes(version))) {
+        notice = ++sequence;
+        freshAdvisories += 1;
+      } else notice ??= 0;
+      return { ...advisory, notice };
+    });
+    const data: LanguageData = { language, readAt: new Date().toISOString(), releases, lines: combined.lines, advisories };
     await this.next(read, { [dataKey(language)]: data, [SEQUENCE]: sequence }, language);
-    this.log('releases-language-read', { language, releases: releases.length, fresh });
+    this.log('releases-language-read', { language, releases: releases.length, fresh, advisories: advisories.length, freshAdvisories });
   }
 
   /** Moves to the next source in one commit with `values`, drops the language's parts, and sets the alarm when one remains. */
