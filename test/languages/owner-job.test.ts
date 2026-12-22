@@ -90,7 +90,7 @@ test('an ended line with a later security release is raised once per line, and a
   await check();
   assert.equal(owner().length, 1);
   assert.equal(owner()[0]?.comments.length, 1);
-  assert.match(owner()[0]?.comments[0]?.body ?? '', /^New findings need the Owner:[\s\S]+line `16`/);
+  assert.match(owner()[0]?.comments[0]?.body ?? '', /^<!-- nibfin-plus:language-owner [0-9a-f-]+ -->\nNew findings need the Owner:[\s\S]+line `16`/);
   assert.ok(!owner()[0]?.comments[0]?.body?.includes('line `18`'));
 });
 
