@@ -297,6 +297,7 @@ describe('the release object', () => {
       combine: ([first, ...rest]) => ({
         releases: (rest as string[]).map((version) => ({ version, line: 'x', date: '2026-01-02', security: true, fixVersions: [version], announcement: null, cves: [], severity: null, notice: null })),
         lines: (first as string[]).map((line) => ({ line, end: null })),
+        advisories: [],
       }),
     });
     const stored = (language: string) => storage.data.get(`data:${language}`) as LanguageData | undefined;

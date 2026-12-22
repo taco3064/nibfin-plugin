@@ -144,7 +144,7 @@ describe('the .NET combine step', () => {
   const ten = steps[1]?.parse(fixture('dotnet-10.0-releases.json'));
 
   it('records the lines that were read from their lists, and the others from the index', () => {
-    const data = dotnetSource.combine([first, ten]);
+    const data = dotnetSource.combine([first, ten], null);
     assert.deepEqual(data?.lines, [
       { line: '11.0', end: '2028-11-14' },
       { line: '10.0', end: '2028-11-14' },
@@ -182,7 +182,7 @@ describe('the .NET combine step', () => {
   it('records the newest release of a read line that is not a security release, and the index release of an unread one that is not', () => {
     const plain = index.parse(indexOf(entry('10.0'), entry('9.0', { 'latest-release': '9.0.5' }), entry('12.0', { 'latest-release': '12.0.0-rc.1' })));
     const part = follow(plain)[0]?.parse(listOf(item('10.0.1', { security: true }), item('10.0.2'))) as unknown;
-    const data = dotnetSource.combine([plain, part]);
+    const data = dotnetSource.combine([plain, part], null);
     assert.deepEqual(data?.releases.map(({ version, security, fixVersions }) => [version, security, fixVersions]), [
       ['10.0.1', true, ['10.0.1']],
       ['10.0.2', false, []],
@@ -191,11 +191,11 @@ describe('the .NET combine step', () => {
   });
 
   it('works with no read lines', () => {
-    assert.equal(dotnetSource.combine([first])?.releases.length, 5);
+    assert.equal(dotnetSource.combine([first], null)?.releases.length, 5);
   });
 
   it('does not fit a line that the index does not list, or a line read twice', () => {
-    assert.equal(dotnetSource.combine([first, { ...(ten as object), line: '12.0' }]), null);
-    assert.equal(dotnetSource.combine([first, ten, ten]), null);
+    assert.equal(dotnetSource.combine([first, { ...(ten as object), line: '12.0' }], null), null);
+    assert.equal(dotnetSource.combine([first, ten, ten], null), null);
   });
 });

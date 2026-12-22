@@ -110,7 +110,7 @@ describe('the PHP combine step', () => {
   const eight = (follow(first)[0] as SourceStep).parse(fixture('php-8-releases.json'));
 
   it('records security releases and the newest release of each line, and every branch with its end', () => {
-    const data = phpSource.combine([first, eight]);
+    const data = phpSource.combine([first, eight], null);
     assert.deepEqual(data?.lines, first);
     assert.deepEqual(data?.releases.map(({ version, line, security, fixVersions }) => [version, line, security, fixVersions]), [
       ['8.6.1', '8.6', true, ['8.6.1']],
@@ -133,14 +133,14 @@ describe('the PHP combine step', () => {
 
   it('gives no announcement link when the source marks none', () => {
     const part = { major: '8', security: [], latest: [{ version: '8.1.1', date: '2026-01-01', announcement: false }] };
-    assert.equal(phpSource.combine([first, part])?.releases[0]?.announcement, null);
+    assert.equal(phpSource.combine([first, part], null)?.releases[0]?.announcement, null);
   });
 
   it('records only the lines when no major was read', () => {
-    assert.deepEqual(phpSource.combine([first])?.releases, []);
+    assert.deepEqual(phpSource.combine([first], null)?.releases, []);
   });
 
   it('does not fit a major that the branches do not list', () => {
-    assert.equal(phpSource.combine([first, { ...(eight as object), major: '9' }]), null);
+    assert.equal(phpSource.combine([first, { ...(eight as object), major: '9' }], null), null);
   });
 });
