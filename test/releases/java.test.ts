@@ -98,7 +98,7 @@ describe('the Java source combine', () => {
   const parts = [DATES, ...pages.map((page) => first.parse(page))];
 
   it('makes one record per advisory and line with the date-and-line identity', () => {
-    const data = javaSource.combine(parts);
+    const data = javaSource.combine(parts, null);
     assert.equal(data?.releases.length, 6);
     assert.deepEqual(data?.releases[0], {
       version: '2026-11-17:8',
@@ -123,6 +123,6 @@ describe('the Java source combine', () => {
   });
 
   it('does not fit when the page count differs from the date count', () => {
-    assert.equal(javaSource.combine(parts.slice(0, -1)), null);
+    assert.equal(javaSource.combine(parts.slice(0, -1), null), null);
   });
 });

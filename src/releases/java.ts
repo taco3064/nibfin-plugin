@@ -110,6 +110,6 @@ export const javaSource: ReleaseSource = {
       }
     });
     const lines: Line[] = [...seen].map((line) => ({ line, end: null }));
-    return { releases, lines };
+    return { releases, lines, advisories: [] };
   },
 };
