@@ -6,6 +6,7 @@ export { PlusInstallation } from './settings/store.ts';
 export { SpecSyncJob } from './notion/job.ts';
 export { NotionWorkspace } from './notion/workspace.ts';
 export { SentryInstallation } from './sentry/installation.ts';
+export { UpdatesJob } from './updates/job.ts';
 import { removeAlerts, saveAlerts } from './routes/alerts-settings.ts';
 import { removeUpdates, saveUpdates } from './routes/updates-settings.ts';
 import { github } from './routes/github.ts';
@@ -70,6 +71,8 @@ export type Env = {
   LANGUAGE_RELEASES?: JobNamespace;
   /** The Durable Object binding of the job that checks repositories for Language security updates, one object per installation. */
   LANGUAGE_JOB?: JobNamespace;
+  /** The Durable Object binding of the job that files a repository's Dependency updates request, one object per repository. */
+  UPDATES_JOB?: JobNamespace;
   /** The client id and secret of Plus's Sentry public integration, and the slug Sentry gave it. */
   SENTRY_INTEGRATION_CLIENT_ID?: string;
   SENTRY_INTEGRATION_CLIENT_SECRET?: string;

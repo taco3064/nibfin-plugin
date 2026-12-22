@@ -23,7 +23,8 @@ import {
   type DefaultFunction,
   type Owner,
 } from './defaults.ts';
-import { PAUSABLE_FUNCTIONS, type PausableFunction } from './updates.ts';
+import { UpdatesRecords, type UpdatesFiled } from './updates-records.ts';
+import { PAUSABLE_FUNCTIONS, type GateMissing, type PausableFunction } from './updates.ts';
 
 export { ALERT_FUNCTIONS, LANGUAGE_FUNCTION, type AlertFunction };
 
@@ -159,7 +160,7 @@ export const mappingKey = (name: FunctionName, sourceRepositoryId: number) => `m
 export const linkKey = (link: Link) =>
   `link:${link.targetRepositoryId}:${link.function}:${link.sourceInstallationId}:${link.sourceRepositoryId}`;
 
-const repositoryKey = (id: number) => `repo:${id}`;
+export const repositoryKey = (id: number) => `repo:${id}`;
 
 const notionAuthKey = ({ workspaceId, botId, userId }: NotionAuthKey) => `notion-auth:${workspaceId}:${botId}:${userId}`;
 
@@ -196,6 +197,9 @@ type Command =
   | { command: 'finish-removal'; scope: Scope; done: number[]; workspaces: string[]; sentry: string[] }
   | { command: 'language-raised'; repositoryId: number }
   | { command: 'record-language'; repositoryId: number; releases: RaisedRelease[]; request: number | null }
+  | { command: 'updates-filed'; repositoryId: number }
+  | { command: 'record-updates'; repositoryId: number; request: number }
+  | { command: 'updates-gate'; repositoryId: number; setAt: string; missing: GateMissing[] | null }
   | { command: 'put-sentry-auth'; sentryInstallation: string; auth: SentryAuth }
   | { command: 'list-sentry-auths' }
   | { command: 'sentry-token'; sentryInstallation: string; userId: number | null; rejected: string | null }
@@ -241,12 +245,14 @@ export class PlusInstallation {
   private readonly storage: ObjectStorage;
   private readonly sentry: SentryAuths;
   private readonly languages: LanguageRecords;
+  private readonly updates: UpdatesRecords;
 
   /** `env` holds the Sentry integration's secrets, which only renewing a Sentry token needs. */
   constructor(state: { storage: ObjectStorage }, env: AppEnv = {}) {
     this.storage = state.storage;
     this.sentry = new SentryAuths(state.storage, env);
     this.languages = new LanguageRecords(state.storage);
+    this.updates = new UpdatesRecords(state.storage);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -284,6 +290,12 @@ export class PlusInstallation {
         return this.languages.raised(command.repositoryId);
       case 'record-language':
         return this.recordLanguage(command);
+      case 'updates-filed':
+        return this.updates.filed(command.repositoryId);
+      case 'record-updates':
+        return this.updates.record(command.repositoryId, command.request);
+      case 'updates-gate':
+        return this.updates.gate(command.repositoryId, command.setAt, command.missing);
       case 'put-sentry-auth':
         return this.sentry.put(command.sentryInstallation, command.auth);
       case 'list-sentry-auths':
@@ -719,6 +731,7 @@ export class PlusInstallation {
     // The alert records go with their repository, also one whose Notion section is kept.
     keys.push(...await this.alertKeys(scope));
     keys.push(...await this.languages.keys((id) => covers(scope, id)));
+    keys.push(...await this.updates.keys((id) => covers(scope, id)));
     const paused = [...(await this.storage.list({ prefix: 'paused:' })).keys()];
     keys.push(...paused.filter((key) => covers(scope, Number(key.split(':')[2]))));
     keys.push(...scope === 'all' ? [INSTALLER, ...(await this.storage.list({ prefix: 'owner:' })).keys()] : scope.map(ownerKey));
@@ -957,3 +970,20 @@ export const recordLanguage = (
   releases: RaisedRelease[],
   request: number | null,
 ) => send<'off' | 'recorded'>(installationId, store, { command: 'record-language', repositoryId, releases, request });
+
+/** When and as which Issue Plus last filed the Dependency updates request of a repository; null if never. */
+export const updatesFiled = (installationId: number, store: Store, repositoryId: number) =>
+  send<UpdatesFiled | null>(installationId, store, { command: 'updates-filed', repositoryId });
+
+/** Records the request just filed; 'off' when the function is no longer on, and nothing is written. */
+export const recordUpdates = (installationId: number, store: Store, repositoryId: number, request: number) =>
+  send<'off' | 'recorded'>(installationId, store, { command: 'record-updates', repositoryId, request });
+
+/** Writes or, with null, clears the lost gate of the choice saved at `setAt`; 'changed' when that choice is gone. */
+export const updatesGate = (
+  installationId: number,
+  store: Store,
+  repositoryId: number,
+  setAt: string,
+  missing: GateMissing[] | null,
+) => send<'written' | 'changed'>(installationId, store, { command: 'updates-gate', repositoryId, setAt, missing });

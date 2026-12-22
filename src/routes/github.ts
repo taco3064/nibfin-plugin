@@ -20,6 +20,7 @@ import { repositorySettings, type RepositorySettings } from '../settings/index.t
 import { log as settingsLog } from '../settings/log.ts';
 import { sideActive } from '../settings/mapping.ts';
 import { removeData } from '../settings/removal.ts';
+import { wakeUpdates } from '../updates/trigger.ts';
 import { alertEvent } from './alert-events.ts';
 import { installed, recordInstalled } from './installation-events.ts';
 import type { Mapping, Scope } from '../settings/store.ts';
@@ -52,6 +53,8 @@ type Payload = {
     id?: unknown;
     run_attempt?: unknown;
     path?: unknown;
+    conclusion?: unknown;
+    head_branch?: unknown;
     run_started_at?: unknown;
     created_at?: unknown;
     display_title?: unknown;
@@ -213,6 +216,10 @@ type Completed = Origin & {
   path: unknown;
   /** The repository the run's commit comes from, which differs for a fork's run. */
   head: unknown;
+  conclusion: unknown;
+  /** The branch the run is of, and the repository's default branch. */
+  branch: unknown;
+  defaultBranch: unknown;
 };
 
 /**
@@ -238,7 +245,22 @@ function completedRun(payload: Payload | null, delivery: string | null): Complet
     run: { id, attempt, since, url, title },
     path: run.path,
     head: run.head_repository?.id,
+    conclusion: run.conclusion,
+    branch: run.head_branch,
+    defaultBranch: payload.repository?.default_branch,
   };
+}
+
+/**
+ * Wakes the Dependency updates job when the run is a success on the default branch of the repository
+ * itself (a fork's branch of the same name never counts) of a workflow file.
+ */
+function wakeAfterRun(env: Env, completed: Completed): Promise<void> {
+  const { installationId, repositoryId, repository, path, head, conclusion, branch, defaultBranch } = completed;
+  const unusable = typeof path !== 'string' || !path.startsWith('.github/workflows/') || path.length > 255;
+  if (unusable || conclusion !== 'success' || head !== repositoryId) return Promise.resolve();
+  if (typeof branch !== 'string' || branch === '' || branch !== defaultBranch) return Promise.resolve();
+  return wakeUpdates(env, { installationId, repositoryId, fullName: repository, trigger: `run:${path}` });
 }
 
 /**
@@ -293,6 +315,8 @@ async function fileRun(env: Env, jobs: NonNullable<Env['FILING_JOB']>, completed
 function workflowRun(payload: Payload | null, delivery: string | null, env: Env, ctx: Context): Response {
   const completed = completedRun(payload, delivery);
   if (!completed) return new Response('ignored');
+  // A deployment without the job binding has no extra background work.
+  if (env.UPDATES_JOB) ctx.waitUntil(wakeAfterRun(env, completed));
   const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, INSTALLATIONS, FILING_JOB: jobs } = env;
   if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY || !INSTALLATIONS || !jobs) {
     const { repository, run } = completed;
@@ -453,6 +477,10 @@ async function answer(body: string, name: string | null, delivery: string | null
   const filter = name === 'issues' ? deliveredIssue : name === 'status' ? verifiedCommit : null;
   const subject = filter?.(payload);
   if (!subject) return new Response('ignored');
+  if (name === 'status' && env.UPDATES_JOB) {
+    const { installationId, repositoryId, repository: fullName } = subject;
+    ctx.waitUntil(wakeUpdates(env, { installationId, repositoryId, fullName, trigger: 'verify' }));
+  }
 
   const event = { delivery, ...subject };
   const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, INSTALLATIONS } = env;
