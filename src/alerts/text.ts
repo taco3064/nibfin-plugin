@@ -6,7 +6,7 @@ import type { AlertFunction } from '../settings/store.ts';
 import type { Alert, CodeqlAlert, DependabotAlert } from './types.ts';
 
 /** `value` in a code span that no run of backticks inside it can close. */
-function code(value: string | null): string {
+export function code(value: string | null): string {
   if (value === null) return 'not given';
   const longest = Math.max(0, ...[...value.matchAll(/`+/g)].map(([run]) => run.length));
   const fence = '`'.repeat(longest + 1);

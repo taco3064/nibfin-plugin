@@ -10,6 +10,7 @@
  */
 import type { Alert } from '../alerts/types.ts';
 import type { Budget } from './budget.ts';
+import { LanguageRecords, type Raised, type RaisedRelease } from './languages.ts';
 import { SentryAuths, type SentryAuth, type SentryAuthSummary, type SentryChoice, type SentryTarget, type SentryToken } from './sentry-auth.ts';
 import type { PublicConnection } from '../sentry/connection.ts';
 import type { AppEnv } from '../sentry/integration.ts';
@@ -193,6 +194,8 @@ type Command =
   | { command: 'drop'; links: string[]; mappings: MappingDrop[] }
   | { command: 'plan-removal'; installationId: number; scope: Scope }
   | { command: 'finish-removal'; scope: Scope; done: number[]; workspaces: string[]; sentry: string[] }
+  | { command: 'language-raised'; repositoryId: number }
+  | { command: 'record-language'; repositoryId: number; releases: RaisedRelease[]; request: number | null }
   | { command: 'put-sentry-auth'; sentryInstallation: string; auth: SentryAuth }
   | { command: 'list-sentry-auths' }
   | { command: 'sentry-token'; sentryInstallation: string; userId: number | null; rejected: string | null }
@@ -237,11 +240,13 @@ const covers = (scope: Scope, id: number) => scope === 'all' || scope.includes(i
 export class PlusInstallation {
   private readonly storage: ObjectStorage;
   private readonly sentry: SentryAuths;
+  private readonly languages: LanguageRecords;
 
   /** `env` holds the Sentry integration's secrets, which only renewing a Sentry token needs. */
   constructor(state: { storage: ObjectStorage }, env: AppEnv = {}) {
     this.storage = state.storage;
     this.sentry = new SentryAuths(state.storage, env);
+    this.languages = new LanguageRecords(state.storage);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -275,6 +280,10 @@ export class PlusInstallation {
         return this.planRemoval(command.installationId, command.scope);
       case 'finish-removal':
         return this.finishRemoval(command.scope, command.done, command.workspaces, command.sentry);
+      case 'language-raised':
+        return this.languages.raised(command.repositoryId);
+      case 'record-language':
+        return this.recordLanguage(command);
       case 'put-sentry-auth':
         return this.sentry.put(command.sentryInstallation, command.auth);
       case 'list-sentry-auths':
@@ -380,6 +389,7 @@ export class PlusInstallation {
    */
   private async turnOff({ repositoryId, fullName, section, value }: Extract<Command, { command: 'turn-off' }>) {
     if (isAlertFunction(section)) await this.removeAlerts({ function: section, repositoryId });
+    if (section === LANGUAGE_FUNCTION) await this.remove(await this.languages.keys((id) => id === repositoryId));
     return this.putSection({ command: 'put-section', repositoryId, fullName, section, value });
   }
 
@@ -427,12 +437,19 @@ export class PlusInstallation {
   }
 
   /** The entry of the repository, and whether and for whom an alert function is on there. */
-  private async alertState({ function: name, repositoryId, account }: AlertScope) {
+  private async alertState({ function: name, repositoryId, account }: Omit<AlertScope, 'function'> & { function: AlertFunction | typeof LANGUAGE_FUNCTION }) {
     const entry = await this.getOne<RepositoryEntry>(repositoryKey(repositoryId));
     const { owners, pauses } = await this.ownership([repositoryId]);
     const choice = entry?.sections[name] as AlertSection | undefined;
     const { owner } = resolveState({ choice, recorded: owners[repositoryId], account });
     return { entry, owner, paused: pauses[repositoryId]?.[name] !== undefined };
+  }
+
+  /** Records raised releases, unless the function is no longer on: nothing written after a turn-off outlives it. */
+  private async recordLanguage({ repositoryId, releases, request }: Extract<Command, { command: 'record-language' }>) {
+    if (!(await this.alertState({ function: LANGUAGE_FUNCTION, repositoryId })).owner) return 'off';
+    await this.languages.record(repositoryId, releases, request);
+    return 'recorded';
   }
 
   /** Stores an alert to file, unless it was already filed at its version or was dismissed. */
@@ -701,6 +718,7 @@ export class PlusInstallation {
     }
     // The alert records go with their repository, also one whose Notion section is kept.
     keys.push(...await this.alertKeys(scope));
+    keys.push(...await this.languages.keys((id) => covers(scope, id)));
     const paused = [...(await this.storage.list({ prefix: 'paused:' })).keys()];
     keys.push(...paused.filter((key) => covers(scope, Number(key.split(':')[2]))));
     keys.push(...scope === 'all' ? [INSTALLER, ...(await this.storage.list({ prefix: 'owner:' })).keys()] : scope.map(ownerKey));
@@ -926,3 +944,16 @@ export const settleAlerts = (
   filed: boolean,
   request: number | null = null,
 ) => send<null>(installationId, store, { command: 'settle-alerts', ...scope, alerts, filed, request });
+
+/** The releases already raised for a repository, and the number of the request last written there. */
+export const languageRaised = (installationId: number, store: Store, repositoryId: number) =>
+  send<Raised>(installationId, store, { command: 'language-raised', repositoryId });
+
+/** Records raised releases; 'off' when the function is no longer on, and nothing is written. */
+export const recordLanguage = (
+  installationId: number,
+  store: Store,
+  repositoryId: number,
+  releases: RaisedRelease[],
+  request: number | null,
+) => send<'off' | 'recorded'>(installationId, store, { command: 'record-language', repositoryId, releases, request });

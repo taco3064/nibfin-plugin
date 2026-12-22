@@ -8,6 +8,8 @@
  * redelivery plans again from what remains. Every delete can be repeated.
  */
 import { Budget, MAX_REMOVAL_INSTALLATIONS } from './budget.ts';
+import type { JobNamespace } from '../index.ts';
+import { dropLanguageChecks } from '../languages/wake.ts';
 import { dropPages } from '../notion/workspace.ts';
 import { dropSentryIndex } from '../sentry/installation.ts';
 import { drop, finishRemoval, planRemoval, type ObjectNamespace, type Scope } from './store.ts';
@@ -21,6 +23,7 @@ export async function removeData(
   installationId: number,
   scope: Scope,
   sentry?: ObjectNamespace,
+  language?: JobNamespace,
 ): Promise<Removal> {
   const store = { objects, budget: new Budget(0, MAX_REMOVAL_INSTALLATIONS + 2) };
   let kept = 0;
@@ -59,6 +62,11 @@ export async function removeData(
       } catch {
         failed = true;
       }
+    }
+    try {
+      await dropLanguageChecks(language, installationId, scope);
+    } catch {
+      failed = true;
     }
     const remaining = await finishRemoval(installationId, store, scope, done, dropped, unindexed);
     if (failed) return { outcome: 'failed', kept };
