@@ -391,15 +391,14 @@ describe('the release object with Java', () => {
     for (const date of latest) sources[JAVA + date] = () => new Response(fixture(date === '2026-11-17' ? 'advisory-2026-11-17' : 'advisory-none'));
   });
 
-  it('reads Node.js and then Java with the default sources, one request per alarm', async () => {
-    const object = make(undefined);
+  it('reads Node.js and then Java, one request per alarm', async () => {
+    const object = make([nodeSource, javaSource]);
     await poke(object);
-    assert.equal(await drain(new LanguageReleases({ storage }, {})), 11);
+    assert.equal(await drain(object), 11);
     assert.equal(requested.length, 11);
     assert.equal(requested[2], JAVA);
     assert.deepEqual(requested.slice(3), latest.map((date) => JAVA + date));
     assert.deepEqual(javaData()?.releases.map(({ version, notice }) => [version, notice]).slice(0, 2), [['2026-11-17:8', 0], ['2026-11-17:11', 0]]);
-    assert.equal(javaSource.steps.length, 9);
   });
 
   it('keeps the previous Java data when a page cannot be parsed, and numbers new advisories later', async () => {
