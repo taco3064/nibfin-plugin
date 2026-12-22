@@ -8,7 +8,7 @@ Every GitHub webhook whose signature verifies pokes the object once its answer i
 
 ## Reading the data
 
-A `GET` to the object answers `{ languages: LanguageData[] }`, the stored data of every language that has any (none before the first read finished). The per-repository language check of an installation reads it this way, without credentials (`src/languages/`). Any other call is the poke.
+A `GET` to the object answers `{ languages: LanguageData[] }`, the stored data of every language that has any (none before the first read finished). The per-repository language check of an installation reads it this way, without credentials (`src/languages/`). A `GET` of `/sequence` answers `{ sequence }`, the highest notice number given (0 when none), which the matching object (see [`src/languages/`](../languages/README.md)) reads on every poke; it acts on numbers above the one it has handled. Any other call is the poke. The same background work that pokes this object also pokes the matching object, after it.
 
 ## The read
 

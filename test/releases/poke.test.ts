@@ -80,6 +80,39 @@ describe('the release poke on GitHub webhooks', () => {
     assert.equal(pokes.length, 1);
   });
 
+  it('pokes the matching object after the release object, and stays quiet when it fails', async () => {
+    const matching: string[] = [];
+    let answer = () => new Response('accepted', { status: 202 });
+    const LANGUAGE_MATCH: NonNullable<Env['LANGUAGE_MATCH']> = {
+      idFromName: (name) => ({ name }),
+      get: (id) => ({
+        fetch: async (request) => {
+          assert.deepEqual(id, { name: 'shared' });
+          matching.push(new URL(request.url).pathname);
+          order.push('match');
+          return answer();
+        },
+      }),
+    };
+    await deliver('ping', '{}', { env: { ...env(), LANGUAGE_MATCH } });
+    assert.deepEqual(matching, ['/poke']);
+    assert.deepEqual(order, ['poke', 'match']);
+
+    for (const failing of [() => new Response('no', { status: 500 }), () => {
+      throw new Error('secret-detail');
+    }]) {
+      answer = failing;
+      logs = [];
+      assert.equal(await (await deliver('ping', '{}', { env: { ...env(), LANGUAGE_MATCH } })).text(), 'ignored');
+      assert.deepEqual(logs, ['{"reason":"matching-unreachable"}']);
+    }
+
+    // Without the release binding, the matching object is still poked.
+    matching.length = 0;
+    await deliver('ping', '{}', { env: { GITHUB_WEBHOOK_SECRET: SECRET, LANGUAGE_MATCH } });
+    assert.deepEqual(matching, ['/poke']);
+  });
+
   it('does not poke an unsigned delivery', async () => {
     const response = await deliver('ping', '{}', { signed: false });
     assert.equal(response.status, 401);

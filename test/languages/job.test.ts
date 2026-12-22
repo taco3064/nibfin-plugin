@@ -153,7 +153,7 @@ test('a bad wake is refused, and bad repositories are skipped', async () => {
   const post = (body: unknown) => stub.fetch(new Request('https://language-job/wake', { method: 'POST', body: JSON.stringify(body) }));
   assert.equal((await post({ installationId: 'x', repositories: [] })).status, 400);
   assert.equal((await post({ installationId: 1, repositories: [{ id: 0, fullName: REPO }, { id: 3, fullName: 'bad name' }, { id: 4 }] })).status, 202);
-  assert.deepEqual([...world.storage.data.keys()], ['installation']);
+  assert.deepEqual([...world.storage.data.keys()], []);
 });
 
 test('turning the function off deletes its records, and a record written after that is refused', async () => {

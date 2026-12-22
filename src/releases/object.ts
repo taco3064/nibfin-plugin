@@ -73,10 +73,14 @@ export class LanguageReleases {
 
   /**
    * A `GET` answers with the stored data of every language that has any, to the checks of the
-   * installations. Any other call is the poke of a webhook, which takes no input.
+   * installations, and a `GET` of `/sequence` with only the highest notice number given. Any other call is the poke of a webhook, which takes no input.
    */
   async fetch(request?: Request): Promise<Response> {
-    if (request?.method === 'GET') return this.read();
+    if (request?.method === 'GET') {
+      // The highest notice number only, for the consumers that read it on every event.
+      if (new URL(request.url).pathname === '/sequence') return Response.json({ sequence: await this.storage.get<number>(SEQUENCE) ?? 0 });
+      return this.read();
+    }
     const now = Date.now();
     const accepted = new Response('accepted', { status: 202 });
     const read = await this.storage.get<ReadRecord>(READ);

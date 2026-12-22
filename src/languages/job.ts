@@ -7,8 +7,9 @@
  * shared release data, and `file` writes the request through a journaled client. Findings that only
  * the Owner can act on (versions set in workflow files, and version lines whose support has ended)
  * go in a second request, filed by a second `file` step after the automatic request's. A step that fails
- * runs again, at most `MAX_TRIES` times; then the repository's check is kept pending, until the next
- * wake of the installation's checks. The alarm only runs the next step of work already received: no
+ * runs again, at most `MAX_TRIES` times; then the repository's check is kept pending and reported to
+ * the shared matching object (`match.ts`), which asks for it again at the next GitHub event. The
+ * alarm only runs the next step of work already received: no
  * timer or polling starts a check.
  */
 import { useLastRequest } from '../alerts/job.ts';
@@ -30,6 +31,7 @@ import { findings, type Group } from './affected.ts';
 import { declaration, isWorkflow, versionFiles, type Declaration, type VersionFile } from './declarations.ts';
 import { endedKey, endedLines, type Ended } from './ended.ts';
 import { ownerText } from './owner-text.ts';
+import { dropMatching, reportPending } from './progress.ts';
 import { requestText } from './text.ts';
 import { goModDeclarations } from './gomod.ts';
 import { imageDeclarations } from './images.ts';
@@ -42,6 +44,7 @@ export type LanguageJobEnv = {
   GITHUB_APP_PRIVATE_KEY?: string;
   INSTALLATIONS?: ObjectNamespace;
   LANGUAGE_RELEASES?: JobNamespace;
+  LANGUAGE_MATCH?: JobNamespace;
 };
 
 /** The permissions of the job's tokens, which are limited to one repository. */
@@ -53,7 +56,7 @@ const SINCE_MARGIN_MS = 60_000;
 const NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /** A repository waiting for its check. `wakes` counts the asks, so that one made during a check is not lost. */
-type Entry = { fullName: string; wakes: number; queuedAt: string; pending?: true };
+type Entry = { fullName: string; wakes: number; queuedAt: string; pending?: true; unreported?: true };
 
 type Step = 'prepare' | 'read' | 'decide' | 'file';
 
@@ -89,7 +92,7 @@ const INSTALLATION = 'installation';
 const queueKey = (repositoryId: number) => `queue:${repositoryId}`;
 
 type WakeInput = { installationId: number; repositories: { id: number; fullName: string }[] };
-type DropInput = { repositories: number[] | 'all' };
+type DropInput = { repositories: number[] | 'all'; installationId?: number };
 
 const isPositive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
@@ -105,6 +108,10 @@ export class LanguageJob {
   /** Whether a step is running now. */
   private busy = false;
   private installation = 0;
+  /** The scopes of the drops under way: no check of them is reported or marked pending meanwhile. */
+  private dropping: (number[] | 'all')[] = [];
+  /** The report of failed checks under way. */
+  private reporting: Promise<void> | null = null;
 
   constructor(state: { storage: LanguageJobStorage }, env: LanguageJobEnv) {
     this.storage = state.storage;
@@ -120,7 +127,7 @@ export class LanguageJob {
 
   private async wake({ installationId, repositories }: WakeInput): Promise<Response> {
     if (!isPositive(installationId) || !Array.isArray(repositories)) return new Response('bad input', { status: 400 });
-    const values: Record<string, unknown> = { [INSTALLATION]: installationId };
+    const values: Record<string, unknown> = {};
     const queued = await this.queue();
     // Every pending check is tried again by any wake of this installation.
     for (const [id, entry] of queued) {
@@ -131,21 +138,72 @@ export class LanguageJob {
       const known = queued.get(id);
       values[queueKey(id)] = { fullName, wakes: (known?.wakes ?? 0) + 1, queuedAt: known?.queuedAt ?? new Date().toISOString() } satisfies Entry;
     }
+    // A wake that queues nothing, such as a retry with nothing pending, leaves no record behind.
+    if (!Object.keys(values).length) return new Response('accepted', { status: 202 });
+    values[INSTALLATION] = installationId;
     await commit(this.storage, values);
     if (!this.busy && (await this.storage.getAlarm()) === null) await this.storage.setAlarm(Date.now());
     return new Response('accepted', { status: 202 });
   }
 
-  private async drop({ repositories }: DropInput): Promise<Response> {
-    if (repositories === 'all') {
-      await this.storage.deleteAll();
-      return new Response('dropped');
+  /**
+   * Takes the scope out of the matching object first, then deletes. A report of a failed check that
+   * is in flight is awaited, and none starts for the scope, so the matching object holds nothing of it
+   * afterwards. A failure answers 500 and deletes nothing more, so that the removal is delivered again.
+   */
+  private async drop({ repositories, installationId }: DropInput): Promise<Response> {
+    this.dropping.push(repositories);
+    let answer: Response;
+    try {
+      await this.reporting?.catch(() => {});
+      const known = installationId ?? await this.storage.get<number>(INSTALLATION);
+      if (isPositive(known)) await dropMatching(this.env.LANGUAGE_MATCH, known, repositories);
+      if (repositories === 'all') {
+        await this.storage.deleteAll();
+      } else {
+        const job = await this.storage.get<JobRecord>(JOB);
+        const keys = repositories.map(queueKey);
+        if (job && repositories.includes(job.repositoryId)) keys.push(JOB, ...await this.journalKeys());
+        await commit(this.storage, {}, keys);
+      }
+      answer = new Response('dropped');
+    } catch {
+      answer = new Response('the drop failed', { status: 500 });
     }
-    const job = await this.storage.get<JobRecord>(JOB);
-    const keys = repositories.map(queueKey);
-    if (job && repositories.includes(job.repositoryId)) keys.push(JOB, ...await this.journalKeys());
-    await commit(this.storage, {}, keys);
-    return new Response('dropped');
+    this.dropping.splice(this.dropping.indexOf(repositories), 1);
+    return answer;
+  }
+
+  private isDropping(repositoryId: number): boolean {
+    return this.dropping.some((scope) => scope === 'all' || scope.includes(repositoryId));
+  }
+
+  /** Reports the checks that are pending and not yet reported, once at a time. Throws when the matching object fails. */
+  private report(): Promise<void> {
+    if (this.reporting) return this.reporting;
+    if (this.dropping.includes('all')) return Promise.resolve();
+    const run = this.sendReport().finally(() => {
+      if (this.reporting === run) this.reporting = null;
+    });
+    this.reporting = run;
+    return run;
+  }
+
+  private async sendReport(): Promise<void> {
+    const waiting = (queued: Map<number, Entry>) => [...queued].filter(([id, entry]) => entry.pending && entry.unreported && !this.isDropping(id));
+    const ids = waiting(await this.queue()).map(([id]) => id);
+    if (!ids.length) return;
+    try {
+      await reportPending(this.env.LANGUAGE_MATCH, this.installation, ids);
+    } catch (error) {
+      console.log(JSON.stringify({ reason: 'language-pending-unreported', installation: this.installation, repositories: ids.length }));
+      throw error;
+    }
+    const values: Record<string, unknown> = {};
+    for (const [id, { fullName, wakes, queuedAt }] of waiting(await this.queue())) {
+      if (ids.includes(id)) values[queueKey(id)] = { fullName, wakes, queuedAt, pending: true } satisfies Entry;
+    }
+    await commit(this.storage, values);
   }
 
   /** The queued repositories by id. */
@@ -189,6 +247,8 @@ export class LanguageJob {
   /** Runs the next step. A failure is thrown again, so that the platform retries the alarm. */
   async alarm(): Promise<void> {
     this.installation = await this.storage.get<number>(INSTALLATION) as number;
+    // A report that failed is sent again before anything else runs.
+    await this.report();
     const job = await this.storage.get<JobRecord>(JOB) ?? await this.begin();
     if (!job) return;
     // The invocations that started this step all ended without a result: the last one was cut off.
@@ -276,9 +336,12 @@ export class LanguageJob {
     this.log('language-check-pending', job);
     const entry = (await this.queue()).get(job.repositoryId);
     // A wake since the check started asks for a fresh one, not a pending one.
-    const values = entry?.wakes === job.wakes ? { [queueKey(job.repositoryId)]: { ...entry, pending: true } } : {};
+    // Not while a removal of the repository is under way: it must not come back as pending.
+    const mark = entry?.wakes === job.wakes && !this.isDropping(job.repositoryId);
+    const values = mark ? { [queueKey(job.repositoryId)]: { ...entry, pending: true, unreported: true } } : {};
     await commit(this.storage, values, [JOB, ...await this.journalKeys()]);
     await this.more();
+    if (mark) await this.report();
   }
 
   private async prepare(job: JobRecord): Promise<void> {
