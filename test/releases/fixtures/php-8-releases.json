@@ -1,0 +1,44 @@
+{
+  "8.6.1": {
+    "announcement": true,
+    "tags": [
+      "security"
+    ],
+    "date": "17 Dec 2026"
+  },
+  "8.5.14": {
+    "announcement": true,
+    "tags": [
+      "security"
+    ],
+    "date": "17 Dec 2026"
+  },
+  "8.4.29": {
+    "announcement": true,
+    "tags": [
+      "security"
+    ],
+    "date": "17 Dec 2026"
+  },
+  "8.6.0": {
+    "announcement": {
+      "English": "/releases/8_6_0.php"
+    },
+    "tags": [],
+    "date": "19 Nov 2026"
+  },
+  "8.0.1": {
+    "announcement": {
+      "English": "/releases/8_0_1.php"
+    },
+    "tags": [],
+    "date": "07 Jan 2021"
+  },
+  "8.0.0": {
+    "announcement": {
+      "English": "/releases/8_0_0.php"
+    },
+    "tags": [],
+    "date": "26 Nov 2020"
+  }
+}

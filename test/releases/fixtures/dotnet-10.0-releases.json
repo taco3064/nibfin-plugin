@@ -1,0 +1,110 @@
+{
+  "channel-version": "10.0",
+  "latest-release": "10.0.16",
+  "latest-release-date": "2026-12-08",
+  "latest-release-security": true,
+  "latest-runtime": "10.0.16",
+  "latest-sdk": "10.0.405",
+  "support-phase": "active",
+  "release-type": "lts",
+  "eol-date": "2028-11-14",
+  "lifecycle-policy": "https://aka.ms/dotnetcoresupport",
+  "releases": [
+    {
+      "release-date": "2026-12-08",
+      "release-version": "10.0.16",
+      "security": true,
+      "cve-list": [
+        {
+          "cve-id": "CVE-2026-133284",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-133284"
+        },
+        {
+          "cve-id": "CVE-2026-133298",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-133298"
+        },
+        {
+          "cve-id": "CVE-2026-133290",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-133290"
+        }
+      ],
+      "release-notes": "https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.16/10.0.16.md"
+    },
+    {
+      "release-date": "2026-11-10",
+      "release-version": "10.0.15",
+      "security": true,
+      "cve-list": [
+        {
+          "cve-id": "CVE-2026-114146",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-114146"
+        },
+        {
+          "cve-id": "CVE-2026-109475",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-109475"
+        },
+        {
+          "cve-id": "CVE-2026-114147",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-114147"
+        }
+      ],
+      "release-notes": "https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.15/10.0.15.md"
+    },
+    {
+      "release-date": "2026-10-25",
+      "release-version": "10.0.14",
+      "security": true,
+      "cve-list": [
+        {
+          "cve-id": "CVE-2026-111497",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-111497"
+        },
+        {
+          "cve-id": "CVE-2026-70197",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-70197"
+        },
+        {
+          "cve-id": "CVE-2026-102870",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-102870"
+        }
+      ],
+      "release-notes": "https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.14/10.0.14.md"
+    },
+    {
+      "release-date": "2026-10-13",
+      "release-version": "10.0.13",
+      "security": true,
+      "cve-list": [
+        {
+          "cve-id": "CVE-2026-66822",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-66822"
+        },
+        {
+          "cve-id": "CVE-2026-58280",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-58280"
+        },
+        {
+          "cve-id": "CVE-2026-69651",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-69651"
+        }
+      ],
+      "release-notes": "https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.13/10.0.13.md"
+    },
+    {
+      "release-date": "2025-10-14",
+      "release-version": "10.0.0-rc.2",
+      "security": true,
+      "cve-list": [
+        {
+          "cve-id": "CVE-2025-55247",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-55247"
+        },
+        {
+          "cve-id": "CVE-2025-55315",
+          "cve-url": "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-55315"
+        }
+      ],
+      "release-notes": "https://github.com/dotnet/core/blob/main/release-notes/10.0/preview/rc2/10.0.0-rc.2.md"
+    }
+  ]
+}

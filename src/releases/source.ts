@@ -3,15 +3,17 @@
  * list of public GET steps, each parsed into a compact part, and a function that joins the parts
  * into the language's release data. Each further language adds one file and one entry below.
  */
+import { dotnetSource } from './dotnet.ts';
 import { nodeSource } from './node.ts';
+import { phpSource } from './php.ts';
 
 /** The languages whose release data is kept. */
-export type Language = 'node';
+export type Language = 'node' | 'dotnet' | 'php';
 
 /** One release that is kept: a security release, or the latest release of its line. */
 export type Release = {
   version: string;
-  /** The version line, such as `24`, or `0.12` for a line of major version 0. */
+  /** The version line, such as `24`, `0.12` for a line of major version 0, or `10.0` and `8.3` where the source names major and minor. */
   line: string;
   /** The release date, `YYYY-MM-DD`. */
   date: string;
@@ -57,8 +59,15 @@ export type SourceStep = {
 export type ReleaseSource = {
   language: Language;
   steps: readonly SourceStep[];
+  /**
+   * The steps that follow `steps`, for a source whose further URLs depend on what its first part
+   * lists (which lines exist and are supported). `first` is the parsed part of the first step and
+   * `startedAt` the start time of the read in milliseconds, so the list is the same on every alarm
+   * of one read. A source without it has only its static steps.
+   */
+  followUps?(first: unknown, startedAt: number): readonly SourceStep[];
   /** Joins the parts, in step order, into the language's data; null when they do not fit together. */
   combine(parts: unknown[]): SourceData | null;
 };
 
-export const SOURCES: readonly ReleaseSource[] = [nodeSource];
+export const SOURCES: readonly ReleaseSource[] = [nodeSource, phpSource, dotnetSource];

@@ -1,6 +1,6 @@
 # Language release data
 
-Plus keeps the official release data of the languages in one Durable Object, `LanguageReleases`, named `shared`. It is public data, shared by all installations (Proposal R13.10), holds nothing of any installation and is not deleted when an installation is removed. Node.js is the only language so far.
+Plus keeps the official release data of the languages in one Durable Object, `LanguageReleases`, named `shared`. It is public data, shared by all installations (Proposal R13.10), holds nothing of any installation and is not deleted when an installation is removed. Node.js, .NET and PHP are read so far.
 
 ## When it is read
 
@@ -19,10 +19,24 @@ Keys: `checked` (when the last read started), `read` (the read in progress and i
 
 The data keeps every security release and the latest release of each line, with its version line, fix versions, announcement link (built from the version), `cves` and `severity` (empty: neither source gives them), and each line's end date (null when the schedule has none). A release of a line that has ended is still recorded.
 
+## .NET
+
+- `https://raw.githubusercontent.com/dotnet/core/main/release-notes/releases-index.json`: every version line with its end-of-support date and its latest release (with the `security` flag of that release).
+- `.../release-notes/<line>/releases.json`: the releases of one line, each with its `security` flag and CVE ids. These files are large (up to about 1.7 MB), so only the lines whose latest release is a plain version and whose support has not ended, or ended within the last 365 days of the read's start, are read; newest first, at most 6, one per step. The URL is built from the validated line, never copied from the index.
+
+The data keeps every stable security release of the lines that were read, with its CVE ids (only ids of the form `CVE-YYYY-NNNN`), and the newest release of each line. A line that was not read is recorded from the index alone: its latest release, with the index's security flag and no CVE ids. Pre-releases are skipped. The announcement link is the release notes page of dotnet/core, built from the version. No source gives a severity, so it is always null. Every index line is recorded with its end date.
+
+## PHP
+
+- `https://www.php.net/releases/branches.php`: every branch with its end-of-support dates (the security end is recorded).
+- `https://www.php.net/releases/?json&version=<major>&max=-1`: every release of a major version with its date, its `security` tag and whether it has an announcement page. It is the machine-readable form of the releases page. Only majors that have a branch whose support has not ended or ended within the last 365 days are read (newest first, at most 2, one per step).
+
+The data keeps every security release of the majors that were read and the newest release of each of their lines, with the announcement link built from the version when the source marks an announcement. Neither source gives CVE ids or a severity, so both stay empty (the CVE ids appear only in PHP's HTML announcement pages). Every branch is recorded with its end date; branches of majors that were not read get no releases.
+
 ## Notice numbers
 
 Each security release carries a `notice` number. On a language's first read every security release is a baseline (0). Later, each security release not seen before gets the next number of `sequence`, and the ones seen before keep theirs. The data and `sequence` are written in one commit, so a redo never numbers a release twice. A consumer keeps the highest number it has handled and acts on higher ones.
 
 ## Adding a language
 
-Add a file that exports a `ReleaseSource` (`source.ts`): its steps (URL and `parse`) and `combine`; widen `Language`; and add it to `SOURCES`.
+Add a file that exports a `ReleaseSource` (`source.ts`): its steps (URL and `parse`) and `combine`; widen `Language`; and add it to `SOURCES`. When the URLs after the first depend on what the first answer lists (which lines exist and are supported), the source also gives `followUps(first, startedAt)`: the steps that follow its static steps, derived from the stored first part and the read's start time, so every alarm of one read sees the same list. A source without it has only its static steps.

@@ -54,6 +54,10 @@ async function request(url: string): Promise<Fetched> {
   }
 }
 
+/** The static steps of a source and the follow-up steps its first part gives, for the read in progress. */
+const stepsOf = (source: ReleaseSource, first: unknown, read: ReadRecord): readonly SourceStep[] =>
+  [...source.steps, ...(source.followUps?.(first, Date.parse(read.startedAt)) ?? [])];
+
 export class LanguageReleases {
   private readonly storage: JobStorage;
   private readonly sources: readonly ReleaseSource[];
@@ -116,14 +120,17 @@ export class LanguageReleases {
   private async step(read: ReadRecord): Promise<void> {
     const source = this.sources[read.source] as ReleaseSource;
     const { language } = source;
-    const step = source.steps[read.step] as SourceStep;
+    const stored = read.step === 0 ? undefined : await this.storage.get(partKey(language, 0));
+    const listed = read.step === 0 ? source.steps : stepsOf(source, stored, read);
+    const step = listed[read.step] as SourceStep;
     const fetched = await request(step.url);
     const part = 'text' in fetched ? step.parse(fetched.text) : null;
     if (part === null) {
       this.log('releases-source-failed', { language, step: step.name, status: 'status' in fetched ? fetched.status : 200 });
       return this.next(read, {}, language);
     }
-    if (read.step < source.steps.length - 1) {
+    const steps = read.step === 0 ? stepsOf(source, part, read) : listed;
+    if (read.step < steps.length - 1) {
       await commit(this.storage, { [partKey(language, read.step)]: part, [READ]: { ...read, step: read.step + 1, tries: 0 } });
       return this.storage.setAlarm(Date.now());
     }

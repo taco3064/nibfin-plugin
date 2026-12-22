@@ -54,7 +54,7 @@ const second = (): ReleaseSource => ({
   combine: ([text]) => (text === 'nocombine' ? null : { releases: [], lines: [{ line: String(text), end: null }] }),
 });
 
-const make = (list?: readonly ReleaseSource[]) => new LanguageReleases({ storage }, {}, list);
+const make = (list: readonly ReleaseSource[] = [nodeSource]) => new LanguageReleases({ storage }, {}, list);
 const poke = (object: LanguageReleases) => object.fetch();
 const data = () => storage.data.get('data:node') as LanguageData | undefined;
 const reasons = () => logs.map((line) => (JSON.parse(line) as { reason: string }).reason);
@@ -279,5 +279,101 @@ describe('the release object', () => {
     await drain(object);
     assert.equal(data(), undefined);
     assert.equal(reasons().includes('releases-source-failed'), true);
+  });
+
+  describe('a source with follow-up steps', () => {
+    const FIRST = 'https://first.example/index';
+    const url = (name: string) => `https://first.example/${name}`;
+    let planned: Array<[unknown, number]>;
+    const withFollowUps = (language: 'dotnet' | 'php' = 'dotnet'): ReleaseSource => ({
+      language,
+      steps: [{ name: 'first', url: FIRST, parse: (text) => (text === 'bad' ? null : text.split(',')) }],
+      followUps(first, startedAt) {
+        planned.push([first, startedAt]);
+        return (first as string[]).filter(Boolean).map((name) => ({ name, url: url(name), parse: (text: string) => (text === 'bad' ? null : text) }));
+      },
+      combine: ([first, ...rest]) => ({
+        releases: (rest as string[]).map((version) => ({ version, line: 'x', date: '2026-01-02', security: true, fixVersions: [version], announcement: null, cves: [], severity: null, notice: null })),
+        lines: (first as string[]).map((line) => ({ line, end: null })),
+      }),
+    });
+    const stored = (language: string) => storage.data.get(`data:${language}`) as LanguageData | undefined;
+
+    beforeEach(() => {
+      planned = [];
+      sources[FIRST] = () => new Response('a,b');
+      sources[url('a')] = () => new Response('1.0.1');
+      sources[url('b')] = () => new Response('2.0.1');
+    });
+
+    it('makes one request per alarm across the follow-ups, and the first read is a baseline', async () => {
+      const object = make([withFollowUps()]);
+      await poke(object);
+      assert.equal(await drain(object), 3);
+      assert.deepEqual(requested, [FIRST, url('a'), url('b')]);
+      assert.deepEqual(stored('dotnet')?.releases.map(({ version, notice }) => [version, notice]), [['1.0.1', 0], ['2.0.1', 0]]);
+      assert.equal(storage.data.has('read'), false);
+      assert.deepEqual([...storage.data.keys()].filter((key) => key.startsWith('part:')), []);
+      assert.ok(planned.every(([first, at]) => (first as string[]).join() === 'a,b' && at === now));
+    });
+
+    it('finishes at the first step when the follow-up list is empty', async () => {
+      sources[FIRST] = () => new Response('');
+      const object = make([withFollowUps()]);
+      await poke(object);
+      assert.equal(await drain(object), 1);
+      assert.deepEqual(stored('dotnet')?.releases, []);
+    });
+
+    it('keeps the previous data when a follow-up fails, and the other languages still go on', async () => {
+      const object = make([withFollowUps(), nodeSource]);
+      await poke(object);
+      await drain(object);
+      const before = stored('dotnet');
+      now += 61 * 60 * 1000;
+      sources[url('b')] = () => new Response('bad');
+      sources[url('a')] = () => new Response('1.0.2');
+      await poke(object);
+      await drain(object);
+      assert.deepEqual(stored('dotnet'), before);
+      assert.equal(reasons().filter((reason) => reason === 'releases-source-failed').length, 1);
+      assert.match(logs.filter((line) => line.includes('source-failed'))[0] as string, /"step":"b"/);
+      assert.deepEqual(storage.data.get('sequence'), 0);
+    });
+
+    it('plans the redo of a follow-up step from the stored first part and the read start', async () => {
+      const object = make([withFollowUps()]);
+      await poke(object);
+      storage.alarm = null;
+      await object.alarm();
+      storage.alarm = null;
+      await object.alarm();
+      assert.deepEqual(requested, [FIRST, url('a')]);
+      // The alarm of the last step is lost after its request; the redo asks for the same step again.
+      requested.length = 0;
+      now += 5000;
+      storage.alarm = null;
+      sources[url('b')] = () => {
+        throw new Error('cut off');
+      };
+      await object.alarm();
+      assert.equal(stored('dotnet'), undefined);
+      assert.deepEqual(requested, [url('b')]);
+      assert.deepEqual(planned.at(-1), [['a', 'b'], Date.parse((storage.data.get('read') as { startedAt: string } | undefined)?.startedAt ?? new Date(now - 5000).toISOString())]);
+    });
+
+    it('numbers only new security releases of a language read before, and leaves the numbers of the others', async () => {
+      const object = make([nodeSource, withFollowUps(), withFollowUps('php')]);
+      await poke(object);
+      await drain(object);
+      const node = data();
+      now += 61 * 60 * 1000;
+      sources[url('b')] = () => new Response('2.0.2');
+      await poke(object);
+      await drain(object);
+      assert.deepEqual(stored('dotnet')?.releases.map(({ version, notice }) => [version, notice]), [['1.0.1', 0], ['2.0.2', 1]]);
+      assert.deepEqual(stored('php')?.releases.map(({ version, notice }) => [version, notice]), [['1.0.1', 0], ['2.0.2', 2]]);
+      assert.deepEqual(data()?.releases, node?.releases);
+    });
   });
 });
