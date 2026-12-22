@@ -168,6 +168,42 @@ describe('the Go source in the object', () => {
     assert.equal(storage.data.get('sequence'), 2);
   });
 
+  it('reads stored data without advisories, and an advisory stored without a notice', async () => {
+    base();
+    const object = make([goSource]);
+    await read(object);
+    const old = stored('go') as LanguageData;
+    storage.data.set('data:go', { ...old, advisories: undefined });
+    await read(object);
+    assert.equal(stored('go')?.advisories.length, 2);
+    storage.data.set('data:go', { ...old, advisories: old.advisories.map((advisory) => ({ ...advisory, notice: null })) });
+    await read(object);
+    assert.deepEqual(notices('go'), [['GO-2026-0001', 0], ['GO-2026-0002', 0]]);
+  });
+
+  it('hands the parts of every fixed step to the plan', async () => {
+    const seen: unknown[][] = [];
+    const two: ReleaseSource = {
+      language: 'go',
+      steps: [
+        { name: 'one', url: 'https://one.example/', parse: (text) => text },
+        { name: 'two', url: 'https://two.example/', parse: (text) => text },
+      ],
+      entries: {
+        plan: (planned) => {
+          seen.push(planned);
+          return [];
+        },
+        parse: () => null,
+      },
+      combine: () => ({ releases: [], lines: [], advisories: [] }),
+    };
+    sources['https://one.example/'] = () => new Response('a');
+    sources['https://two.example/'] = () => new Response('b');
+    await read(make([two]));
+    assert.deepEqual(seen, [['a', 'b']]);
+  });
+
   it('combines at once when nothing changed', async () => {
     base();
     const object = make([goSource]);

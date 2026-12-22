@@ -116,6 +116,19 @@ describe('the CVE record of a Python entry', () => {
     assert.equal((follow.parse(record({}), part) as { advisory: Advisory }).advisory.ranges.length, 0);
   });
 
+  it('skips a product without a name or versions, and reads no metrics when they are not a list', () => {
+    const { advisory } = follow.parse(record({ affected: [{ product: 5 }, { product: 'CPython' }], metrics: 'x' }), part) as { advisory: Advisory };
+    assert.deepEqual(advisory.ranges, []);
+    assert.equal(advisory.severity, null);
+  });
+
+  it('keeps no CVE ids when the aliases are not a list or not CVE ids', () => {
+    for (const aliases of ['x', [5, 'GHSA-1']]) {
+      const { advisory } = entries.parse(JSON.stringify({ id: entry.id, aliases }), entry) as { advisory: Advisory };
+      assert.deepEqual(advisory.cves, []);
+    }
+  });
+
   it('keeps the advisory as it is on a 404', () => assert.equal(follow.parse(null, part), part));
 
   for (const [label, text] of [['not JSON', 'x'], ['no cna container', '{"containers":{}}'], ['no containers', '{}']] as const) {
