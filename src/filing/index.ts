@@ -14,7 +14,7 @@ import {
 
 export { CallFailed, filingClient, type FilingClient } from './client.ts';
 export { openRequests } from './context.ts';
-export { cap, fence, MAX_REASON, type Carry, type Filed, type Legs, type LegText, type Run, type Subject } from './types.ts';
+export { cap, fence, type Carry, type Filed, type LegText, type Run, type Subject } from './types.ts';
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /** A one-line HTML comment, so a marker stays hidden where it is written. */

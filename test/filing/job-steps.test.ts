@@ -6,10 +6,11 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import { fileBatch, type E2eLine } from '../../src/filing/e2e-run.ts';
+import type { E2eLine } from '../../src/filing/e2e-run.ts';
 import { CHUNK, FilingJob, MAX_STEP_CALLS, MAX_TRIES, STATE_FORMAT } from '../../src/filing/job.ts';
 import { FakeGate } from './fake.ts';
 import { runMarker } from './helpers.ts';
+import { fileBatch } from './one-pass.ts';
 import {
   doc,
   drain,

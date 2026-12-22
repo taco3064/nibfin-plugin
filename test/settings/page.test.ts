@@ -3,7 +3,7 @@ import { beforeEach, mock, test } from 'node:test';
 
 import { installationTokenFor } from '../../src/github/app.ts';
 import type { Env } from '../../src/index.ts';
-import { mappingActive } from '../../src/settings/mapping.ts';
+import { sideActive } from '../../src/settings/mapping.ts';
 import { linkKey, mappingKey, putSection } from '../../src/settings/store.ts';
 import { APP_TOKEN, environment, FakeGitHub, mapping, MemoryObjects, privateKey, send, USER_TOKEN } from './fake.ts';
 
@@ -270,13 +270,14 @@ test('a token of an installation names its repositories by id', async () => {
 });
 
 test('a mapping is active only while its setter is admin of both repositories', async () => {
+  const credentials = { GITHUB_APP_ID: env.GITHUB_APP_ID as string, GITHUB_APP_PRIVATE_KEY: env.GITHUB_APP_PRIVATE_KEY as string };
+  const active = async (value: ReturnType<typeof mapping>) =>
+    (await sideActive(credentials, value, 'source')).ok && (await sideActive(credentials, value, 'target')).ok;
   const value = mapping([1, 10, 'Acme/one'], [2, 20, 'beta/one']);
-  assert.equal(await mappingActive(env, value), true);
+  assert.equal(await active(value), true);
   assert.ok(github.calls.some((call) => call.route === 'GET /repos/beta/one/collaborators/alice/permission'));
 
-  assert.equal(await mappingActive({ ...env, GITHUB_APP_ID: undefined }, value), false);
-  assert.equal(await mappingActive({ ...env, GITHUB_APP_PRIVATE_KEY: undefined }, value), false);
-  assert.equal(await mappingActive(env, mapping([1, 10, 'Acme/one'], [2, 99, 'beta/gone'])), false);
+  assert.equal(await active(mapping([1, 10, 'Acme/one'], [2, 99, 'beta/gone'])), false);
 
   const answers = [
     status(404),
@@ -286,7 +287,7 @@ test('a mapping is active only while its setter is admin of both repositories', 
   ];
   for (const answer of answers) {
     github.answers.set('GET /repos/beta/one/collaborators/alice/permission', answer);
-    assert.equal(await mappingActive(env, value), false);
+    assert.equal(await active(value), false);
   }
 });
 

@@ -1,0 +1,15 @@
+{
+  // `npm run lint` runs this with `--production`: only the `!` patterns count, tests and
+  // devDependencies are skipped, so code that only tests use is reported as unused.
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  "entry": [
+    // The Worker entry (`main` in wrangler.jsonc).
+    "src/index.ts!",
+    // The stylesheet build, which wrangler.jsonc runs as its build command.
+    "scripts/stylesheet.ts!"
+  ],
+  "project": ["src/**/*.{ts,tsx}!", "scripts/**/*.ts!"],
+  // An export also used inside its own module is live production code; only the `export` keyword
+  // lets tests reach the helper that production code calls.
+  "ignoreExportsUsedInFile": true
+}
