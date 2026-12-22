@@ -15,7 +15,7 @@ import { connectionChange, connectionTarget, storeFailed } from './settings.ts';
 const MISSING: Record<GateMissing, string> = {
   'verify-test':
     'A verification line with a test stage: .nibfin/settings.json on the default branch needs "verify" with a "test" stage, and not "waitForCi": true.',
-  filing: 'A workflow saved under Run filing in these settings.',
+  'filing': 'A workflow saved under Run filing in these settings.',
 };
 
 /** Turns the function on, or takes it over or re-checks it: the signed-in admin becomes its owner. */
@@ -24,7 +24,7 @@ export async function saveUpdates(request: Request, env: Env): Promise<Response>
   if (input instanceof Response) return input;
   const { session, objects, form, installation, repository } = input;
   if (form.get('added') !== 'yes') {
-    return message(400, "Tick that the upgrade rules are in your project's Proposal before turning this on.");
+    return message(400, 'Tick that the upgrade rules are in your project\'s Proposal before turning this on.');
   }
   const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY } = env;
   if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY) {
