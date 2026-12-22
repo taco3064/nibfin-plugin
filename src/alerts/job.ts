@@ -132,7 +132,7 @@ function stillWaiting(batch: Batch, waiting: WaitingAlert[]): boolean {
  * list may not show it yet, or still show a request closed before it. A request that is deleted
  * (410), missing (404) or transferred leaves what the list gave.
  */
-async function useLastRequest(ctx: FilingContext, title: string, number: number): Promise<void> {
+export async function useLastRequest(ctx: FilingContext, title: string, number: number): Promise<void> {
   if (ctx.open.get(title)?.number === number) return;
   let issue: RequestIssue;
   try {

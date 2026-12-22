@@ -44,6 +44,8 @@ type Reason =
   | 'notion-authorization-revoked'
   | 'installation-owner-recorded'
   | 'installation-owner-record-failed'
+  | 'language-check-unqueued'
+  | 'language-check-skipped'
   | 'installation-data-deleted'
   | 'installation-data-delete-failed'
   | 'installation-data-delete-partial';
@@ -55,6 +57,7 @@ type Details = {
   installation?: number;
   repositories?: number[] | 'all';
   kept?: number;
+  skipped?: number;
 };
 
 /**

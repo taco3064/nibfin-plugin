@@ -69,8 +69,12 @@ export class LanguageReleases {
     this.sources = sources;
   }
 
-  /** The poke of a webhook. It takes no input. */
-  async fetch(): Promise<Response> {
+  /**
+   * A `GET` answers with the stored data of every language that has any, to the checks of the
+   * installations. Any other call is the poke of a webhook, which takes no input.
+   */
+  async fetch(request?: Request): Promise<Response> {
+    if (request?.method === 'GET') return this.read();
     const now = Date.now();
     const accepted = new Response('accepted', { status: 202 });
     const read = await this.storage.get<ReadRecord>(READ);
@@ -87,6 +91,15 @@ export class LanguageReleases {
     await this.storage.setAlarm(now);
     this.log('releases-read-started');
     return accepted;
+  }
+
+  private async read(): Promise<Response> {
+    const languages: LanguageData[] = [];
+    for (const { language } of this.sources) {
+      const data = await this.storage.get<LanguageData>(dataKey(language));
+      if (data) languages.push(data);
+    }
+    return Response.json({ languages });
   }
 
   /** Runs the next step. An unexpected error is thrown again, so that the platform retries the alarm. */

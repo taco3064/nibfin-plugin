@@ -50,7 +50,7 @@ test('the installer owns every repository, and who added one owns that one', asy
   assert.deepEqual(await deliver('installation_repositories', added([11, 'x'])), [200, 'recorded']);
   assert.deepEqual(await owners(10, 11), ['alice', 'bob']);
   assert.deepEqual(objects.storage(1).data.get('owner:11'), { id: 6, login: 'bob' });
-  assert.deepEqual(reasons(), ['installation-owner-recorded', 'installation-owner-recorded']);
+  assert.deepEqual(reasons(), ['installation-owner-recorded', 'language-check-skipped', 'installation-owner-recorded']);
 });
 
 test('more repositories than one storage call takes are recorded with one object call', async () => {
