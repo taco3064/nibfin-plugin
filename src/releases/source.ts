@@ -4,14 +4,20 @@
  * into the language's release data. Each further language adds one file and one entry below.
  */
 import { dotnetSource } from './dotnet.ts';
+import { javaSource } from './java.ts';
 import { nodeSource } from './node.ts';
 import { phpSource } from './php.ts';
 
 /** The languages whose release data is kept. */
-export type Language = 'node' | 'dotnet' | 'php';
+export type Language = 'node' | 'dotnet' | 'php' | 'java';
 
 /** One release that is kept: a security release, or the latest release of its line. */
 export type Release = {
+  /**
+   * The identity of the release within its language, which keeps its notice number between reads.
+   * For Java it is `<advisory date>:<line>`, such as `2026-10-21:21`, because an advisory names no
+   * fixed release and several advisories share the same newest affected update.
+   */
   version: string;
   /** The version line, such as `24`, `0.12` for a line of major version 0, or `10.0` and `8.3` where the source names major and minor. */
   line: string;
@@ -20,6 +26,11 @@ export type Release = {
   security: boolean;
   /** The versions that fix the security issues of the release; empty for a release that is not a security release. */
   fixVersions: string[];
+  /**
+   * Set when the source names only the newest affected version of the line. The fix is any release
+   * of the line later than this, and `fixVersions` is then empty.
+   */
+  fixedAfter?: string;
   /** The official announcement page of the release. */
   announcement: string | null;
   /** The CVE ids of the release, where the source gives them. */
@@ -70,4 +81,4 @@ export type ReleaseSource = {
   combine(parts: unknown[]): SourceData | null;
 };
 
-export const SOURCES: readonly ReleaseSource[] = [nodeSource, phpSource, dotnetSource];
+export const SOURCES: readonly ReleaseSource[] = [nodeSource, phpSource, dotnetSource, javaSource];

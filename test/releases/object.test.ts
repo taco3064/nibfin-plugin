@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 
 import { MAX_TRIES, type JobStorage } from '../../src/filing/job.ts';
 import { LanguageReleases } from '../../src/releases/object.ts';
 import type { LanguageData, ReleaseSource, SourceStep } from '../../src/releases/source.ts';
+import { javaSource } from '../../src/releases/java.ts';
 import { nodeSource } from '../../src/releases/node.ts';
 
 class FakeStorage implements JobStorage {
@@ -35,7 +37,7 @@ class FakeStorage implements JobStorage {
   }
 }
 
-const [{ url: INDEX }, { url: SCHEDULE }] = nodeSource.steps as [SourceStep, SourceStep];
+const [{ url: INDEX }, { url: SCHEDULE }] = nodeSource.steps as unknown as [{ url: string }, { url: string }];
 const OTHER = 'https://other.example/data.json';
 
 const stable = (version: string, security = false) => ({ version: `v${version}`, date: '2026-01-02', security });
@@ -375,5 +377,52 @@ describe('the release object', () => {
       assert.deepEqual(stored('php')?.releases.map(({ version, notice }) => [version, notice]), [['1.0.1', 0], ['2.0.2', 2]]);
       assert.deepEqual(data()?.releases, node?.releases);
     });
+  });
+});
+
+describe('the release object with Java', () => {
+  const JAVA = 'https://openjdk.org/groups/vulnerability/advisories/';
+  const fixture = (name: string) => readFileSync(new URL(`./fixtures/java/${name}.html`, import.meta.url), 'utf8');
+  const javaData = () => storage.data.get('data:java') as LanguageData | undefined;
+  const latest = ['2026-11-17', '2026-10-24', '2026-10-21', '2026-10-20', '2026-08-18', '2026-07-21', '2026-04-21', '2026-01-20'];
+
+  beforeEach(() => {
+    sources[JAVA] = () => new Response(fixture('index'));
+    for (const date of latest) sources[JAVA + date] = () => new Response(fixture(date === '2026-11-17' ? 'advisory-2026-11-17' : 'advisory-none'));
+  });
+
+  it('reads Node.js and then Java with the default sources, one request per alarm', async () => {
+    const object = make(undefined);
+    await poke(object);
+    assert.equal(await drain(new LanguageReleases({ storage }, {})), 11);
+    assert.equal(requested.length, 11);
+    assert.equal(requested[2], JAVA);
+    assert.deepEqual(requested.slice(3), latest.map((date) => JAVA + date));
+    assert.deepEqual(javaData()?.releases.map(({ version, notice }) => [version, notice]).slice(0, 2), [['2026-11-17:8', 0], ['2026-11-17:11', 0]]);
+    assert.equal(javaSource.steps.length, 9);
+  });
+
+  it('keeps the previous Java data when a page cannot be parsed, and numbers new advisories later', async () => {
+    const object = make([javaSource]);
+    await poke(object);
+    await drain(object);
+    const before = structuredClone(javaData());
+    now += 61 * 60 * 1000;
+    sources[JAVA + latest[3]] = () => new Response('<html>changed</html>');
+    await poke(object);
+    await drain(object);
+    assert.deepEqual(javaData(), before);
+    const failed = logs.map((line) => JSON.parse(line) as Record<string, unknown>).find(({ reason }) => reason === 'releases-source-failed');
+    assert.deepEqual(failed, { reason: 'releases-source-failed', language: 'java', step: 'advisory-4', status: 200 });
+    now += 61 * 60 * 1000;
+    sources[JAVA + latest[3]] = () => new Response(fixture('advisory-none'));
+    sources[JAVA] = () => new Response(fixture('index').replace('<li><a href="2026-01-20">', '<li><a href="2026-12-01">'));
+    sources[JAVA + '2026-12-01'] = () => new Response(fixture('advisory-2019-04-16'));
+    await poke(object);
+    await drain(object);
+    const notices = new Map(javaData()?.releases.map(({ version, notice }) => [version, notice]));
+    assert.deepEqual([...notices].slice(0, 4), [['2026-12-01:7', 1], ['2026-12-01:8', 2], ['2026-12-01:11', 3], ['2026-12-01:12', 4]]);
+    assert.equal(notices.get('2026-11-17:8'), 0);
+    assert.equal(storage.data.get('sequence'), 4);
   });
 });

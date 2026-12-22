@@ -1,6 +1,6 @@
 # Language release data
 
-Plus keeps the official release data of the languages in one Durable Object, `LanguageReleases`, named `shared`. It is public data, shared by all installations (Proposal R13.10), holds nothing of any installation and is not deleted when an installation is removed. Node.js, .NET and PHP are read so far.
+Plus keeps the official release data of the languages in one Durable Object, `LanguageReleases`, named `shared`. It is public data, shared by all installations (Proposal R13.10), holds nothing of any installation and is not deleted when an installation is removed. Node.js, .NET, PHP and Java are read so far.
 
 ## When it is read
 
@@ -32,6 +32,15 @@ The data keeps every stable security release of the lines that were read, with i
 - `https://www.php.net/releases/?json&version=<major>&max=-1`: every release of a major version with its date, its `security` tag and whether it has an announcement page. It is the machine-readable form of the releases page. Only majors that have a branch whose support has not ended or ended within the last 365 days are read (newest first, at most 2, one per step).
 
 The data keeps every security release of the majors that were read and the newest release of each of their lines, with the announcement link built from the version when the source marks an announcement. Neither source gives CVE ids or a severity, so both stay empty (the CVE ids appear only in PHP's HTML announcement pages). Every branch is recorded with its end date; branches of majors that were not read get no releases.
+
+## Java
+
+OpenJDK publishes its security advisories only as web pages, so the source parses HTML with strict patterns.
+
+- `https://openjdk.org/groups/vulnerability/advisories/` (step `index`): the list of advisory dates under the `advisories` heading, newest first. The 8 newest are kept; fewer than 8 dates, or a missing heading, makes the step unusable.
+- `https://openjdk.org/groups/vulnerability/advisories/<date>` (steps `advisory-1` to `advisory-8`, newest first): one request per alarm. The URL is built from a validated date of the index, never copied from a page. The page gives the newest affected update of each line ("The affected versions are …, and earlier") and the OpenJDK risk matrix: one row per CVE with its CVSS score and a bullet in each affected line's column. The OpenJFX matrix is not read. A matrix whose only row is `None` gives no records.
+
+Each advisory and each line with at least one bulleted CVE is one record. Its `version` is `<advisory date>:<line>` (the advisory names no fixed release, and several advisories share the same newest affected update). `fixedAfter` holds the newest affected update of the line as the page writes it; the fix is any later update of that line, and `fixVersions` is empty. `cves` are the line's CVE ids, `severity` is `CVSS <highest score>` as the page writes it (no rating is derived), and `announcement` is the advisory link. The page gives no end-of-support dates, so every line has `end: null`. One page that cannot be parsed fails the whole Java read (`releases-source-failed` with that step's name) and the previous Java data stays.
 
 ## Notice numbers
 
