@@ -4,7 +4,9 @@
  * puts the repositories in a queue. The job then advances one persisted step per alarm: `prepare`
  * checks that the function is on and its owner is still admin, and reads the default branch's tree,
  * `read` reads the version files a few at a time, `decide` compares the declarations with the
- * shared release data, and `file` writes the request through a journaled client. A step that fails
+ * shared release data, and `file` writes the request through a journaled client. Findings that only
+ * the Owner can act on (versions set in workflow files, and version lines whose support has ended)
+ * go in a second request, filed by a second `file` step after the automatic request's. A step that fails
  * runs again, at most `MAX_TRIES` times; then the repository's check is kept pending, until the next
  * wake of the installation's checks. The alarm only runs the next step of work already received: no
  * timer or polling starts a check.
@@ -25,8 +27,11 @@ import { repositorySettings, type RepositorySettings } from '../settings/index.t
 import { ownerStillAdmin } from '../settings/mapping.ts';
 import { languageRaised, recordLanguage, setPause, type ObjectNamespace, type Store } from '../settings/store.ts';
 import { findings, type Group } from './affected.ts';
-import { declaration, versionFiles, type Declaration, type VersionFile } from './declarations.ts';
+import { declaration, isWorkflow, versionFiles, type Declaration, type VersionFile } from './declarations.ts';
+import { endedKey, endedLines, type Ended } from './ended.ts';
+import { ownerText } from './owner-text.ts';
 import { requestText } from './text.ts';
+import { workflowDeclarations } from './workflows.ts';
 
 export type LanguageJobStorage = JobStorage & { deleteAll(): Promise<void> };
 
@@ -65,8 +70,14 @@ type JobRecord = {
   at: number;
   declarations: Declaration[];
   findings: Group[];
-  /** The number of the request last written. */
+  /** The findings for the owner action request: workflow declarations, and the ended lines. */
+  ownerFindings?: Group[];
+  ended?: Ended[];
+  /** Which request the `file` step writes; a record from before the owner action request reads as `request`. */
+  filing?: 'request' | 'owner';
+  /** The number of the request last written, and of the owner action request last written. */
   request: number | null;
+  ownerRequest?: number | null;
   batch: { id: string; startedAt: string };
 };
 
@@ -164,7 +175,11 @@ export class LanguageJob {
       at: 0,
       declarations: [],
       findings: [],
+      ownerFindings: [],
+      ended: [],
+      filing: 'request',
       request: null,
+      ownerRequest: null,
       batch: { id: '', startedAt: '' },
     };
   }
@@ -304,8 +319,13 @@ export class LanguageJob {
       for (const file of slice) {
         const blob = await this.read1<{ content?: unknown; encoding?: unknown }>(token, `/repos/${job.fullName}/git/blobs/${file.sha}`);
         if (blob.encoding !== 'base64' || typeof blob.content !== 'string') continue;
-        const declared = declaration(file.language, file.path, decode(blob.content));
-        if (declared) declarations.push(declared);
+        const text = decode(blob.content);
+        // A workflow file has no language of its own: each set-up input names one.
+        if (file.language === null) declarations.push(...workflowDeclarations(file.path, text));
+        else {
+          const declared = declaration(file.language, file.path, text);
+          if (declared) declarations.push(declared);
+        }
       }
     }
     const next = at + slice.length;
@@ -332,18 +352,36 @@ export class LanguageJob {
     }
     const raised = await languageRaised(this.installation, store, job.repositoryId);
     const today = new Date().toISOString().slice(0, 10);
-    const groups = findings(job.declarations, languages, today, new Set(raised.releases));
-    if (!groups.length) {
+    const files = job.declarations.filter(({ path }) => !isWorkflow(path));
+    const workflows = job.declarations.filter(({ path }) => isWorkflow(path));
+    const groups = findings(files, languages, today, new Set(raised.releases));
+    const ownerFindings = findings(workflows, languages, today, new Set(raised.owner.releases));
+    const ended = endedLines(job.declarations, languages, today, new Set(raised.owner.lines));
+    if (!groups.length && !ownerFindings.length && !ended.length) {
       this.log('language-check-clear', job, { declarations: job.declarations.length });
       return this.finish(job);
     }
     const batch = { id: crypto.randomUUID(), startedAt: new Date().toISOString() };
-    await this.advance(job, { step: 'file', findings: groups, request: raised.request, batch, restarts: 0 });
+    await this.advance(job, {
+      step: 'file',
+      findings: groups,
+      ownerFindings,
+      ended,
+      filing: groups.length ? 'request' : 'owner',
+      request: raised.request,
+      ownerRequest: raised.owner.request,
+      batch,
+      restarts: 0,
+    });
   }
 
   private async file(job: JobRecord): Promise<void> {
     const { repositoryId, fullName } = job;
-    const { findings: groups, batch } = job;
+    const { batch } = job;
+    const owned = job.filing === 'owner';
+    // A record from before the owner action request never has `filing` set to `owner`, so these are set when it is.
+    const groups = owned ? job.ownerFindings as Group[] : job.findings;
+    const ended = owned ? job.ended as Ended[] : [];
     const store = this.store();
     // The function may have been turned off, or the repository removed, since `decide`.
     const [settings] = await repositorySettings(this.env, this.installation, [{ id: repositoryId, fullName }], store.budget) as [RepositorySettings];
@@ -360,16 +398,17 @@ export class LanguageJob {
       await commit(this.storage, values, keys);
     };
     const { client, halted } = journaledClient({ token: () => this.token(repositoryId), journal, budget: MAX_STEP_CALLS, persist });
-    const { title, body, comment } = requestText(groups);
+    const { title, body, comment } = owned ? ownerText(groups, ended) : requestText(groups);
     const subject: Subject = { title, body, comment, assignee: owner.login };
     const run = {
-      marker: `<!-- nibfin-plus:language ${batch.id} -->`,
+      marker: `<!-- nibfin-plus:language${owned ? '-owner' : ''} ${batch.id} -->`,
       since: new Date(Date.parse(batch.startedAt) - SINCE_MARGIN_MS).toISOString(),
     };
     const unit = async (): Promise<Filed> => {
       const started = await startFiling({ client, repository: fullName, assignee: owner.login, run, setter: owner, subjects: [subject] });
       if ('failed' in started) return started.failed[0] as Filed;
-      if (job.request !== null) await useLastRequest(started.context, title, job.request);
+      const last = owned ? job.ownerRequest as number | null : job.request;
+      if (last !== null) await useLastRequest(started.context, title, last);
       return fileSubject(started.context, subject);
     };
     const outcome = await Promise.race([unit().then((filed) => ({ filed })), halted]);
@@ -383,8 +422,16 @@ export class LanguageJob {
       // Saved first, so that a step run again after recording answers its writes from the journal.
       await persist();
       const releases = groups.flatMap(({ language, releases: found }) => found.map(({ version }) => ({ language, version })));
-      await recordLanguage(this.installation, store, repositoryId, releases, number as number);
-      this.log('language-check-filed', job, { decision, issue: number, groups: groups.length });
+      const lines = ended.map(({ language, line }) => endedKey(language, line));
+      await recordLanguage(this.installation, store, repositoryId, releases, number as number, owned ? 'owner' : 'request', lines);
+      this.log(owned ? 'language-owner-filed' : 'language-check-filed', job, { decision, issue: number, groups: groups.length, ended: ended.length });
+      // Findings for the Owner are filed next, as a step of their own with a journal of its own; a function
+      // turned off meanwhile ends that step, which reads its state first.
+      if (!owned && (job.ownerFindings?.length || job.ended?.length)) {
+        const next = { id: crypto.randomUUID(), startedAt: new Date().toISOString() };
+        await commit(this.storage, { [JOB]: { ...job, filing: 'owner', batch: next, tries: 0, restarts: 0 } }, await this.journalKeys());
+        return this.storage.setAlarm(Date.now());
+      }
       return this.finish(job);
     }
     if (outcome.halt === 'error') throw outcome.error;

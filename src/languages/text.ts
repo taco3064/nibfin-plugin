@@ -12,12 +12,12 @@ export const TITLE = 'Language security updates';
 /** Room left under the body limit for the run marker. */
 const MARKER_ROOM = 200;
 
-const NAMES: Record<Language, string> = { node: 'Node.js', dotnet: '.NET', php: 'PHP', java: 'Java', go: 'Go', python: 'Python' };
+export const NAMES: Record<Language, string> = { node: 'Node.js', dotnet: '.NET', php: 'PHP', java: 'Java', go: 'Go', python: 'Python' };
 
-const REMINDER = 'If the production environment sets its language version outside this repository, '
+export const REMINDER = 'If the production environment sets its language version outside this repository, '
   + 'for example on the hosting platform, the Owner has to update it there.';
 
-function entry({ language, version, line, paths, releases, upgrade, omitted }: Group): string {
+export function entry({ language, version, line, paths, releases, upgrade, omitted }: Group): string {
   const lines = [
     `### ${NAMES[language]} ${code(version)}`,
     '',
@@ -40,7 +40,7 @@ const INTRO = 'Official security releases fix versions of language runtimes this
 const AGAIN = 'New security releases affect this repository:';
 
 /** Leaves out the oldest release of the group that lists the most; false when none can be left out. */
-function shorten(groups: Group[]): boolean {
+export function shorten(groups: Group[]): boolean {
   const most = Math.max(...groups.map((group) => group.releases.length));
   const longest = most > 1 ? groups.find((group) => group.releases.length === most) : undefined;
   if (!longest) return false;
