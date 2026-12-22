@@ -5,7 +5,7 @@
  * checks that the function is on and its owner is still admin, and reads the default branch's tree,
  * `read` reads the version files a few at a time, `decide` compares the declarations with the
  * shared release data, and `file` writes the request through a journaled client. Findings that only
- * the Owner can act on (versions set in workflow files, and version lines whose support has ended)
+ * the Owner can act on (versions set in workflow files, version lines whose support has ended, and Go or Python lines that only another line fixes)
  * go in a second request, filed by a second `file` step after the automatic request's. A step that fails
  * runs again, at most `MAX_TRIES` times; then the repository's check is kept pending and reported to
  * the shared matching object (`match.ts`), which asks for it again at the next GitHub event. The

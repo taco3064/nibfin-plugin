@@ -9,7 +9,7 @@
 import type { Language } from '../releases/source.ts';
 
 /** The base names of each language's version files. */
-/** .NET, PHP, Java, Go and Python version files are not read yet: only Node.js declarations are matched. */
+/** Only Node.js has version files; the other languages are read from workflow inputs, go.mod and container base images. */
 export const VERSION_FILES: Record<Language, readonly string[]> = { node: ['.nvmrc', '.node-version'], dotnet: [], php: [], java: [], go: [], python: [] };
 
 /** The most version files one check reads. */
