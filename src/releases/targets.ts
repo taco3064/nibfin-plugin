@@ -56,7 +56,7 @@ export function advance(
 ): { data: UpgradeData; sequence: number } | null {
   if (!previous && !fresh) return null;
   const day = startedAt.slice(0, 10);
-  const first = previous === null;
+  const first = !previous?.targets.length;
   const known = new Map((previous?.candidates ?? []).map(({ line, seen }) => [line, seen]));
   const candidates = fresh ? fresh.candidates.map((line) => ({ line, seen: known.get(line) ?? startedAt })) : (previous as UpgradeData).candidates;
   let support = fresh ? fresh.support : (previous as UpgradeData).support;
