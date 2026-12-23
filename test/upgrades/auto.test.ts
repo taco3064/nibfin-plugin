@@ -102,7 +102,12 @@ test('the request text has three variants, and notify output is the one without 
   assert.ok(!start.includes('Nibfin may add a comment'));
   assert.ok(!start.includes('before removing `pending`'));
   assert.ok(start.includes(`> ${LANGUAGE_GOAL}`));
-  assert.ok(start.includes('confirmed is in the project\'s Proposal'));
+  assert.ok(start.includes('Add this goal to the project\'s Proposal first, if it is not there yet: the upgrade Issues are planned from this request now.'));
+  assert.ok(!start.includes('confirmed is in'));
+  for (const body of [upgradeText(find([declared('node', 'a', '20')]), null).body, waits, start]) {
+    assert.ok(body.includes(`> ${LANGUAGE_GOAL}`));
+    assert.ok(/Add this goal to the project's Proposal (first|before removing `pending`)/.test(body));
+  }
   assert.ok(start.includes('### Declared in') && start.includes('An older `Language version upgrade` request'));
   assert.ok(!/R\d+\.\d+/.test(start + waits));
 });

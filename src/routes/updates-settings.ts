@@ -19,26 +19,33 @@ export const MISSING: Record<GateMissing, string> = {
 };
 
 type GateInput = { installation: number; repository: number };
+type AppConfig = { GITHUB_APP_ID: string; GITHUB_APP_PRIVATE_KEY: string };
 
-/**
- * Checks that the repository has an automated-test gate, reading its settings file with a fresh
- * token that can only read contents. Returns the repository's settings, or the answer to give:
- * 503 without the App configuration, 502 when GitHub cannot be read, and 409 naming what is missing
- * after `lead`. `prefix` starts the log reasons.
- */
-export async function checkGate(
-  { installation, repository }: GateInput,
-  env: Env,
-  budget: Budget,
-  fullName: string,
-  { lead, prefix }: { lead: string; prefix: 'updates' | 'upgrade-auto' },
-): Promise<RepositorySettings | Response> {
+/** The App configuration, or the 503 answer when it is missing. Checked before any budget or GitHub call. */
+export function appConfig(env: Env): AppConfig | Response {
   const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY } = env;
   if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY) {
     log('app-config-missing');
     return new Response('not configured', { status: 503 });
   }
-  const token = await installationTokenFor({ GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY }, installation, [repository], { contents: 'read' });
+  return { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY };
+}
+
+/**
+ * Checks that the repository has an automated-test gate, reading its settings file with a fresh
+ * token that can only read contents. Returns the repository's settings, or the answer to give:
+ * 502 when GitHub cannot be read, and 409 naming what is missing
+ * after `lead`. `prefix` starts the log reasons.
+ */
+export async function checkGate(
+  { installation, repository }: GateInput,
+  env: Env,
+  app: AppConfig,
+  budget: Budget,
+  fullName: string,
+  { lead, prefix }: { lead: string; prefix: 'updates' | 'upgrade-auto' },
+): Promise<RepositorySettings | Response> {
+  const token = await installationTokenFor(app, installation, [repository], { contents: 'read' });
   const config = token.ok ? await readNibfinConfig(token.data, fullName) : token;
   if (!config.ok) {
     log(`${prefix}-gate-unread`, { installation, step: config.step, status: config.status });
@@ -61,13 +68,15 @@ export async function saveUpdates(request: Request, env: Env): Promise<Response>
   if (form.get('added') !== 'yes') {
     return message(400, 'Tick that the upgrade rules are in your project\'s Proposal before turning this on.');
   }
+  const app = appConfig(env);
+  if (app instanceof Response) return app;
   const budget = new Budget();
   // The token and the read of the settings file are set aside before the lists draw on the budget.
   budget.takeGithub(2);
   const target = await connectionTarget(input, budget, 'updates-setting-refused');
   if (target instanceof Response) return target;
   try {
-    const checked = await checkGate(input, env, budget, target.fullName, {
+    const checked = await checkGate(input, env, app, budget, target.fullName, {
       lead: 'Dependency updates needs an automated-test gate, and none is set. Add one of these.',
       prefix: 'updates',
     });
