@@ -1,12 +1,13 @@
 /*
- * The routes that turn an alert function, or Language security updates, on and off for a repository. Only its admin may, checked
+ * The routes that turn an alert function, Language security updates or Language version upgrades on and off for a repository. Only its admin may, checked
  * live with the user's own token.
  */
 import type { Env } from '../index.ts';
 import { wakeLanguageCheck } from '../languages/wake.ts';
+import { wakeUpgradeCheck } from '../upgrades/wake.ts';
 import { Budget } from '../settings/budget.ts';
 import { log } from '../settings/log.ts';
-import { ALERT_FUNCTIONS, LANGUAGE_FUNCTION, putSection, turnOff, type AlertSection } from '../settings/store.ts';
+import { ALERT_FUNCTIONS, LANGUAGE_FUNCTION, UPGRADE_FUNCTION, putSection, turnOff, type AlertSection } from '../settings/store.ts';
 import { message, redirect } from './page.ts';
 import { connectionChange, connectionTarget, storeFailed } from './settings.ts';
 
@@ -14,7 +15,7 @@ import { connectionChange, connectionTarget, storeFailed } from './settings.ts';
 async function alertChange(request: Request, env: Env) {
   const input = await connectionChange(request, env);
   if (input instanceof Response) return input;
-  const name = [...ALERT_FUNCTIONS, LANGUAGE_FUNCTION].find((known) => known === input.form.get('function'));
+  const name = [...ALERT_FUNCTIONS, LANGUAGE_FUNCTION, UPGRADE_FUNCTION].find((known) => known === input.form.get('function'));
   if (!name) return message(400, 'The form is incomplete.');
   const budget = new Budget();
   const target = await connectionTarget(input, budget, 'alerts-setting-refused');
@@ -36,6 +37,8 @@ export async function saveAlerts(request: Request, env: Env): Promise<Response> 
     // An alert function that is saved on reads the alerts already open, started by the save itself.
     // Language security updates start to apply here too, and are checked once against the current data.
     if (name === LANGUAGE_FUNCTION) await wakeLanguageCheck(env, installation, [{ id: repository, fullName: target.fullName }]);
+    // Language version upgrades are checked the same way.
+    if (name === UPGRADE_FUNCTION) await wakeUpgradeCheck(env, installation, [{ id: repository, fullName: target.fullName }]);
   } catch {
     return storeFailed(installation);
   }

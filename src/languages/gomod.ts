@@ -26,11 +26,17 @@ function directive(lines: string[], key: string): string | null {
   return null;
 }
 
-/** The declarations the `go` and `toolchain` lines of one `go.mod` file give. */
-export function goModDeclarations(path: string, text: string): Declaration[] {
+/** The declarations of the `go` line and of the `toolchain` line of one `go.mod` file, each null when missing or unusable. */
+export function goModLines(path: string, text: string): { go: Declaration | null; toolchain: Declaration | null } {
   const lines = text.split(/\r?\n/).map((line) => (line.split('//')[0] as string).trimEnd());
   const go = directive(lines, 'go');
   const toolchain = directive(lines, 'toolchain');
   const name = toolchain !== null && toolchain.startsWith('go') ? (toolchain.slice(2).split('-')[0] as string) : null;
-  return [go === null ? null : goVersion(path, go), name === null ? null : goVersion(path, name)].filter((found) => found !== null);
+  return { go: go === null ? null : goVersion(path, go), toolchain: name === null ? null : goVersion(path, name) };
+}
+
+/** The declarations the `go` and `toolchain` lines of one `go.mod` file give. */
+export function goModDeclarations(path: string, text: string): Declaration[] {
+  const { go, toolchain } = goModLines(path, text);
+  return [go, toolchain].filter((found) => found !== null);
 }

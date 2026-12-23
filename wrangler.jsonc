@@ -28,6 +28,8 @@
   // LanguageReleases holds the shared public language release data, one object for all installations.
   // LanguageJob checks the repositories of one installation for Language security updates.
   // LanguageMatch matches every repository with Language security updates on against new releases, keeping ids only.
+  // UpgradeJob checks the repositories of one installation for Language version upgrades.
+  // UpgradeMatch matches every repository with Language version upgrades on against new upgrade numbers, keeping ids only.
   // UpdatesJob files one repository's Dependency updates request after a gated pass.
   "durable_objects": {
     "bindings": [
@@ -40,6 +42,8 @@
       { "name": "LANGUAGE_RELEASES", "class_name": "LanguageReleases" },
       { "name": "LANGUAGE_JOB", "class_name": "LanguageJob" },
       { "name": "LANGUAGE_MATCH", "class_name": "LanguageMatch" },
+      { "name": "UPGRADE_JOB", "class_name": "UpgradeJob" },
+      { "name": "UPGRADE_MATCH", "class_name": "UpgradeMatch" },
       { "name": "UPDATES_JOB", "class_name": "UpdatesJob" }
     ]
   },
@@ -52,7 +56,8 @@
     { "tag": "v6", "new_sqlite_classes": ["LanguageReleases"] },
     { "tag": "v7", "new_sqlite_classes": ["LanguageJob"] },
     { "tag": "v8", "new_sqlite_classes": ["UpdatesJob"] },
-    { "tag": "v9", "new_sqlite_classes": ["LanguageMatch"] }
+    { "tag": "v9", "new_sqlite_classes": ["LanguageMatch"] },
+    { "tag": "v10", "new_sqlite_classes": ["UpgradeJob", "UpgradeMatch"] }
   ],
   "vars": {
     // The Nibfin App bots, production and staging, whose Worker Proposal events are filed.

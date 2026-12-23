@@ -28,6 +28,7 @@ import type { Owner } from '../settings/defaults.ts';
 import { repositorySettings, type RepositorySettings } from '../settings/index.ts';
 import { ownerStillAdmin } from '../settings/mapping.ts';
 import { languageRaised, recordLanguage, setPause, type ObjectNamespace, type Store } from '../settings/store.ts';
+import type { UpgradeFinding } from '../upgrades/decide.ts';
 import { advisoryGroups, unfixedLines, type Unfixed } from './advisories.ts';
 import { byLanguageVersion, findings, type Group } from './affected.ts';
 import { globalJsonDeclaration } from './globaljson.ts';
@@ -48,6 +49,7 @@ export type LanguageJobEnv = {
   INSTALLATIONS?: ObjectNamespace;
   LANGUAGE_RELEASES?: JobNamespace;
   LANGUAGE_MATCH?: JobNamespace;
+  UPGRADE_MATCH?: JobNamespace;
 };
 
 /** The permissions of the job's tokens, which are limited to one repository. */
@@ -60,11 +62,11 @@ const NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /** A repository waiting for its check. `wakes` counts the asks, so that one made during a check is not lost. */
 /** `account` is the repository's owner when a person, from the wake; an entry from before it reads as null. */
-type Entry = { fullName: string; wakes: number; queuedAt: string; account?: Owner | null; pending?: true; unreported?: true };
+export type Entry = { fullName: string; wakes: number; queuedAt: string; account?: Owner | null; pending?: true; unreported?: true };
 
-type Step = 'prepare' | 'read' | 'decide' | 'file';
+export type Step = 'prepare' | 'read' | 'decide' | 'file';
 
-type JobRecord = {
+export type JobRecord = {
   repositoryId: number;
   fullName: string;
   /** The repository's owner when a person, copied from the entry; a record from before it reads as null. */
@@ -92,10 +94,13 @@ type JobRecord = {
   request: number | null;
   ownerRequest?: number | null;
   batch: { id: string; startedAt: string };
+  /** The findings of a Language version upgrades check, and how many of them are filed. */
+  upgrades?: UpgradeFinding[];
+  filed?: number;
 };
 
-const JOB = 'job';
-const JOURNAL = 'journal';
+export const JOB = 'job';
+export const JOURNAL = 'journal';
 const INSTALLATION = 'installation';
 const queueKey = (repositoryId: number) => `queue:${repositoryId}`;
 
@@ -108,28 +113,35 @@ function validAccount(value: unknown): Owner | null {
   return isPositive(id) && typeof login === 'string' && login !== '' ? { id, login } : null;
 }
 
-const isPositive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+export const isPositive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
 /** The text of a Base64 blob. */
-function decode(content: string): string {
+export function decode(content: string): string {
   const binary = atob(content.replace(/\s/g, ''));
   return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
 }
 
 export class LanguageJob {
-  private readonly storage: LanguageJobStorage;
-  private readonly env: LanguageJobEnv;
+  protected readonly storage: LanguageJobStorage;
+  protected readonly env: LanguageJobEnv;
+  /** The function this job checks, the prefix of its log reasons and the matching object it reports to. */
+  protected readonly functionName: 'language' | 'language-upgrade' = 'language';
+  protected readonly prefix: string = 'language';
   /** Whether a step is running now. */
-  private busy = false;
-  private installation = 0;
+  protected busy = false;
+  protected installation = 0;
   /** The scopes of the drops under way: no check of them is reported or marked pending meanwhile. */
-  private dropping: (number[] | 'all')[] = [];
+  protected dropping: (number[] | 'all')[] = [];
   /** The report of failed checks under way. */
-  private reporting: Promise<void> | null = null;
+  protected reporting: Promise<void> | null = null;
 
   constructor(state: { storage: LanguageJobStorage }, env: LanguageJobEnv) {
     this.storage = state.storage;
     this.env = env;
+  }
+
+  protected matchBinding(): JobNamespace | undefined {
+    return this.env.LANGUAGE_MATCH;
   }
 
   /** `/wake` asks for checks, `/drop` deletes them. */
@@ -139,7 +151,7 @@ export class LanguageJob {
     return this.wake(input as WakeInput);
   }
 
-  private async wake({ installationId, repositories }: WakeInput): Promise<Response> {
+  protected async wake({ installationId, repositories }: WakeInput): Promise<Response> {
     if (!isPositive(installationId) || !Array.isArray(repositories)) return new Response('bad input', { status: 400 });
     const values: Record<string, unknown> = {};
     const queued = await this.queue();
@@ -171,13 +183,13 @@ export class LanguageJob {
    * is in flight is awaited, and none starts for the scope, so the matching object holds nothing of it
    * afterwards. A failure answers 500 and deletes nothing more, so that the removal is delivered again.
    */
-  private async drop({ repositories, installationId }: DropInput): Promise<Response> {
+  protected async drop({ repositories, installationId }: DropInput): Promise<Response> {
     this.dropping.push(repositories);
     let answer: Response;
     try {
       await this.reporting?.catch(() => {});
       const known = installationId ?? await this.storage.get<number>(INSTALLATION);
-      if (isPositive(known)) await dropMatching(this.env.LANGUAGE_MATCH, known, repositories);
+      if (isPositive(known)) await dropMatching(this.matchBinding(), known, repositories);
       if (repositories === 'all') {
         await this.storage.deleteAll();
       } else {
@@ -194,12 +206,12 @@ export class LanguageJob {
     return answer;
   }
 
-  private isDropping(repositoryId: number): boolean {
+  protected isDropping(repositoryId: number): boolean {
     return this.dropping.some((scope) => scope === 'all' || scope.includes(repositoryId));
   }
 
   /** Reports the checks that are pending and not yet reported, once at a time. Throws when the matching object fails. */
-  private report(): Promise<void> {
+  protected report(): Promise<void> {
     if (this.reporting) return this.reporting;
     if (this.dropping.includes('all')) return Promise.resolve();
     const run = this.sendReport().finally(() => {
@@ -209,14 +221,14 @@ export class LanguageJob {
     return run;
   }
 
-  private async sendReport(): Promise<void> {
+  protected async sendReport(): Promise<void> {
     const waiting = (queued: Map<number, Entry>) => [...queued].filter(([id, entry]) => entry.pending && entry.unreported && !this.isDropping(id));
     const ids = waiting(await this.queue()).map(([id]) => id);
     if (!ids.length) return;
     try {
-      await reportPending(this.env.LANGUAGE_MATCH, this.installation, ids);
+      await reportPending(this.matchBinding(), this.installation, ids);
     } catch (error) {
-      console.log(JSON.stringify({ reason: 'language-pending-unreported', installation: this.installation, repositories: ids.length }));
+      console.log(JSON.stringify({ reason: `${this.prefix}-pending-unreported`, installation: this.installation, repositories: ids.length }));
       throw error;
     }
     const values: Record<string, unknown> = {};
@@ -227,13 +239,13 @@ export class LanguageJob {
   }
 
   /** The queued repositories by id. */
-  private async queue(): Promise<Map<number, Entry>> {
+  protected async queue(): Promise<Map<number, Entry>> {
     const found = await this.storage.list({ prefix: 'queue:' });
     return new Map([...found].map(([key, entry]) => [Number(key.slice('queue:'.length)), entry as Entry]));
   }
 
   /** Starts the check of the oldest repository that is not pending, when there is one. */
-  private async begin(): Promise<JobRecord | null> {
+  protected async begin(): Promise<JobRecord | null> {
     const waiting = [...await this.queue()].filter(([, entry]) => !entry.pending)
       .sort(([a, x], [b, y]) => x.queuedAt.localeCompare(y.queuedAt) || a - b);
     const head = waiting[0];
@@ -243,7 +255,7 @@ export class LanguageJob {
     return job;
   }
 
-  private fresh(repositoryId: number, { fullName, wakes, account }: Entry): JobRecord {
+  protected fresh(repositoryId: number, { fullName, wakes, account }: Entry): JobRecord {
     return {
       repositoryId,
       fullName,
@@ -281,14 +293,14 @@ export class LanguageJob {
       await this.run({ ...job, tries });
     } catch (error) {
       if (tries >= MAX_TRIES) return await this.giveUp(job);
-      this.log('language-check-retried', job);
+      this.log(`${this.prefix}-check-retried`, job);
       throw error;
     } finally {
       this.busy = false;
     }
   }
 
-  private run(job: JobRecord): Promise<void> {
+  protected run(job: JobRecord): Promise<void> {
     switch (job.step) {
       case 'prepare':
         return this.prepare(job);
@@ -301,42 +313,42 @@ export class LanguageJob {
     }
   }
 
-  private credentials(): AppCredentials {
+  protected credentials(): AppCredentials {
     const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY } = this.env;
     if (!GITHUB_APP_ID || !GITHUB_APP_PRIVATE_KEY) throw new Error('the App credentials are missing');
     return { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY };
   }
 
   /** The installation object, for the calls of one step. */
-  private store(): Store {
+  protected store(): Store {
     if (!this.env.INSTALLATIONS) throw new Error('a Durable Object binding is missing');
     return { objects: this.env.INSTALLATIONS, budget: new Budget(0, 3) };
   }
 
-  private async token(repositoryId: number): Promise<string> {
+  protected async token(repositoryId: number): Promise<string> {
     const issued = await installationTokenFor(this.credentials(), this.installation, [repositoryId], { ...PERMISSIONS });
     if (!issued.ok) throw new CallFailed('GitHub App token could not be minted', issued);
     return issued.data;
   }
 
-  private async read1<T>(token: string, path: string): Promise<T> {
+  protected async read1<T>(token: string, path: string): Promise<T> {
     const answer = await githubRequest({ step: 'config', method: 'GET', path, bearer: token });
     if (!answer.ok) throw new CallFailed('a GitHub read failed', answer);
     return answer.data as T;
   }
 
-  private async journalKeys(): Promise<string[]> {
+  protected async journalKeys(): Promise<string[]> {
     return [...(await this.storage.list({ prefix: `${JOURNAL}:` })).keys()];
   }
 
   /** Persists the next step and sets the alarm that runs it. */
-  private async advance(job: JobRecord, next: Partial<JobRecord>): Promise<void> {
+  protected async advance(job: JobRecord, next: Partial<JobRecord>): Promise<void> {
     await commit(this.storage, { [JOB]: { ...job, ...next, tries: 0 } });
     await this.storage.setAlarm(Date.now());
   }
 
   /** Ends the check. When the repository was woken during it, it starts again; otherwise its entry goes. */
-  private async finish(job: JobRecord): Promise<void> {
+  protected async finish(job: JobRecord): Promise<void> {
     const entry = (await this.queue()).get(job.repositoryId);
     if (entry && entry.wakes !== job.wakes) {
       await commit(this.storage, { [JOB]: this.fresh(job.repositoryId, entry) }, await this.journalKeys());
@@ -347,14 +359,14 @@ export class LanguageJob {
   }
 
   /** Sets the alarm when a check is left to run. */
-  private async more(): Promise<void> {
+  protected async more(): Promise<void> {
     const left = await this.storage.get<JobRecord>(JOB) ?? [...await this.queue()].find(([, entry]) => !entry.pending);
     if (left) await this.storage.setAlarm(Date.now());
   }
 
   /** Keeps the repository's check pending, and goes on with the others. */
-  private async giveUp(job: JobRecord): Promise<void> {
-    this.log('language-check-pending', job);
+  protected async giveUp(job: JobRecord): Promise<void> {
+    this.log(`${this.prefix}-check-pending`, job);
     const entry = (await this.queue()).get(job.repositoryId);
     // A wake since the check started asks for a fresh one, not a pending one.
     // Not while a removal of the repository is under way: it must not come back as pending.
@@ -365,11 +377,11 @@ export class LanguageJob {
     if (mark) await this.report();
   }
 
-  private async prepare(job: JobRecord): Promise<void> {
+  protected async prepare(job: JobRecord): Promise<void> {
     const { repositoryId, fullName } = job;
     const store = this.store();
     const [settings] = await repositorySettings(this.env, this.installation, [{ id: repositoryId, fullName }], store.budget, job.account ?? null) as [RepositorySettings];
-    const state = settings.functions.language;
+    const state = settings.functions[this.functionName];
     if (state.state !== 'on') return this.finish(job);
 
     const token = await this.token(repositoryId);
@@ -377,11 +389,11 @@ export class LanguageJob {
     const admin = await ownerStillAdmin(this.credentials(), repository, state.owner, token);
     if (!admin.ok) {
       if (admin.reason !== 'inactive') throw new CallFailed('the owner\'s permission could not be read', admin);
-      this.log('language-setting-inactive', job);
-      await setPause(this.installation, store, 'language', repositoryId, state.owner.id);
+      this.log(`${this.prefix}-setting-inactive`, job);
+      await setPause(this.installation, store, this.functionName, repositoryId, state.owner.id);
       return this.finish(job);
     }
-    if (state.paused) await setPause(this.installation, store, 'language', repositoryId, null);
+    if (state.paused) await setPause(this.installation, store, this.functionName, repositoryId, null);
 
     const { default_branch: branch } = await this.read1<{ default_branch?: unknown }>(token, `/repos/${fullName}`);
     if (typeof branch !== 'string' || !branch || branch.length > 255) throw new Error('the default branch is unusable');
@@ -390,13 +402,13 @@ export class LanguageJob {
       `/repos/${fullName}/git/trees/${branch.split('/').map(encodeURIComponent).join('/')}?recursive=1`,
     );
     if (!Array.isArray(tree.tree)) throw new Error('the tree answer is unusable');
-    if (tree.truncated === true) this.log('language-tree-truncated', job);
-    const { files, capped } = versionFiles(tree.tree);
-    if (capped) this.log('language-files-capped', job, { files: files.length });
+    if (tree.truncated === true) this.log(`${this.prefix}-tree-truncated`, job);
+    const { files, capped } = this.files(tree.tree);
+    if (capped) this.log(`${this.prefix}-files-capped`, job, { files: files.length });
     await this.advance(job, { step: 'read', files, at: 0, declarations: [] });
   }
 
-  private async read(job: JobRecord): Promise<void> {
+  protected async read(job: JobRecord): Promise<void> {
     const { files, at } = job;
     const slice = files.slice(at, at + FILES_PER_STEP);
     const declarations = [...job.declarations];
@@ -406,22 +418,30 @@ export class LanguageJob {
         const blob = await this.read1<{ content?: unknown; encoding?: unknown }>(token, `/repos/${job.fullName}/git/blobs/${file.sha}`);
         if (blob.encoding !== 'base64' || typeof blob.content !== 'string') continue;
         const text = decode(blob.content);
-        // A workflow file has no language of its own: each set-up input names one.
-        if (file.kind === 'container') declarations.push(...imageDeclarations(file.path, text));
-        else if (file.kind === 'go.mod') declarations.push(...goModDeclarations(file.path, text));
-        else if (file.language === null) declarations.push(...workflowDeclarations(file.path, text));
-        else {
-          const declared = file.language === 'dotnet' ? globalJsonDeclaration(file.path, text) : declaration(file.language, file.path, text);
-          if (declared) declarations.push(declared);
-        }
+        declarations.push(...this.parse(file, text));
       }
     }
     const next = at + slice.length;
     await this.advance(job, { step: next < files.length ? 'read' : 'decide', at: next, declarations });
   }
 
+  /** The version files of a tree; the hook an upgrade check replaces. */
+  protected files(tree: unknown[]): { files: VersionFile[]; capped: boolean } {
+    return versionFiles(tree);
+  }
+
+  /** The declarations one file gives. */
+  protected parse(file: VersionFile, text: string): Declaration[] {
+    // A workflow file has no language of its own: each set-up input names one.
+    if (file.kind === 'container') return imageDeclarations(file.path, text);
+    if (file.kind === 'go.mod') return goModDeclarations(file.path, text);
+    if (file.language === null) return workflowDeclarations(file.path, text);
+    const declared = file.language === 'dotnet' ? globalJsonDeclaration(file.path, text) : declaration(file.language, file.path, text);
+    return declared ? [declared] : [];
+  }
+
   /** The stored release data of the languages. */
-  private async releaseData(): Promise<LanguageData[]> {
+  protected async releaseData(): Promise<LanguageData[]> {
     const releases = this.env.LANGUAGE_RELEASES;
     if (!releases) throw new Error('a Durable Object binding is missing');
     const answer = await releases.get(releases.idFromName(SHARED)).fetch(new Request('https://releases.internal/data'));
@@ -431,7 +451,7 @@ export class LanguageJob {
     return languages as LanguageData[];
   }
 
-  private async decide(job: JobRecord): Promise<void> {
+  protected async decide(job: JobRecord): Promise<void> {
     const store = this.store();
     const languages = await this.releaseData();
     if (!languages.length) {
@@ -469,7 +489,7 @@ export class LanguageJob {
     });
   }
 
-  private async file(job: JobRecord): Promise<void> {
+  protected async file(job: JobRecord): Promise<void> {
     const { repositoryId, fullName } = job;
     const { batch } = job;
     const owned = job.filing === 'owner';
@@ -540,7 +560,7 @@ export class LanguageJob {
   }
 
   /** One JSON line of a fixed reason, ids, a step and counts: never a token, a file's content or a path. */
-  private log(reason: string, job: JobRecord, fields: Record<string, unknown> = {}): void {
+  protected log(reason: string, job: JobRecord, fields: Record<string, unknown> = {}): void {
     console.log(JSON.stringify({ reason, installation: this.installation, repository: job.repositoryId, step: job.step, ...fields }));
   }
 }

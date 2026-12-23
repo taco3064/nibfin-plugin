@@ -11,7 +11,9 @@
 import type { Alert } from '../alerts/types.ts';
 import { AlertScans, scanKey } from './alert-scans.ts';
 import type { Budget } from './budget.ts';
-import { LanguageRecords, type RaisedRelease } from './languages.ts';
+import type { Command } from './commands.ts';
+import { LanguageRecords } from './languages.ts';
+import { UpgradeRecords } from './upgrade-records.ts';
 import { SentryAuths, type SentryAuth, type SentryAuthSummary, type SentryChoice, type SentryTarget, type SentryToken } from './sentry-auth.ts';
 import type { PublicConnection } from '../sentry/connection.ts';
 import type { AppEnv } from '../sentry/integration.ts';
@@ -19,6 +21,7 @@ import type { Env } from '../index.ts';
 import {
   ALERT_FUNCTIONS,
   LANGUAGE_FUNCTION,
+  UPGRADE_FUNCTION,
   resolveState,
   type AlertFunction,
   type Choice,
@@ -26,11 +29,11 @@ import {
   type Owner,
 } from './defaults.ts';
 import { UpdatesRecords } from './updates-records.ts';
-import { PAUSABLE_FUNCTIONS, type GateMissing, type PausableFunction } from './updates.ts';
+import { PAUSABLE_FUNCTIONS, type PausableFunction } from './updates.ts';
 
-export { ALERT_FUNCTIONS, LANGUAGE_FUNCTION, type AlertFunction };
+export { ALERT_FUNCTIONS, LANGUAGE_FUNCTION, UPGRADE_FUNCTION, type AlertFunction };
 
-export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql', 'dependabot', 'language', 'updates'] as const;
+export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql', 'dependabot', 'language', 'language-upgrade', 'updates'] as const;
 export type FunctionName = (typeof FUNCTIONS)[number];
 
 export type RepositoryRef = { installationId: number; repositoryId: number; fullName: string };
@@ -190,50 +193,6 @@ const isPausableFunction = (name: FunctionName): name is PausableFunction =>
 
 const notionSection = (entry: RepositoryEntry | undefined) => entry?.sections.notion as NotionSection | undefined;
 
-type Command =
-  | { command: 'get-repositories'; ids: number[] }
-  | { command: 'put-section'; installationId: number; repositoryId: number; fullName: string; section: FunctionName; value: unknown }
-  | { command: 'delete-section'; repositoryId: number; section: FunctionName }
-  | { command: 'turn-off'; repositoryId: number; fullName: string; section: DefaultFunction; value: Choice }
-  | { command: 'record-owner'; repositoryIds: number[] | null; owner: Owner }
-  | { command: 'set-pause'; installationId: number; function: PausableFunction; repositoryId: number; ownerId: number | null; stamp?: string }
-  | { command: 'put-mapping'; mapping: Mapping }
-  | { command: 'delete-mapping'; function: FunctionName; sourceRepositoryId: number }
-  | { command: 'put-link'; link: Link }
-  | { command: 'drop'; links: string[]; mappings: MappingDrop[] }
-  | { command: 'plan-removal'; installationId: number; scope: Scope }
-  | { command: 'finish-removal'; scope: Scope; done: number[]; workspaces: string[]; sentry: string[] }
-  | { command: 'language-raised'; repositoryId: number }
-  | { command: 'record-language'; repositoryId: number; releases: RaisedRelease[]; request: number | null; kind?: 'request' | 'owner'; lines?: string[]; account?: Owner | null }
-  | { command: 'updates-filed'; repositoryId: number }
-  | { command: 'record-updates'; repositoryId: number; request: number }
-  | { command: 'updates-gate'; repositoryId: number; setAt: string; missing: GateMissing[] | null }
-  | { command: 'put-sentry-auth'; sentryInstallation: string; auth: SentryAuth }
-  | { command: 'list-sentry-auths' }
-  | { command: 'sentry-token'; sentryInstallation: string; userId: number | null; rejected: string | null }
-  | { command: 'save-sentry-project'; repositoryId: number; fullName: string; userId: number; section: PublicConnection }
-  | { command: 'sentry-target'; sentryInstallation: string; projectId: string }
-  | { command: 'remove-sentry-auth'; sentryInstallation: string; userId: number | null }
-  | { command: 'put-notion-auth'; auth: NotionAuth }
-  | { command: 'list-notion-auths' }
-  | { command: 'get-notion-auth'; key: NotionAuthKey }
-  | { command: 'put-notion-section'; repositoryId: number; fullName: string; section: NotionSection }
-  | { command: 'delete-notion-section'; repositoryId: number }
-  | { command: 'notion-target'; repositoryId: number; workspaceId: string; pageId: string }
-  | { command: 'swap-notion-token'; key: NotionAuthKey; usedRefreshToken: string | null; next: NotionTokens }
-  | { command: 'plan-notion-revoke'; key: NotionAuthKey }
-  | { command: 'finish-notion-revoke'; key: NotionAuthKey }
-  | ({ command: 'raise-alert'; alert: Alert; reopened: boolean } & AlertScope)
-  | ({ command: 'dismiss-alert'; number: number } & AlertScope)
-  | ({ command: 'waiting-alerts' } & AlertScope)
-  | { command: 'due-alert-scans'; repositoryId: number; account?: Owner | null }
-  | ({ command: 'claim-alert-scan'; stamp: string } & AlertScope)
-  | ({ command: 'release-alert-scan'; stamp: string } & AlertScope)
-  | ({ command: 'raise-read-alerts'; stamp: string; alerts: Alert[]; last: boolean } & AlertScope)
-  | { command: 'start-alert-scans'; installationId: number; repositories: ScanRepository[] }
-  | { command: 'permissions-accepted'; installationId: number; repositories: ScanRepository[] }
-  | ({ command: 'settle-alerts'; alerts: SettledAlert[]; filed: boolean; request: number | null } & AlertScope);
-
 /** The most keys one storage call takes. */
 export const MAX_KEYS = 128;
 
@@ -260,6 +219,7 @@ export class PlusInstallation {
   private readonly storage: ObjectStorage;
   private readonly sentry: SentryAuths;
   private readonly languages: LanguageRecords;
+  private readonly upgrades: UpgradeRecords;
   private readonly updates: UpdatesRecords;
   private readonly scans: AlertScans;
 
@@ -272,6 +232,7 @@ export class PlusInstallation {
     this.scans = new AlertScans(state.storage, { state: (scope) => this.alertState(scope), jobs: env.ALERT_JOB });
     this.sentry = new SentryAuths(state.storage, env);
     this.languages = new LanguageRecords(state.storage);
+    this.upgrades = new UpgradeRecords(state.storage);
     this.updates = new UpdatesRecords(state.storage);
   }
 
@@ -310,6 +271,10 @@ export class PlusInstallation {
         return this.languages.raised(command.repositoryId);
       case 'record-language':
         return this.recordLanguage(command);
+      case 'upgrade-raised':
+        return this.upgrades.raised(command.repositoryId);
+      case 'record-upgrade':
+        return this.recordUpgrade(command);
       case 'updates-filed':
         return this.updates.filed(command.repositoryId);
       case 'record-updates':
@@ -441,6 +406,7 @@ export class PlusInstallation {
   private async turnOff({ repositoryId, fullName, section, value }: Extract<Command, { command: 'turn-off' }>) {
     if (isAlertFunction(section)) await this.removeAlerts({ function: section, repositoryId });
     if (section === LANGUAGE_FUNCTION) await this.remove(await this.languages.keys((id) => id === repositoryId));
+    if (section === UPGRADE_FUNCTION) await this.remove(await this.upgrades.keys((id) => id === repositoryId));
     return this.putSection({ repositoryId, fullName, section, value });
   }
 
@@ -491,7 +457,7 @@ export class PlusInstallation {
   }
 
   /** The entry of the repository, and whether and for whom an alert function is on there. */
-  private async alertState({ function: name, repositoryId, account }: Omit<AlertScope, 'function'> & { function: AlertFunction | typeof LANGUAGE_FUNCTION }) {
+  private async alertState({ function: name, repositoryId, account }: Omit<AlertScope, 'function'> & { function: AlertFunction | typeof LANGUAGE_FUNCTION | typeof UPGRADE_FUNCTION }) {
     const entry = await this.getOne<RepositoryEntry>(repositoryKey(repositoryId));
     const { owners, pauses } = await this.ownership([repositoryId]);
     const choice = entry?.sections[name] as AlertSection | undefined;
@@ -503,6 +469,13 @@ export class PlusInstallation {
   private async recordLanguage({ repositoryId, releases, request, kind, lines, account }: Extract<Command, { command: 'record-language' }>) {
     if (!(await this.alertState({ function: LANGUAGE_FUNCTION, repositoryId, account })).owner) return 'off';
     await this.languages.record(repositoryId, releases, request, kind, lines);
+    return 'recorded';
+  }
+
+  /** Records a raised target, unless the function is no longer on: nothing written after a turn-off outlives it. */
+  private async recordUpgrade({ repositoryId, language, target, ends, request, account }: Extract<Command, { command: 'record-upgrade' }>) {
+    if (!(await this.alertState({ function: UPGRADE_FUNCTION, repositoryId, account })).owner) return 'off';
+    await this.upgrades.record(repositoryId, language, target, ends, request);
     return 'recorded';
   }
 
@@ -783,6 +756,7 @@ export class PlusInstallation {
     // The alert records go with their repository, also one whose Notion section is kept.
     keys.push(...await this.alertKeys(scope));
     keys.push(...await this.languages.keys((id) => covers(scope, id)));
+    keys.push(...await this.upgrades.keys((id) => covers(scope, id)));
     keys.push(...await this.updates.keys((id) => covers(scope, id)));
     const paused = [...(await this.storage.list({ prefix: 'paused:' })).keys()];
     keys.push(...paused.filter((key) => covers(scope, Number(key.split(':')[2]))));

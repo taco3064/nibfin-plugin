@@ -1,5 +1,5 @@
 /*
- * The functions that are on without a saved choice: Worker Proposal sync, the alert functions and Language security updates.
+ * The functions that are on without a saved choice: Worker Proposal sync, the alert functions, Language security updates and Language version upgrades.
  * Each has an owner, who is assigned its requests. This is the one place that decides whether such
  * a function is on for a repository, and who owns it; every reader uses it.
  */
@@ -12,7 +12,10 @@ export type AlertFunction = (typeof ALERT_FUNCTIONS)[number];
 /** The function that files security releases of language runtimes the repository declares. */
 export const LANGUAGE_FUNCTION = 'language' as const;
 
-export const DEFAULT_FUNCTIONS = ['proposal', ...ALERT_FUNCTIONS, LANGUAGE_FUNCTION] as const;
+/** The function that files a request, which waits for a decision, when a repository declares an older language line than the target. */
+export const UPGRADE_FUNCTION = 'language-upgrade' as const;
+
+export const DEFAULT_FUNCTIONS = ['proposal', ...ALERT_FUNCTIONS, LANGUAGE_FUNCTION, UPGRADE_FUNCTION] as const;
 export type DefaultFunction = (typeof DEFAULT_FUNCTIONS)[number];
 
 /** A GitHub user. */

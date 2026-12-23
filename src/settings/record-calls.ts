@@ -8,6 +8,7 @@ import type { Claimed } from './alert-scans.ts';
 import type { Raised, RaisedRelease } from './languages.ts';
 import type { AlertFunction, Owner } from './defaults.ts';
 import { send, type AlertScope, type ScanRepository, type SettledAlert, type Store, type WaitingAlerts } from './store.ts';
+import type { UpgradeRaised } from './upgrade-records.ts';
 import type { UpdatesFiled } from './updates-records.ts';
 import type { GateMissing } from './updates.ts';
 
@@ -76,6 +77,22 @@ export const recordLanguage = (
   lines?: string[],
   account: Owner | null = null,
 ) => send<'off' | 'recorded'>(installationId, store, { command: 'record-language', repositoryId, releases, request, kind, lines, account });
+
+/** The targets already raised for a repository, by `<language>:<target line>`. */
+export const upgradeRaised = (installationId: number, store: Store, repositoryId: number) =>
+  send<UpgradeRaised>(installationId, store, { command: 'upgrade-raised', repositoryId });
+
+/** Records a raised target; 'off' when the function is no longer on, and nothing is written. */
+export const recordUpgrade = (
+  installationId: number,
+  store: Store,
+  repositoryId: number,
+  language: string,
+  target: string,
+  ends: string[],
+  request: number,
+  account: Owner | null = null,
+) => send<'off' | 'recorded'>(installationId, store, { command: 'record-upgrade', repositoryId, language, target, ends, request, account });
 
 /** When and as which Issue Plus last filed the Dependency updates request of a repository; null if never. */
 export const updatesFiled = (installationId: number, store: Store, repositoryId: number) =>

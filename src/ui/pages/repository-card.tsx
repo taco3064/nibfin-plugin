@@ -5,6 +5,7 @@ import { functionStatuses, type Status } from '../section-status.ts';
 import { AlertsSection } from '../sections/alerts.tsx';
 import { FilingSection } from '../sections/filing.tsx';
 import { LanguageSection } from '../sections/language.tsx';
+import { LanguageUpgradeSection } from '../sections/language-upgrade.tsx';
 import { MappingRow } from '../sections/mapping-row.tsx';
 import { type Connections, NotionSection } from '../sections/notion.tsx';
 import { ProposalSection } from '../sections/proposal.tsx';
@@ -27,7 +28,8 @@ export function RepositoryCard({ repository, installation: owner, origin, connec
   const { id, fullName, sections, mappings } = repository;
   const others = mappings.filter((mapping) => mapping.function !== 'retest');
   // One status for each function, in the order of the functions.
-  const [retest, filing, notion, proposal, sentry, codeql, dependabot, language, updates] = functionStatuses(repository) as [
+  const [retest, filing, notion, proposal, sentry, codeql, dependabot, language, upgrade, updates] = functionStatuses(repository) as [
+    Status,
     Status,
     Status,
     Status,
@@ -57,6 +59,7 @@ export function RepositoryCard({ repository, installation: owner, origin, connec
         <AlertsSection name="codeql" installation={owner} repository={repository} status={codeql} />
         <AlertsSection name="dependabot" installation={owner} repository={repository} status={dependabot} />
         <LanguageSection installation={installation} repository={repository} status={language} />
+        <LanguageUpgradeSection installation={installation} repository={repository} status={upgrade} />
         <UpdatesSection installation={installation} repository={repository} status={updates} />
       </div>
       {others.length > 0 && (

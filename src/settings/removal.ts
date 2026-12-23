@@ -10,6 +10,7 @@
 import { Budget, MAX_REMOVAL_INSTALLATIONS } from './budget.ts';
 import type { JobNamespace } from '../index.ts';
 import { dropLanguageChecks } from '../languages/wake.ts';
+import { dropUpgradeChecks } from '../upgrades/wake.ts';
 import { dropPages } from '../notion/workspace.ts';
 import { dropSentryIndex } from '../sentry/installation.ts';
 import { drop, finishRemoval, planRemoval, type ObjectNamespace, type Scope } from './store.ts';
@@ -24,6 +25,7 @@ export async function removeData(
   scope: Scope,
   sentry?: ObjectNamespace,
   language?: JobNamespace,
+  upgrade?: JobNamespace,
 ): Promise<Removal> {
   const store = { objects, budget: new Budget(0, MAX_REMOVAL_INSTALLATIONS + 2) };
   let kept = 0;
@@ -65,6 +67,7 @@ export async function removeData(
     }
     try {
       await dropLanguageChecks(language, installationId, scope);
+      await dropUpgradeChecks(upgrade, installationId, scope);
     } catch {
       failed = true;
     }
