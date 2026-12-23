@@ -94,7 +94,7 @@ let requested: string[];
 let logs: string[];
 let now: number;
 
-const make = (list: readonly ReleaseSource[]) => new LanguageReleases({ storage }, {}, list);
+const make = (list: readonly ReleaseSource[]) => new LanguageReleases({ storage }, {}, list, []);
 const stored = (language: string) => storage.data.get(`data:${language}`) as LanguageData | undefined;
 const notices = (language: string) => stored(language)?.advisories.map(({ id, notice }) => [id, notice]);
 const parts = () => [...storage.data.keys()].filter((key) => key.startsWith('part:'));

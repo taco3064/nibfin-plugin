@@ -56,7 +56,7 @@ const second = (): ReleaseSource => ({
   combine: ([text]) => (text === 'nocombine' ? null : { releases: [], lines: [{ line: String(text), end: null }], advisories: [] }),
 });
 
-const make = (list: readonly ReleaseSource[] = [nodeSource]) => new LanguageReleases({ storage }, {}, list);
+const make = (list: readonly ReleaseSource[] = [nodeSource]) => new LanguageReleases({ storage }, {}, list, []);
 const poke = (object: LanguageReleases) => object.fetch();
 const data = () => storage.data.get('data:node') as LanguageData | undefined;
 const reasons = () => logs.map((line) => (JSON.parse(line) as { reason: string }).reason);
