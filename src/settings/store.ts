@@ -9,9 +9,9 @@
  * target the link was written for.
  */
 import type { Alert } from '../alerts/types.ts';
-import { AlertScans, scanKey, type Claimed, type Scan } from './alert-scans.ts';
+import { AlertScans, scanKey } from './alert-scans.ts';
 import type { Budget } from './budget.ts';
-import { LanguageRecords, type Raised, type RaisedRelease } from './languages.ts';
+import { LanguageRecords, type RaisedRelease } from './languages.ts';
 import { SentryAuths, type SentryAuth, type SentryAuthSummary, type SentryChoice, type SentryTarget, type SentryToken } from './sentry-auth.ts';
 import type { PublicConnection } from '../sentry/connection.ts';
 import type { AppEnv } from '../sentry/integration.ts';
@@ -25,7 +25,7 @@ import {
   type DefaultFunction,
   type Owner,
 } from './defaults.ts';
-import { UpdatesRecords, type UpdatesFiled } from './updates-records.ts';
+import { UpdatesRecords } from './updates-records.ts';
 import { PAUSABLE_FUNCTIONS, type GateMissing, type PausableFunction } from './updates.ts';
 
 export { ALERT_FUNCTIONS, LANGUAGE_FUNCTION, type AlertFunction };
@@ -231,10 +231,8 @@ type Command =
   | ({ command: 'release-alert-scan'; stamp: string } & AlertScope)
   | ({ command: 'raise-read-alerts'; stamp: string; alerts: Alert[]; last: boolean } & AlertScope)
   | { command: 'start-alert-scans'; installationId: number; repositories: ScanRepository[] }
-  | { command: 'permissions-accepted'; installationId: number; repositories: ScanRepository[] }  | ({ command: 'settle-alerts'; alerts: SettledAlert[]; filed: boolean; request: number | null } & AlertScope);
-
-/** The most jobs one alarm wakes, one subrequest each. */
-const MAX_WAKES = 40;
+  | { command: 'permissions-accepted'; installationId: number; repositories: ScanRepository[] }
+  | ({ command: 'settle-alerts'; alerts: SettledAlert[]; filed: boolean; request: number | null } & AlertScope);
 
 /** The most keys one storage call takes. */
 export const MAX_KEYS = 128;
@@ -264,7 +262,6 @@ export class PlusInstallation {
   private readonly languages: LanguageRecords;
   private readonly updates: UpdatesRecords;
   private readonly scans: AlertScans;
-  private readonly jobs: Env['ALERT_JOB'];
 
   /**
    * `env` holds the Sentry integration's secrets, which only renewing a Sentry token needs, and the
@@ -272,8 +269,7 @@ export class PlusInstallation {
    */
   constructor(state: { storage: ObjectStorage }, env: AppEnv & Pick<Env, 'ALERT_JOB'> = {}) {
     this.storage = state.storage;
-    this.scans = new AlertScans(state.storage);
-    this.jobs = env.ALERT_JOB;
+    this.scans = new AlertScans(state.storage, { state: (scope) => this.alertState(scope), jobs: env.ALERT_JOB });
     this.sentry = new SentryAuths(state.storage, env);
     this.languages = new LanguageRecords(state.storage);
     this.updates = new UpdatesRecords(state.storage);
@@ -359,17 +355,17 @@ export class PlusInstallation {
       case 'settle-alerts':
         return this.settleAlerts(command);
       case 'due-alert-scans':
-        return this.dueScans(command);
+        return this.scans.dueAll(command.repositoryId, command.account);
       case 'claim-alert-scan':
-        return this.claimScan(command);
+        return this.scans.claimRead(command, command.stamp);
       case 'release-alert-scan':
         return this.scans.release(command, command.stamp);
       case 'raise-read-alerts':
-        return this.raiseRead(command);
+        return this.scans.raiseRead(command, command.stamp, command.alerts, command.last);
       case 'start-alert-scans':
-        return this.startScans(command.installationId, command.repositories, false);
+        return this.scans.startAll(command.installationId, command.repositories, false);
       case 'permissions-accepted':
-        return this.startScans(command.installationId, command.repositories, true);
+        return this.scans.startAll(command.installationId, command.repositories, true);
     }
   }
 
@@ -425,7 +421,7 @@ export class PlusInstallation {
   /** Saves a section; an alert function that is saved on starts to apply, so its alerts are read. */
   private async putAlertAware({ installationId, repositoryId, fullName, section, value }: Extract<Command, { command: 'put-section' }>) {
     await this.putSection({ repositoryId, fullName, section, value });
-    if (isAlertFunction(section) && !(value as Choice).off) await this.startScan(installationId, section, repositoryId, fullName);
+    if (isAlertFunction(section) && !(value as Choice).off) await this.scans.start(installationId, section, repositoryId, fullName);
     return null;
   }
 
@@ -436,12 +432,6 @@ export class PlusInstallation {
     if (isPausableFunction(section)) await this.remove([pauseKey(section, repositoryId)]);
     await this.storage.put({ [key]: { fullName, sections } satisfies RepositoryEntry });
     return null;
-  }
-
-  /** Records that the read of an alert function is due now, and sets the alarm that wakes its job. */
-  private async startScan(installationId: number, name: AlertFunction, repositoryId: number, fullName?: string) {
-    await this.scans.write({ function: name, repositoryId }, { state: 'start', installationId, ...(fullName ? { fullName } : {}) });
-    await this.storage.setAlarm(Date.now());
   }
 
   /**
@@ -462,26 +452,13 @@ export class PlusInstallation {
     return null;
   }
 
-  /**
-   * An alert function's pause also touches its read. A new pause stops a read that is running, by
-   * giving the record a new stamp, where a record exists. Ending a pause that existed is a start,
-   * except for the read that ends its own pause, which passes its `stamp`.
-   */
+  /** An alert function's pause also touches its read: see `AlertScans.pause`. */
   private async setPause({ installationId, function: name, repositoryId, ownerId, stamp }: Extract<Command, { command: 'set-pause' }>) {
     const key = pauseKey(name, repositoryId);
     const had = (await this.getOne<number>(key)) !== undefined;
     if (ownerId === null) await this.remove([key]);
     else await this.storage.put({ [key]: ownerId });
-    if (!isAlertFunction(name)) return null;
-    const scope = { function: name, repositoryId };
-    const scan = await this.scans.get(scope);
-    if (ownerId !== null) {
-      if (scan && scan.state !== 'done') {
-        await this.scans.write(scope, { state: 'pending', stamp: crypto.randomUUID(), triedAt: new Date().toISOString() });
-      }
-    } else if (had && !(scan?.state === 'pending' && stamp === scan.stamp)) {
-      await this.startScan(installationId, name, repositoryId, (await this.getOne<RepositoryEntry>(repositoryKey(repositoryId)))?.fullName);
-    }
+    if (isAlertFunction(name)) await this.scans.pause(installationId, { function: name, repositoryId }, ownerId, had, stamp);
     return null;
   }
 
@@ -589,87 +566,15 @@ export class PlusInstallation {
     if (Object.keys(writes).length) await this.storage.put(writes);
     if (filed) {
       await this.scans.settled(scope);
-    } else if (ended.some((settled) => (stored.get(keyOf(settled)) as { origin?: string }).origin === 'read') && await this.scans.get(scope)) {
+    } else if (ended.some((settled) => (stored.get(keyOf(settled)) as { origin?: string }).origin === 'read')) {
       // Read alerts that were dropped are read again after the hour.
-      await this.scans.write(scope, { state: 'pending', stamp: crypto.randomUUID(), triedAt: new Date().toISOString() });
+      await this.scans.restamp(scope);
     }
     return null;
   }
 
-  /** Which alert functions have a read due for the repository, for the event that pokes it. */
-  private async dueScans({ repositoryId, account }: Extract<Command, { command: 'due-alert-scans' }>) {
-    const due: AlertFunction[] = [];
-    for (const name of ALERT_FUNCTIONS) {
-      const scope = { function: name, repositoryId, account };
-      if ((await this.alertState(scope)).owner && await this.scans.due(scope)) due.push(name);
-    }
-    const entry = await this.getOne<RepositoryEntry>(repositoryKey(repositoryId));
-    return { due, fullName: entry?.fullName ?? null };
-  }
-
-  private async claimScan({ stamp, ...scope }: Extract<Command, { command: 'claim-alert-scan' }>): Promise<Claimed | 'not-due'> {
-    const { entry, owner, paused } = await this.alertState(scope);
-    if (!owner) return 'not-due';
-    const claimed = await this.scans.claim(scope, stamp);
-    return claimed ? { owner, paused, fullName: entry?.fullName ?? null, created: claimed.created } : 'not-due';
-  }
-
-  /** Stores the alerts of a page of the read, only while the function is on and the read holds its stamp. */
-  private async raiseRead({ stamp, alerts, last, ...scope }: Extract<Command, { command: 'raise-read-alerts' }>) {
-    if (!(await this.alertState(scope)).owner) return 'stale';
-    return this.scans.raise(scope, stamp, alerts, last);
-  }
-
-  /**
-   * Makes the read due now for the named repositories, for the alert functions that are not saved
-   * off. With `others`, the reads of the installation's other repositories that were tried before are
-   * deleted, so that each is due at its next event.
-   */
-  private async startScans(installationId: number, repositories: ScanRepository[], others: boolean): Promise<null> {
-    const entries = await this.getMany<RepositoryEntry>(repositories.map(({ id }) => repositoryKey(id)));
-    const writes: Record<string, Scan> = {};
-    for (const { id, fullName, account } of repositories) {
-      for (const name of ALERT_FUNCTIONS) {
-        if ((entries.get(repositoryKey(id))?.sections[name] as AlertSection | undefined)?.off) continue;
-        writes[scanKey(name, id)] = { state: 'start', installationId, fullName, ...(account ? { account } : {}) };
-      }
-    }
-    if (others) {
-      const named = new Set(repositories.map(({ id }) => id));
-      const stored = await this.storage.list<Scan>({ prefix: 'alert-scan:' });
-      await this.remove([...stored].filter(([key, scan]) => scan.state === 'pending' && !named.has(Number(key.split(':')[2]))).map(([key]) => key));
-    }
-    if (Object.keys(writes).length) {
-      await this.scans.put(writes);
-      await this.storage.setAlarm(Date.now());
-    }
-    return null;
-  }
-
-  /** Wakes the job of each repository whose function started to apply, and marks those woken. */
-  async alarm(): Promise<void> {
-    const jobs = this.jobs;
-    if (!jobs) return;
-    const starts = [...await this.storage.list<Scan>({ prefix: 'alert-scan:' })]
-      .filter((entry): entry is [string, Extract<Scan, { state: 'start' }>] => entry[1].state === 'start' && !entry[1].woken);
-    const batch = starts.slice(0, MAX_WAKES);
-    const results = await Promise.allSettled(batch.map(async ([key, scan]) => {
-      const [, name, repositoryId] = key.split(':');
-      const input = { function: name, installationId: scan.installationId, repositoryId: Number(repositoryId), fullName: scan.fullName, account: scan.account };
-      const answer = await jobs.get(jobs.idFromName(`${name}#${scan.installationId}#${repositoryId}`))
-        .fetch(new Request('https://alert-job/', { method: 'POST', body: JSON.stringify(input) }));
-      if (!answer.ok) throw new Error('the alert job failed');
-    }));
-    const woken = batch.filter((_, at) => results[at]?.status === 'fulfilled');
-    // The records may have changed while the jobs were woken: only an unchanged one is marked.
-    const now = await this.getMany<Scan>(woken.map(([key]) => key));
-    const marks = Object.fromEntries(woken
-      .filter(([key, scan]) => JSON.stringify(now.get(key)) === JSON.stringify(scan))
-      .map(([key, scan]): [string, Scan] => [key, { ...scan, woken: true }]));
-    if (Object.keys(marks).length) await this.scans.put(marks);
-    if (starts.length > batch.length) await this.storage.setAlarm(Date.now());
-    if (woken.length < batch.length) throw new Error('an alert job could not be woken');
-  }
+  /** Wakes the jobs of the reads that started. */
+  alarm = (): Promise<void> => this.scans.alarm();
 
   private async putMapping(mapping: Mapping) {
     const key = mappingKey(mapping.function, mapping.source.repositoryId);
@@ -912,7 +817,7 @@ export type ObjectNamespace = {
 export type Store = { objects: ObjectNamespace; budget: Budget };
 
 /** Sends one command to the object of `installationId`, and to no other. Throws on any failure. */
-async function send<T>(installationId: number, { objects, budget }: Store, command: Command): Promise<T> {
+export async function send<T>(installationId: number, { objects, budget }: Store, command: Command): Promise<T> {
   if (!budget.takeObject()) throw new Error('the request budget has no object call left');
   const stub = objects.get(objects.idFromName(String(installationId)));
   const answer = await stub.fetch(new Request('https://plus-installation/', { method: 'POST', body: JSON.stringify(command) }));
@@ -1090,84 +995,5 @@ export const planNotionRevoke = (installationId: number, store: Store, key: Noti
 export const finishNotionRevoke = (installationId: number, store: Store, key: NotionAuthKey) =>
   send<NotionUse[]>(installationId, store, { command: 'finish-notion-revoke', key });
 
-/** Keeps an alert to file: `off` while the function is not on, `known` when it needs no filing. */
-export const raiseAlert = (installationId: number, store: Store, scope: AlertScope, alert: Alert, reopened: boolean) =>
-  send<'off' | 'known' | 'waiting'>(installationId, store, { command: 'raise-alert', ...scope, alert, reopened });
-
-export const dismissAlert = (installationId: number, store: Store, scope: AlertScope, number: number) =>
-  send<null>(installationId, store, { command: 'dismiss-alert', ...scope, number });
-
-export const waitingAlerts = (installationId: number, store: Store, scope: AlertScope) =>
-  send<WaitingAlerts>(installationId, store, { command: 'waiting-alerts', ...scope });
-
-/** Ends alerts the job read; `request`, when given, replaces the stored number of the last request. */
-export const settleAlerts = (
-  installationId: number,
-  store: Store,
-  scope: AlertScope,
-  alerts: SettledAlert[],
-  filed: boolean,
-  request: number | null = null,
-) => send<null>(installationId, store, { command: 'settle-alerts', ...scope, alerts, filed, request });
-
-/** The releases already raised for a repository, and the number of the request last written there. */
-export const languageRaised = (installationId: number, store: Store, repositoryId: number) =>
-  send<Raised>(installationId, store, { command: 'language-raised', repositoryId });
-
-/** Records raised releases; 'off' when the function is no longer on, and nothing is written. */
-export const recordLanguage = (
-  installationId: number,
-  store: Store,
-  repositoryId: number,
-  releases: RaisedRelease[],
-  request: number | null,
-  kind?: 'request' | 'owner',
-  lines?: string[],
-) => send<'off' | 'recorded'>(installationId, store, { command: 'record-language', repositoryId, releases, request, kind, lines });
-
-/** When and as which Issue Plus last filed the Dependency updates request of a repository; null if never. */
-export const updatesFiled = (installationId: number, store: Store, repositoryId: number) =>
-  send<UpdatesFiled | null>(installationId, store, { command: 'updates-filed', repositoryId });
-
-/** Records the request just filed; 'off' when the function is no longer on, and nothing is written. */
-export const recordUpdates = (installationId: number, store: Store, repositoryId: number, request: number) =>
-  send<'off' | 'recorded'>(installationId, store, { command: 'record-updates', repositoryId, request });
-
-/** Writes or, with null, clears the lost gate of the choice saved at `setAt`; 'changed' when that choice is gone. */
-export const updatesGate = (
-  installationId: number,
-  store: Store,
-  repositoryId: number,
-  setAt: string,
-  missing: GateMissing[] | null,
-) => send<'written' | 'changed'>(installationId, store, { command: 'updates-gate', repositoryId, setAt, missing });
-
-/** The alert functions whose read of the open alerts is due for the repository, and its stored name. */
-export const dueAlertScans = (installationId: number, store: Store, repositoryId: number, account: Owner | null) =>
-  send<{ due: AlertFunction[]; fullName: string | null }>(installationId, store, { command: 'due-alert-scans', repositoryId, account });
-
-/** Starts the read with `stamp`; `not-due` when it is not due, or the function is not on. */
-export const claimAlertScan = (installationId: number, store: Store, scope: AlertScope, stamp: string) =>
-  send<Claimed | 'not-due'>(installationId, store, { command: 'claim-alert-scan', ...scope, stamp });
-
-/** Deletes the read's record while it is still the one claimed with `stamp`. */
-export const releaseAlertScan = (installationId: number, store: Store, scope: AlertScope, stamp: string) =>
-  send<null>(installationId, store, { command: 'release-alert-scan', ...scope, stamp });
-
-/** Stores a page of alerts found by the read; `stale` when the read no longer holds `stamp`. */
-export const raiseReadAlerts = (
-  installationId: number,
-  store: Store,
-  scope: AlertScope,
-  stamp: string,
-  alerts: Alert[],
-  last: boolean,
-) => send<'stale' | 'raised'>(installationId, store, { command: 'raise-read-alerts', ...scope, stamp, alerts, last });
-
-/** Makes the read due now for the repositories, for the alert functions that are not saved off. */
-export const startAlertScans = (installationId: number, store: Store, repositories: ScanRepository[]) =>
-  send<null>(installationId, store, { command: 'start-alert-scans', installationId, repositories });
-
-/** Starts the reads of the named repositories, and leaves the other tried ones due at their next event. */
-export const permissionsAccepted = (installationId: number, store: Store, repositories: ScanRepository[]) =>
-  send<null>(installationId, store, { command: 'permissions-accepted', installationId, repositories });
+// The calls for the records of the alert functions, Language security updates and Dependency updates.
+export * from './record-calls.ts';

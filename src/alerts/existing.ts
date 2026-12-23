@@ -61,7 +61,8 @@ function nextPath(link: string | null | undefined, path: string): string | null 
 export async function existingPage(token: string, fullName: string, name: AlertFunction, next: string | null): Promise<Page> {
   if (!REPOSITORY.test(fullName)) throw new Error('the repository name is not usable');
   const path = listPath(name, fullName);
-  if (next !== null && !next.startsWith(`${path}?`)) throw new Error('the stored page is not of this list');
+  // GitHub names the repository as it is now, which may differ from the stored name in case.
+  if (next !== null && !next.toLowerCase().startsWith(`${path}?`.toLowerCase())) throw new Error('the stored page is not of this list');
   const answer = await githubRequest({ step: 'alerts', method: 'GET', path: next ?? `${path}?${firstQuery(name)}`, bearer: token });
   if (!answer.ok) {
     if (answer.status === 403 || answer.status === 404 || answer.status === 422) return 'unavailable';

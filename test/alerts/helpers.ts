@@ -112,6 +112,13 @@ export class World {
   pulls = new Map<string, Pull[]>();
   /** Answers that replace the default ones, by `METHOD path` (without the query). */
   answers = new Map<string, () => Response>();
+  /** The alerts GitHub lists as open for the function, and how many one page holds. */
+  open: Record<string, unknown>[] = [];
+  pageSize = 100;
+  /** The status of the list, in place of its answer. */
+  listStatus: number | null = null;
+  /** Permissions a token is refused for, with the status. */
+  refused = new Map<string, number>();
   /** Background work of the webhook. */
   private pending: Promise<unknown>[] = [];
 
@@ -123,6 +130,7 @@ export class World {
     mock.restoreAll();
     this.output = mock.method(console, 'log', () => {});
     this.jobs = new Namespace(() => new JobMemory(), (storage, request) => this.job(storage).fetch(request));
+    this.objects.env = { ALERT_JOB: this.jobs };
     this.env = environment(this.objects, { ALERT_JOB: this.jobs });
     this.github.add(1, 'Acme', [10, 'one'], [11, 'two']);
     // The tests of the webhook path start with the read of the open alerts done: its own tests start it.
@@ -137,6 +145,12 @@ export class World {
       this.calls.push({ call: route, body });
       const replaced = this.answers.get(route);
       if (replaced) return replaced();
+      const list = /^\/repos\/[^/]+\/[^/]+\/(?:dependabot|code-scanning)\/alerts$/.test(pathname);
+      if (list) return this.list(pathname, new URL(url).searchParams);
+      const refused = route.endsWith('/access_tokens')
+        ? Object.keys((JSON.parse(body) as { permissions?: object }).permissions ?? {}).find((name) => this.refused.has(name))
+        : undefined;
+      if (refused) return Response.json({}, { status: this.refused.get(refused) });
       const commit = /\/commits\/([0-9a-f]+)\/pulls$/.exec(pathname)?.[1];
       if (commit) return Response.json(this.pulls.get(commit) ?? []);
       if (/^\/repos\/[^/]+\/[^/]+\/(issues|assignees)/.test(pathname)) {
@@ -149,6 +163,31 @@ export class World {
       }
       return github(url, init);
     });
+  }
+
+  /** One page of the list of open alerts, with the `Link` header GitHub gives while more follow. */
+  private list(pathname: string, query: URLSearchParams): Response {
+    if (this.listStatus !== null) return Response.json({}, { status: this.listStatus });
+    const from = Number(query.get('after') ?? 0);
+    const page = this.open.slice(from, from + this.pageSize);
+    const headers = new Headers();
+    if (from + this.pageSize < this.open.length) {
+      headers.set('Link', `<https://api.github.com${pathname}?state=open&per_page=${this.pageSize}&after=${from + this.pageSize}>; rel="next"`);
+    }
+    return Response.json(page, { headers });
+  }
+
+  /** The listed form of the open alerts `numbers` of the function. */
+  listed(numbers: number[], over: (number: number) => Record<string, unknown> = () => ({})): void {
+    this.open = numbers.map((number) => ({
+      ...(this.function === 'codeql' ? payload({ number }).alert : dependabotPayload({ number }).alert),
+      ...over(number),
+    }));
+  }
+
+  /** Delivers the alarm of the installation object, which wakes the jobs of the reads that start. */
+  async wake(): Promise<void> {
+    await this.objects.alarm();
   }
 
   job(storage: JobMemory): AlertJob {
@@ -171,9 +210,14 @@ export class World {
 
   /** Sends a signed webhook and waits for its background work. */
   async deliver(body: unknown = this.function === 'codeql' ? payload() : dependabotPayload(), env: Env = this.env): Promise<[number, string]> {
+    return this.event(EVENTS[this.function], body, env);
+  }
+
+  /** Sends a signed webhook of any event and waits for its background work. */
+  async event(name: string, body: unknown, env: Env = this.env): Promise<[number, string]> {
     const text = JSON.stringify(body);
     const headers = {
-      'X-GitHub-Event': EVENTS[this.function],
+      'X-GitHub-Event': name,
       'X-GitHub-Delivery': 'delivery-1',
       'X-Hub-Signature-256': `sha256=${createHmac('sha256', 'hook-secret').update(text).digest('hex')}`,
     };

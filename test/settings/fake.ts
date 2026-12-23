@@ -94,7 +94,7 @@ export class MemoryObjects {
   storages = new Map<number, MemoryStorage>();
   sent: Sent[] = [];
   /** What the objects are constructed with. */
-  env: AppEnv = {};
+  env: AppEnv & Pick<Env, 'ALERT_JOB'> = {};
   /** One instance per installation, as the runtime keeps it while requests overlap. */
   private readonly instances = new Map<number, PlusInstallation>();
   /** Commands that fail, as `<installation> <command>`; `*` matches any installation. */
@@ -126,11 +126,20 @@ export class MemoryObjects {
         if (this.failing.has(`${installation} ${command}`) || this.failing.has(`* ${command}`)) {
           return new Response('failed', { status: 500 });
         }
-        let instance = this.instances.get(installation);
-        if (!instance) this.instances.set(installation, instance = new PlusInstallation({ storage: this.storage(installation) }, this.env));
-        return instance.fetch(request);
+        return this.instance(installation).fetch(request);
       },
     };
+  }
+
+  /** Runs the alarm of the installation's object. */
+  async alarm(installation = 1): Promise<void> {
+    await this.instance(installation).alarm();
+  }
+
+  private instance(installation: number): PlusInstallation {
+    let instance = this.instances.get(installation);
+    if (!instance) this.instances.set(installation, instance = new PlusInstallation({ storage: this.storage(installation) }, this.env));
+    return instance;
   }
 
   /** A store with an unlimited budget, to arrange and inspect data. */
