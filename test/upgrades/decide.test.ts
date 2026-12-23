@@ -77,7 +77,7 @@ test('the request text says what it waits for, lists the lines and files, and en
     [data('node', '24', { support: [{ line: '20', end: '2026-04-30' }, { line: '22', end: '2027-04-30' }, { line: '24', end: '2028-04-30' }], ends: [{ line: '20', end: '2026-04-30', notice: 2 }] })],
     {},
   );
-  const { title, body } = upgradeText(finding as never);
+  const { title, body } = upgradeText(finding as never, null);
   assert.equal(title, 'Language version upgrade: Node.js 24');
   assert.match(body, /declares an older Node\.js line than the upgrade target, the newest long-term support line: Node\.js `24`/);
   assert.ok(body.includes('Remove the `pending` label to start the upgrade; close this Issue to decline it.'));
@@ -95,7 +95,7 @@ test('the request text says what it waits for, lists the lines and files, and en
 
 test('a language without long-term support says newest stable line, and a Go minimum says what it is', () => {
   const [finding] = upgradeFindings([declared('go', 'go.mod', '1.21', { minimum: true })], [data('go', '1.26', { support: [{ line: '1.26', end: null }] })], {});
-  const { title, body } = upgradeText(finding as never);
+  const { title, body } = upgradeText(finding as never, null);
   assert.equal(title, 'Language version upgrade: Go 1.26');
   assert.ok(body.includes('the newest stable line: Go `1.26`'));
   assert.ok(body.includes('- `go.mod`: `1.21` (the `go` line)'));
@@ -106,7 +106,7 @@ test('a language without long-term support says newest stable line, and a Go min
 test('Java names the vendor shown, and asks for a license check only for Oracle or no vendor, never judging payment', () => {
   const texts = (declarations: Declaration[]) => {
     const [finding] = upgradeFindings(declarations, [data('java', '25', { support: [{ line: '25', end: null }] })], {});
-    return upgradeText(finding as never).body;
+    return upgradeText(finding as never, null).body;
   };
   const free = texts([java('a', 'Eclipse Temurin'), java('b', 'Amazon Corretto')]);
   assert.ok(free.includes('The declarations show this Java vendor: Eclipse Temurin, Amazon Corretto.'));
@@ -123,7 +123,7 @@ test('Java names the vendor shown, and asks for a license check only for Oracle 
 test('a long list of files is cut to fit the body', () => {
   const files = Array.from({ length: 3000 }, (_, at) => declared('node', `packages/${'p'.repeat(40)}${at}/.nvmrc`, '20'));
   const [finding] = upgradeFindings(files, [data('node', '24')], {});
-  const { body } = upgradeText(finding as never);
+  const { body } = upgradeText(finding as never, null);
   assert.ok(body.length <= MAX_BODY - 200);
   assert.match(body, /- and \d+ more files/);
   assert.ok(body.endsWith('the Owner has to update it there.'));

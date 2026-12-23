@@ -39,15 +39,16 @@ test('the section is saved, turned off and taken over by function name, and savi
   assert.deepEqual(records(), ['upgrade-raised:10:node:24']);
 
   const page = await (await send(world.env, '/settings?installation=1')).text();
-  const block = /Language version upgrades<\/span>.*?<\/details>/.exec(page)?.[0] ?? '';
+  const block = /Language version upgrades<\/span>.*?<\/details>/s.exec(page)?.[0] ?? '';
   assert.match(block, /data-slot="badge"[^>]*>On</);
   assert.ok(block.includes('name="function" value="language-upgrade"'));
-  assert.ok(block.includes('Removing'));
+  assert.ok(block.includes('Changing the choice'));
+  assert.ok(block.includes('Notify. Owner: alice.'));
   assert.ok(!/R13\./.test(block));
 
   assert.equal((await send(world.env, '/settings/alerts/delete', { form, cookie: await cookie() })).status, 303);
   assert.deepEqual(records(), []);
-  assert.match(/Language version upgrades<\/span>.*?<\/details>/.exec(await (await send(world.env, '/settings?installation=1')).text())?.[0] ?? '', />Off</);
+  assert.match(/Language version upgrades<\/span>.*?<\/details>/s.exec(await (await send(world.env, '/settings?installation=1')).text())?.[0] ?? '', />Off</);
 
   world.jobs.failing.add('start');
   assert.equal((await send(world.env, '/settings/alerts', { form, cookie: await cookie() })).status, 500);

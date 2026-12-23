@@ -275,7 +275,7 @@ export async function connectionChange(request: Request, env: Env): Promise<Conn
 export async function connectionTarget(
   input: ConnectionChange,
   budget: Budget,
-  refusal: 'sentry-connection-refused' | 'filing-setting-refused' | 'proposal-setting-refused' | 'alerts-setting-refused' | 'updates-setting-refused' = 'sentry-connection-refused',
+  refusal: 'sentry-connection-refused' | 'filing-setting-refused' | 'proposal-setting-refused' | 'alerts-setting-refused' | 'updates-setting-refused' | 'upgrade-auto-refused' = 'sentry-connection-refused',
 ): Promise<RepositoryRef | Response> {
   const { session, installation, repository } = input;
   const refuse = (text: string) => {

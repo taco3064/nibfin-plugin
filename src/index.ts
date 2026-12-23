@@ -12,6 +12,7 @@ export { SentryInstallation } from './sentry/installation.ts';
 export { UpdatesJob } from './updates/job.ts';
 import { removeAlerts, saveAlerts } from './routes/alerts-settings.ts';
 import { removeUpdates, saveUpdates } from './routes/updates-settings.ts';
+import { saveUpgradeAuto } from './routes/upgrade-settings.ts';
 import { github } from './routes/github.ts';
 import { health } from './routes/health.ts';
 import { callback, login, logout } from './routes/login.ts';
@@ -130,6 +131,7 @@ const routes = new Map<string, Handler>([
   ['POST /settings/alerts/delete', removeAlerts],
   ['POST /settings/updates', saveUpdates],
   ['POST /settings/updates/delete', removeUpdates],
+  ['POST /settings/upgrades/auto', saveUpgradeAuto],
 ]);
 
 export default {
