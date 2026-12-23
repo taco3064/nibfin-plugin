@@ -24,6 +24,8 @@ export const { privateKey } = generateKeyPairSync('rsa', {
 /** Storage with the real limit of 128 keys a call. */
 export class MemoryStorage implements ObjectStorage {
   data = new Map<string, unknown>();
+  /** When the object was last set to wake, if it was. */
+  alarm: number | null = null;
 
   async get<T>(keys: string[]) {
     assert.ok(keys.length <= 128);
@@ -45,6 +47,11 @@ export class MemoryStorage implements ObjectStorage {
 
   async deleteAll() {
     this.data.clear();
+    this.alarm = null;
+  }
+
+  async setAlarm(time: number) {
+    this.alarm = time;
   }
 }
 

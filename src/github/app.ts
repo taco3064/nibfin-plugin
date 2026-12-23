@@ -21,7 +21,7 @@ export type AppCredentials = {
   GITHUB_APP_PRIVATE_KEY: string;
 };
 
-export type Step = 'installation' | 'token' | 'config' | 'dispatch' | 'filing' | 'artifact' | 'user' | 'oauth' | 'permission';
+export type Step = 'installation' | 'token' | 'config' | 'dispatch' | 'filing' | 'artifact' | 'user' | 'oauth' | 'permission' | 'alerts';
 
 /** Why a call was given up. It carries no response body or library message, so it is safe to log. */
 export type Failure = {
@@ -32,7 +32,8 @@ export type Failure = {
   status: number | null;
 };
 
-export type Result<T> = { ok: true; data: T; status: number } | Failure;
+/** `link` is the `Link` header of a paginated answer, when it has one. */
+export type Result<T> = { ok: true; data: T; status: number; link?: string | null } | Failure;
 
 type Call = {
   step: Step;
@@ -95,7 +96,7 @@ export async function githubRequest({
       });
       const text = await response.text();
       status = response.status;
-      if (response.ok) return { ok: true, data: text ? JSON.parse(text) : null, status };
+      if (response.ok) return { ok: true, data: text ? JSON.parse(text) : null, status, link: response.headers.get('Link') };
     } catch (error) {
       // A SyntaxError means an answer arrived but was not JSON, so its status still stands.
       if (!(error instanceof SyntaxError)) status = null;

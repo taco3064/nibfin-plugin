@@ -1,4 +1,5 @@
 import { codeqlDelivery } from '../alerts/codeql.ts';
+import { pokeAlertScans } from '../alerts/scan.ts';
 import { dependabotDelivery } from '../alerts/dependabot.ts';
 import { type E2eRun, type ListVersion } from '../filing/e2e-run.ts';
 import type { JobInput } from '../filing/job.ts';
@@ -23,6 +24,7 @@ import { removeData } from '../settings/removal.ts';
 import { wakeUpdates } from '../updates/trigger.ts';
 import { alertEvent } from './alert-events.ts';
 import { installed, recordInstalled } from './installation-events.ts';
+import { accepted, recordAccepted } from './permission-events.ts';
 import type { Mapping, Scope } from '../settings/store.ts';
 
 /** The commit status Nibfin writes once a commit has passed its repository's verification line. */
@@ -448,25 +450,30 @@ export async function github(request: Request, env: Env, ctx: Context): Promise<
   if (!await verifySignature(env.GITHUB_WEBHOOK_SECRET, body, signature)) {
     return new Response('invalid signature', { status: 401 });
   }
-  const response = await answer(body, request.headers.get('X-GitHub-Event'), delivery, env, ctx);
+  let payload: Payload | null = null;
+  let valid = true;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    valid = false;
+  }
+  const response = valid
+    ? await answer(payload, request.headers.get('X-GitHub-Event'), delivery, env, ctx)
+    : new Response('invalid JSON', { status: 400 });
   checkReleases(env, ctx);
+  pokeAlertScans(env, ctx, payload);
   return response;
 }
 
 /** Decides the answer to a delivery whose signature verified, and hands its work to the background. */
-async function answer(body: string, name: string | null, delivery: string | null, env: Env, ctx: Context): Promise<Response> {
-  let payload: Payload | null;
-  try {
-    payload = JSON.parse(body);
-  } catch {
-    return new Response('invalid JSON', { status: 400 });
-  }
-
+async function answer(payload: Payload | null, name: string | null, delivery: string | null, env: Env, ctx: Context): Promise<Response> {
   if (name === 'workflow_run') return workflowRun(payload, delivery, env, ctx);
   const removal = removedData(name, payload);
   if (removal) return remove(removal, delivery, env);
   const record = installed(name, payload);
   if (record) return recordInstalled(record, delivery, env);
+  const permissions = accepted(name, payload);
+  if (permissions) return recordAccepted(permissions, delivery, env);
   if (name === 'repository_dispatch') return proposalUpdated(payload, delivery, env, ctx);
   if (name === 'code_scanning_alert') {
     return alertEvent({ function: 'codeql', alert: codeqlDelivery(payload) }, payload, delivery, env, ctx);

@@ -2,14 +2,15 @@
  * Records who installed the App (`installation` `created`) or added repositories to it
  * (`installation_repositories` `added`), as the owner of the functions that are on by default.
  * The signature of the payload is already verified. No GitHub call is made. Each repository the
- * event names is also queued for its first check for Language security updates.
+ * event names is also queued for its first check for Language security updates, and its open
+ * CodeQL and Dependabot alerts are made due for reading.
  */
 import type { Env } from '../index.ts';
 import { Budget } from '../settings/budget.ts';
 import { userOf, type Owner } from '../settings/defaults.ts';
 import { log } from '../settings/log.ts';
 import { wakeLanguageCheck, type CheckRepository } from '../languages/wake.ts';
-import { recordOwner } from '../settings/store.ts';
+import { recordOwner, startAlertScans } from '../settings/store.ts';
 
 type Payload = {
   action?: unknown;
@@ -34,7 +35,7 @@ export type Installed = {
 const isPositive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
 /** The repositories of an event that have a positive id and an owner/repo name. */
-function checkable(list: unknown): { checks: CheckRepository[]; skipped: number } {
+export function checkable(list: unknown): { checks: CheckRepository[]; skipped: number } {
   const items = Array.isArray(list) ? list as { id?: unknown; full_name?: unknown }[] : [];
   const checks = items.flatMap((item) => (isPositive(item?.id) && typeof item.full_name === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(item.full_name)
     ? [{ id: item.id, fullName: item.full_name }]
@@ -73,6 +74,14 @@ export async function recordInstalled(
   } catch {
     log('installation-owner-record-failed', details);
     return new Response('not recorded', { status: 500 });
+  }
+  if (checks.length) {
+    try {
+      await startAlertScans(installation, { objects: env.INSTALLATIONS, budget: new Budget(0, 1) }, checks);
+    } catch {
+      log('alert-scan-unqueued', details);
+      return new Response('not queued', { status: 500 });
+    }
   }
   if (skipped) log('language-check-skipped', { ...details, skipped });
   try {

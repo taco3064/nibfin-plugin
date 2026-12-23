@@ -95,7 +95,8 @@ test('other tools and branches, and a repository without the setting, store noth
   for (const body of [payload({ tool: 'Scorecard' }), payload({ ref: 'refs/pull/1/merge' }), { ...payload(), installation: {} }]) {
     assert.deepEqual(await world.deliver(body), [200, 'ignored']);
   }
-  assert.equal(world.objects.sent.length, 1);
+  // The enabling, and one question about the due reads for each of the two events that name a repository.
+  assert.deepEqual(world.objects.sent.map(({ command }) => command), ['put-section', 'due-alert-scans', 'due-alert-scans']);
   await world.deliver({ ...payload(), repository: { id: 11, default_branch: 'main' } });
   await world.deliver({ ...payload({ action: 'closed_by_user' }), repository: { id: 11, default_branch: 'main' } });
   assert.deepEqual(world.objects.keys(1), stored);

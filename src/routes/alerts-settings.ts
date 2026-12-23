@@ -33,7 +33,8 @@ export async function saveAlerts(request: Request, env: Env): Promise<Response> 
   };
   try {
     await putSection(installation, { objects, budget }, { id: repository, fullName: target.fullName }, name, section);
-    // A function that starts to apply is checked once against the current data.
+    // An alert function that is saved on reads the alerts already open, started by the save itself.
+    // Language security updates start to apply here too, and are checked once against the current data.
     if (name === LANGUAGE_FUNCTION) await wakeLanguageCheck(env, installation, [{ id: repository, fullName: target.fullName }]);
   } catch {
     return storeFailed(installation);

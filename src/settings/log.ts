@@ -44,6 +44,7 @@ type Reason =
   | 'notion-authorization-revoked'
   | 'installation-owner-recorded'
   | 'installation-owner-record-failed'
+  | 'alert-scan-unqueued'
   | 'language-check-unqueued'
   | 'language-check-skipped'
   | 'installation-data-deleted'

@@ -3,12 +3,28 @@
  * the default branch to file, a dismissed one, or nothing.
  */
 import { fields, linkOf, oneLine, positive } from './payload.ts';
-import type { AlertDelivery } from './types.ts';
+import type { AlertDelivery, CodeqlAlert } from './types.ts';
 
 /** The actions that can file an alert. */
 const RAISES = ['created', 'appeared_in_branch', 'reopened', 'reopened_by_user'];
-const commitOf = (value: unknown): string | null =>
+export const commitOf = (value: unknown): string | null =>
   (typeof value === 'string' && /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(value) ? value.toLowerCase() : null);
+
+/** The alert as the request lists it, from an alert of a payload or of GitHub's list; `number` is checked. */
+export function codeqlAlert(found: Record<string, unknown>, number: number, commit: string | null): CodeqlAlert {
+  const instance = fields(found.most_recent_instance);
+  const rule = fields(found.rule);
+  const location = fields(instance.location);
+  return {
+    number,
+    url: linkOf(found.html_url),
+    rule: oneLine(rule.id),
+    severity: oneLine(rule.security_severity_level) ?? oneLine(rule.severity),
+    path: oneLine(location.path),
+    line: positive(location.start_line) ? location.start_line : null,
+    commit,
+  };
+}
 
 /**
  * Reads a delivery of a signed payload. A user's reopening or dismissal names no `ref` and no
@@ -28,19 +44,9 @@ export function codeqlDelivery(payload: unknown): AlertDelivery {
   const on = typeof ref === 'string' && ref !== '' ? ref : instance.ref;
   if (typeof branch !== 'string' || on !== `refs/heads/${branch}`) return ignore;
   if (found.state === 'dismissed' || found.state === 'fixed' || found.dismissed_at) return ignore;
-  const rule = fields(found.rule);
-  const location = fields(instance.location);
   return {
     kind: 'raise',
     reopened: action === 'reopened_by_user',
-    alert: {
-      number,
-      url: linkOf(found.html_url),
-      rule: oneLine(rule.id),
-      severity: oneLine(rule.security_severity_level) ?? oneLine(rule.severity),
-      path: oneLine(location.path),
-      line: positive(location.start_line) ? location.start_line : null,
-      commit: commitOf(oid) ?? commitOf(instance.commit_sha),
-    },
+    alert: codeqlAlert(found, number, commitOf(oid) ?? commitOf(instance.commit_sha)),
   };
 }
