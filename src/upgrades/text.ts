@@ -84,10 +84,12 @@ function render(finding: UpgradeFinding, listed: number, waits: Wait[] | null): 
       ? [['A `go.mod` read through its `go` line also states the lowest Go version the module\'s users need.']]
       : []),
     ...(language === 'java' ? [javaNote(declarations)] : []),
-    waits?.length === 0
-      ? ['The language goal of the upgrade rules, which the admin who chose automatic upgrades confirmed is in the project\'s Proposal:', `> ${LANGUAGE_GOAL}`]
-      : ['The language goal of the upgrade rules:', `> ${LANGUAGE_GOAL}`],
-    ...(waits?.length === 0 ? [] : [['Add this goal to the project\'s Proposal before removing `pending`.']]),
+    ['The language goal of the upgrade rules:', `> ${LANGUAGE_GOAL}`],
+    [
+      waits?.length === 0
+        ? 'Add this goal to the project\'s Proposal first, if it is not there yet: the upgrade Issues are planned from this request now.'
+        : 'Add this goal to the project\'s Proposal before removing `pending`.',
+    ],
     [REMINDER],
   ];
   return blocks.map((block) => block.join('\n')).join('\n\n');

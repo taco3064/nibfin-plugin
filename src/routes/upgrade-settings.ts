@@ -12,7 +12,7 @@ import type { UpgradeSection } from '../upgrades/mode.ts';
 import { wakeUpgradeCheck } from '../upgrades/wake.ts';
 import { message, redirect } from './page.ts';
 import { connectionChange, connectionTarget, storeFailed } from './settings.ts';
-import { checkGate } from './updates-settings.ts';
+import { appConfig, checkGate } from './updates-settings.ts';
 
 /** Chooses automatic upgrades, or takes the choice over: the signed-in admin becomes the owner. */
 export async function saveUpgradeAuto(request: Request, env: Env): Promise<Response> {
@@ -22,13 +22,15 @@ export async function saveUpgradeAuto(request: Request, env: Env): Promise<Respo
   if (form.get('added') !== 'yes') {
     return message(400, 'Tick that the upgrade rules are in your project\'s Proposal before choosing automatic upgrades.');
   }
+  const app = appConfig(env);
+  if (app instanceof Response) return app;
   const budget = new Budget();
   // The token and the read of the settings file are set aside before the lists draw on the budget.
   budget.takeGithub(2);
   const target = await connectionTarget(input, budget, 'upgrade-auto-refused');
   if (target instanceof Response) return target;
   try {
-    const checked = await checkGate(input, env, budget, target.fullName, {
+    const checked = await checkGate(input, env, app, budget, target.fullName, {
       lead: 'Automatic language upgrades need an automated-test gate, and none is set. Add one of these.',
       prefix: 'upgrade-auto',
     });
