@@ -59,7 +59,7 @@ test('an admin turns it on, turns it off, and another takes it over', async () =
 test('only an admin of the repository, from this site, changes it', async () => {
   for (const change of [turnOn, turnOff]) {
     assert.equal((await change({ repository: '12' })).status, 403);
-    assert.equal((await change({ function: 'proposal' })).status, 400);
+    assert.equal((await change({ function: 'updates' })).status, 400);
   }
   assert.equal((await send(env, '/settings/alerts', { form: form(), origin: 'https://evil.example' })).status, 403);
   assert.equal(objects.sent.length, 0);

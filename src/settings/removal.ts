@@ -1,8 +1,8 @@
 /*
  * Deletes what an uninstall or a repository removal leaves behind: the installation's own data, the
- * other half of its mappings in other installations, the entries of its Notion mappings in the
- * workspaces' page indexes and the index entries of its Sentry connections. Only the removed installation's object and the objects its own records
- * name are addressed. Notion and Sentry are not called.
+ * other half of its mappings in other installations, and the index entries of its Sentry
+ * connections. Only the removed installation's object and the objects its own records name are
+ * addressed. Sentry is not called.
  *
  * The plan reads only, and the local data goes last, so that after a crash or a failure a
  * redelivery plans again from what remains. Every delete can be repeated.
@@ -11,7 +11,6 @@ import { Budget, MAX_REMOVAL_INSTALLATIONS } from './budget.ts';
 import type { JobNamespace } from '../index.ts';
 import { dropLanguageChecks } from '../languages/wake.ts';
 import { dropUpgradeChecks } from '../upgrades/wake.ts';
-import { dropPages } from '../notion/workspace.ts';
 import { dropSentryIndex } from '../sentry/installation.ts';
 import { drop, finishRemoval, planRemoval, type ObjectNamespace, type Scope } from './store.ts';
 
@@ -20,7 +19,6 @@ export type Removal = { outcome: 'deleted' | 'partial' | 'failed'; kept: number 
 
 export async function removeData(
   objects: ObjectNamespace,
-  pages: ObjectNamespace | undefined,
   installationId: number,
   scope: Scope,
   sentry?: ObjectNamespace,
@@ -32,9 +30,7 @@ export async function removeData(
   try {
     const plan = await planRemoval(installationId, store, scope);
     const installations = Object.entries(plan.installations);
-    const workspaces = Object.entries(plan.workspaces);
     const done: number[] = [];
-    const dropped: string[] = [];
     let failed = false;
     for (const [id, cleanup] of installations.slice(0, MAX_REMOVAL_INSTALLATIONS)) {
       try {
@@ -44,17 +40,8 @@ export async function removeData(
         failed = true;
       }
     }
-    // One cap covers the installation, workspace and Sentry installation objects together.
-    for (const [workspaceId, keys] of workspaces.slice(0, Math.max(0, MAX_REMOVAL_INSTALLATIONS - installations.length))) {
-      try {
-        if (!pages) throw new Error('the NOTION_WORKSPACES binding is missing');
-        await dropPages({ objects: pages, budget: store.budget }, workspaceId, keys);
-        dropped.push(workspaceId);
-      } catch {
-        failed = true;
-      }
-    }
-    const slots = Math.max(0, MAX_REMOVAL_INSTALLATIONS - installations.length - workspaces.length);
+    // One cap covers the installation and Sentry installation objects together.
+    const slots = Math.max(0, MAX_REMOVAL_INSTALLATIONS - installations.length);
     const unindexed: string[] = [];
     for (const sentryInstallation of plan.sentry.slice(0, slots)) {
       try {
@@ -71,9 +58,9 @@ export async function removeData(
     } catch {
       failed = true;
     }
-    const remaining = await finishRemoval(installationId, store, scope, done, dropped, unindexed);
+    const remaining = await finishRemoval(installationId, store, scope, done, unindexed);
     if (failed) return { outcome: 'failed', kept };
-    const cut = installations.length + workspaces.length + plan.sentry.length > MAX_REMOVAL_INSTALLATIONS;
+    const cut = installations.length + plan.sentry.length > MAX_REMOVAL_INSTALLATIONS;
     return { outcome: remaining.kept || cut ? 'partial' : 'deleted', kept };
   } catch {
     return { outcome: 'failed', kept };

@@ -28,3 +28,18 @@ test('another method on /health returns 404', async () => {
   const response = await send('/health', 'POST');
   assert.equal(response.status, 404);
 });
+
+test('the paths of the removed Notion and Worker Proposal functions return 404', async () => {
+  for (const [method, path] of [
+    ['POST', '/notion/events'],
+    ['GET', '/notion/connect'],
+    ['GET', '/notion/oauth/callback'],
+    ['POST', '/settings/notion'],
+    ['POST', '/settings/notion/delete'],
+    ['POST', '/settings/notion/revoke'],
+    ['POST', '/settings/proposal'],
+    ['POST', '/settings/proposal/delete'],
+  ] as const) {
+    assert.equal((await send(path, method)).status, 404, `${method} ${path}`);
+  }
+});

@@ -9,7 +9,7 @@ import worker, { type Env } from '../../src/index.ts';
 import { putSection } from '../../src/settings/store.ts';
 import { UpdatesJob, type UpdatesJobStorage } from '../../src/updates/job.ts';
 import { FakeGate } from '../filing/fake.ts';
-import { JobMemory, Namespace } from '../notion/fake.ts';
+import { JobMemory, Namespace } from '../fake-jobs.ts';
 import { environment, FakeGitHub, MemoryObjects } from '../settings/fake.ts';
 
 export const REPO = 'Acme/one';

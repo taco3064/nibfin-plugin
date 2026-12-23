@@ -5,8 +5,6 @@ import type { Env } from '../../src/index.ts';
 import {
   dismissAlert,
   finishRemoval,
-  putNotionAuth,
-  putNotionSection,
   raiseAlert,
   settleAlerts,
   waitingAlerts,
@@ -63,7 +61,7 @@ test('an admin turns the function on, another takes it over, and turning it off 
 test('only an admin of the repository, from this site, changes it, and only an alert function', async () => {
   for (const change of [turnOn, turnOff]) {
     assert.equal((await change({ repository: '12' })).status, 403);
-    assert.equal((await change({ function: 'proposal' })).status, 400);
+    assert.equal((await change({ function: 'updates' })).status, 400);
     assert.equal((await change({ installation: 'x' })).status, 400);
   }
   assert.equal((await send(env, '/settings/alerts', { form: form(), origin: 'https://evil.example' })).status, 403);
@@ -116,21 +114,17 @@ test('records are kept only while the function is on, and settling leaves what c
   await settleAlerts(1, store, scope(), [], true);
 });
 
-test('a removal deletes the records, also of a repository whose Notion section is kept', async () => {
+test('a removal deletes the records, and nothing is kept for them', async () => {
   const store = objects.store();
-  const setBy = { id: 5, login: 'alice' };
-  const setAt = '2026-12-10T00:00:00.000Z';
   for (const repository of ['10', '11']) {
     await turnOn({ repository });
     await raiseAlert(1, store, scope(Number(repository)), alert(1), false);
     await settleAlerts(1, store, scope(Number(repository)), [], true, 2);
   }
-  await putNotionAuth(1, store, { accessToken: 'a', refreshToken: 'r', botId: 'bot', workspaceId: 'ws', workspaceName: 'Team', authorizedBy: setBy, authorizedAt: setAt });
-  await putNotionSection(1, store, { id: 10, fullName: 'Acme/one' }, { workspaceId: 'ws', botId: 'bot', pageId: 'p', setBy, setAt });
   await finishRemoval(1, store, [10], []);
   assert.deepEqual(objects.keys(1).filter((key) => key.startsWith('alert')), ['alert-request:codeql:11', 'alert-scan:codeql:11', 'alert:codeql:11:1']);
-  assert.deepEqual(await finishRemoval(1, store, 'all', []), { kept: 1 });
-  assert.deepEqual(objects.keys(1), ['repo:10']);
+  assert.deepEqual(await finishRemoval(1, store, 'all', []), { kept: 0 });
+  assert.deepEqual(objects.keys(1), []);
 });
 
 test('Dependencies has its own toggle, prerequisites and permission', async () => {

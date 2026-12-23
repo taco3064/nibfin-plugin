@@ -66,7 +66,7 @@ test('turning it off or removing the repository deletes the records, and a late 
   assert.deepEqual(records(), ['upgrade-raised:11:node:24']);
   assert.equal(await recordUpgrade(1, store, 10, 'node', '24', [], 7), 'off');
   assert.deepEqual(records(), ['upgrade-raised:11:node:24']);
-  await finishRemoval(1, store, [11], [], [], []);
+  await finishRemoval(1, store, [11], []);
   assert.deepEqual(records(), []);
 });
 
@@ -76,9 +76,9 @@ test('a removal drops the queued upgrade checks, and a job that cannot be reache
   await world.run();
   assert.equal(records().length, 1);
   world.jobs.failing.add('start');
-  assert.equal((await removeData(world.objects, undefined, 1, [10], undefined, undefined, world.env.UPGRADE_JOB)).outcome, 'failed');
+  assert.equal((await removeData(world.objects, 1, [10], undefined, undefined, world.env.UPGRADE_JOB)).outcome, 'failed');
   world.jobs.failing.clear();
-  assert.equal((await removeData(world.objects, undefined, 1, [10], undefined, undefined, world.env.UPGRADE_JOB)).outcome, 'deleted');
+  assert.equal((await removeData(world.objects, 1, [10], undefined, undefined, world.env.UPGRADE_JOB)).outcome, 'deleted');
   assert.deepEqual(records(), []);
   assert.equal(world.storage.data.has('queue:10'), false);
 });

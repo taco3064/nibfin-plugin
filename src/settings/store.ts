@@ -1,6 +1,6 @@
 /*
  * What Plus keeps for one App installation: repository settings, mappings between repositories, the
- * links that point back to mappings and the Notion connections its users made. One SQLite-backed Durable Object per installation holds
+ * and the links that point back to mappings. One SQLite-backed Durable Object per installation holds
  * them, so an installation's data is reached only through its own id. Calls to one object are
  * serialized, so each command runs without another one in between.
  *
@@ -28,12 +28,13 @@ import {
   type DefaultFunction,
   type Owner,
 } from './defaults.ts';
+import { dropSpecSyncLeftovers } from './spec-sync-leftovers.ts';
 import { UpdatesRecords } from './updates-records.ts';
 import { PAUSABLE_FUNCTIONS, type PausableFunction } from './updates.ts';
 
 export { ALERT_FUNCTIONS, LANGUAGE_FUNCTION, UPGRADE_FUNCTION, type AlertFunction };
 
-export const FUNCTIONS = ['retest', 'filing', 'notion', 'proposal', 'sentry', 'codeql', 'dependabot', 'language', 'language-upgrade', 'updates'] as const;
+export const FUNCTIONS = ['retest', 'filing', 'sentry', 'codeql', 'dependabot', 'language', 'language-upgrade', 'updates'] as const;
 export type FunctionName = (typeof FUNCTIONS)[number];
 
 export type RepositoryRef = { installationId: number; repositoryId: number; fullName: string };
@@ -57,43 +58,6 @@ export type Link = {
   sourceInstallationId: number;
   sourceRepositoryId: number;
 };
-
-/**
- * One GitHub user's connection of one Notion workspace. The tokens leave this object only through
- * the commands that act on that user's own connection or on a mapping that user set.
- */
-export type NotionAuth = {
-  workspaceId: string;
-  workspaceName: string;
-  botId: string;
-  accessToken: string;
-  refreshToken: string | null;
-  authorizedBy: { id: number; login: string };
-  authorizedAt: string;
-};
-
-export type NotionAuthKey = { workspaceId: string; botId: string; userId: number };
-
-export type NotionAuthSummary = Pick<NotionAuth, 'workspaceId' | 'workspaceName' | 'botId' | 'authorizedBy'>;
-
-/** The `notion` section of a repository: the page filed into it, read with its setter's connection. */
-export type NotionSection = {
-  workspaceId: string;
-  botId: string;
-  /** 32 lower-case hex digits, without hyphens. */
-  pageId: string;
-  setBy: { id: number; login: string };
-  setAt: string;
-};
-
-export type NotionTarget = { fullName: string; section: NotionSection; auth: NotionAuth };
-
-export type NotionTokens = Pick<NotionAuth, 'accessToken' | 'refreshToken'>;
-
-export type NotionUse = { repositoryId: number; section: NotionSection };
-
-/** The `proposal` section of a repository: the saved choice about Worker Proposal sync. */
-export type ProposalSection = Choice;
 
 /** The section of an alert function: the saved choice about it. */
 export type AlertSection = Choice;
@@ -145,9 +109,6 @@ export type WaitingAlerts = {
 /** An alert the job is done with, named as it was read. */
 export type SettledAlert = { number: number; version: string; storedAt: string };
 
-/** The ids that name one entry of a Notion workspace's page index. */
-export type PageKey = { pageId: string; installationId: number; repositoryId: number };
-
 /** The repositories a removal covers; `all` when the whole installation is removed. */
 export type Scope = number[] | 'all';
 
@@ -158,10 +119,9 @@ export type Cleanup = { links: string[]; mappings: MappingDrop[] };
 
 export type Dropped = { deleted: number; kept: number };
 
-/** What a removal has to delete elsewhere: in installations, and in the page index of workspaces. */
+/** What a removal has to delete elsewhere: in other installations, and in the index of Sentry installations. */
 export type RemovalPlan = {
   installations: Record<number, Cleanup>;
-  workspaces: Record<string, PageKey[]>;
   /** The Sentry installations whose index entry goes, only when the whole installation is removed. */
   sentry: string[];
 };
@@ -173,15 +133,6 @@ export const linkKey = (link: Link) =>
 
 export const repositoryKey = (id: number) => `repo:${id}`;
 
-const notionAuthKey = ({ workspaceId, botId, userId }: NotionAuthKey) => `notion-auth:${workspaceId}:${botId}:${userId}`;
-
-/** The connection a section is read with: always the setter's own. */
-export const sectionAuthKey = ({ workspaceId, botId, setBy }: NotionSection): NotionAuthKey =>
-  ({ workspaceId, botId, userId: setBy.id });
-
-const summary = ({ workspaceId, workspaceName, botId, authorizedBy }: NotionAuth): NotionAuthSummary =>
-  ({ workspaceId, workspaceName, botId, authorizedBy });
-
 const alertPrefix = ({ function: name, repositoryId }: AlertScope) => `alert:${name}:${repositoryId}:`;
 const requestKey = ({ function: name, repositoryId }: AlertScope) => `alert-request:${name}:${repositoryId}`;
 const INSTALLER = 'installer';
@@ -190,8 +141,6 @@ const pauseKey = (name: PausableFunction, repositoryId: number) => `paused:${nam
 const isAlertFunction = (name: FunctionName): name is AlertFunction => (ALERT_FUNCTIONS as readonly string[]).includes(name);
 const isPausableFunction = (name: FunctionName): name is PausableFunction =>
   (PAUSABLE_FUNCTIONS as readonly string[]).includes(name);
-
-const notionSection = (entry: RepositoryEntry | undefined) => entry?.sections.notion as NotionSection | undefined;
 
 /** The most keys one storage call takes. */
 export const MAX_KEYS = 128;
@@ -222,6 +171,8 @@ export class PlusInstallation {
   private readonly upgrades: UpgradeRecords;
   private readonly updates: UpdatesRecords;
   private readonly scans: AlertScans;
+  /** The one pass that removes the leftovers of Specification sync, shared by the calls that wait for it. */
+  private cleaned: Promise<void> | undefined;
 
   /**
    * `env` holds the Sentry integration's secrets, which only renewing a Sentry token needs, and the
@@ -236,7 +187,17 @@ export class PlusInstallation {
     this.updates = new UpdatesRecords(state.storage);
   }
 
+  /** Runs the leftover pass once; a failure is not remembered, so the next call tries again. */
+  private clean(): Promise<void> {
+    this.cleaned ??= dropSpecSyncLeftovers(this.storage).catch((error: unknown) => {
+      this.cleaned = undefined;
+      throw error;
+    });
+    return this.cleaned;
+  }
+
   async fetch(request: Request): Promise<Response> {
+    await this.clean();
     const command = await request.json() as Command;
     return Response.json(await this.run(command));
   }
@@ -266,7 +227,7 @@ export class PlusInstallation {
       case 'plan-removal':
         return this.planRemoval(command.installationId, command.scope);
       case 'finish-removal':
-        return this.finishRemoval(command.scope, command.done, command.workspaces, command.sentry);
+        return this.finishRemoval(command.scope, command.done, command.sentry);
       case 'language-raised':
         return this.languages.raised(command.repositoryId);
       case 'record-language':
@@ -293,24 +254,6 @@ export class PlusInstallation {
         return this.sentry.target(command.sentryInstallation, command.projectId);
       case 'remove-sentry-auth':
         return this.sentry.remove(command.sentryInstallation, command.userId);
-      case 'put-notion-auth':
-        return this.putNotionAuth(command.auth);
-      case 'list-notion-auths':
-        return this.listNotionAuths();
-      case 'get-notion-auth':
-        return this.getNotionAuth(command.key);
-      case 'put-notion-section':
-        return this.putNotionSection(command);
-      case 'delete-notion-section':
-        return this.deleteNotionSection(command.repositoryId);
-      case 'notion-target':
-        return this.notionTarget(command);
-      case 'swap-notion-token':
-        return this.swapNotionToken(command);
-      case 'plan-notion-revoke':
-        return this.planNotionRevoke(command.key);
-      case 'finish-notion-revoke':
-        return this.finishNotionRevoke(command.key);
       case 'raise-alert':
         return this.raiseAlert(command);
       case 'dismiss-alert':
@@ -547,7 +490,10 @@ export class PlusInstallation {
   }
 
   /** Wakes the jobs of the reads that started. */
-  alarm = (): Promise<void> => this.scans.alarm();
+  async alarm(): Promise<void> {
+    await this.clean();
+    await this.scans.alarm();
+  }
 
   private async putMapping(mapping: Mapping) {
     const key = mappingKey(mapping.function, mapping.source.repositoryId);
@@ -568,28 +514,6 @@ export class PlusInstallation {
     return null;
   }
 
-  private async putNotionAuth(auth: NotionAuth) {
-    const { workspaceId, botId, authorizedBy } = auth;
-    await this.storage.put({ [notionAuthKey({ workspaceId, botId, userId: authorizedBy.id })]: auth });
-    return null;
-  }
-
-  private async listNotionAuths() {
-    return [...(await this.storage.list<NotionAuth>({ prefix: 'notion-auth:' })).values()].map(summary);
-  }
-
-  private async getNotionAuth(key: NotionAuthKey) {
-    return await this.getOne<NotionAuth>(notionAuthKey(key)) ?? null;
-  }
-
-  /** Writes nothing when the setter's connection is gone, so that no section outlives its revocation. */
-  private async putNotionSection({ repositoryId, fullName, section }: Extract<Command, { command: 'put-notion-section' }>) {
-    if (!await this.getNotionAuth(sectionAuthKey(section))) return { ok: false as const };
-    const previous = notionSection(await this.getOne<RepositoryEntry>(repositoryKey(repositoryId))) ?? null;
-    await this.putSection({ repositoryId, fullName, section: 'notion', value: section });
-    return { ok: true as const, previous };
-  }
-
   /** Saves the section of a chosen Sentry project, unless the connection does not allow it. */
   private async saveSentryProject({ repositoryId, fullName, userId, section }: Extract<Command, { command: 'save-sentry-project' }>) {
     const choice = await this.sentry.choice(section.sentryInstallation, userId, repositoryId, section.projectId);
@@ -597,64 +521,6 @@ export class PlusInstallation {
       await this.putSection({ repositoryId, fullName, section: 'sentry', value: section });
     }
     return choice;
-  }
-
-  /** The entry without its Notion section; the other sections stay. */
-  private withoutNotion({ fullName, sections }: RepositoryEntry): RepositoryEntry {
-    return { fullName, sections: Object.fromEntries(Object.entries(sections).filter(([name]) => name !== 'notion')) };
-  }
-
-  private async deleteNotionSection(repositoryId: number) {
-    const key = repositoryKey(repositoryId);
-    const entry = await this.getOne<RepositoryEntry>(key);
-    const section = notionSection(entry);
-    if (!entry || !section) return null;
-    await this.storage.put({ [key]: this.withoutNotion(entry) });
-    return section;
-  }
-
-  private async notionTarget({ repositoryId, workspaceId, pageId }: Extract<Command, { command: 'notion-target' }>) {
-    const entry = await this.getOne<RepositoryEntry>(repositoryKey(repositoryId));
-    const section = notionSection(entry);
-    if (!entry || section?.workspaceId !== workspaceId || section.pageId !== pageId) return null;
-    const auth = await this.getNotionAuth(sectionAuthKey(section));
-    if (!auth || auth.authorizedBy.id !== section.setBy.id) return null;
-    return { fullName: entry.fullName, section, auth };
-  }
-
-  /** Stores new tokens only over the refresh token they were obtained with. */
-  private async swapNotionToken({ key, usedRefreshToken, next }: Extract<Command, { command: 'swap-notion-token' }>) {
-    const auth = await this.getNotionAuth(key);
-    if (!auth || auth.refreshToken !== usedRefreshToken) return auth;
-    const updated = { ...auth, accessToken: next.accessToken, refreshToken: next.refreshToken };
-    await this.storage.put({ [notionAuthKey(key)]: updated });
-    return updated;
-  }
-
-  /** The repositories whose section is read with the connection `key`. */
-  private async notionUses(key: NotionAuthKey) {
-    const uses: (NotionUse & { storageKey: string; entry: RepositoryEntry })[] = [];
-    for (const [storageKey, entry] of await this.storage.list<RepositoryEntry>({ prefix: 'repo:' })) {
-      const section = notionSection(entry);
-      if (!section || notionAuthKey(sectionAuthKey(section)) !== notionAuthKey(key)) continue;
-      uses.push({ repositoryId: Number(storageKey.slice('repo:'.length)), section, storageKey, entry });
-    }
-    return uses;
-  }
-
-  private async planNotionRevoke(key: NotionAuthKey) {
-    const uses = await this.notionUses(key);
-    return {
-      auth: await this.getNotionAuth(key),
-      uses: uses.map(({ repositoryId, section }) => ({ repositoryId, section })),
-    };
-  }
-
-  private async finishNotionRevoke(key: NotionAuthKey) {
-    const uses = await this.notionUses(key);
-    await this.remove([notionAuthKey(key)]);
-    for (const { storageKey, entry } of uses) await this.storage.put({ [storageKey]: this.withoutNotion(entry) });
-    return uses.map(({ repositoryId, section }) => ({ repositoryId, section }));
   }
 
   /** Deletes the links, and each mapping that still names the target it is expected to name. */
@@ -682,26 +548,11 @@ export class PlusInstallation {
     }).filter((link) => covers(scope, link.targetRepositoryId));
   }
 
-  /** The Notion sections of the repositories in scope. */
-  private async notionSections(scope: Scope): Promise<[number, NotionSection][]> {
-    const entries = scope === 'all'
-      ? await this.storage.list<RepositoryEntry>({ prefix: 'repo:' })
-      : await this.getMany<RepositoryEntry>(scope.map(repositoryKey));
-    return [...entries].flatMap(([key, entry]): [number, NotionSection][] => {
-      const section = notionSection(entry);
-      return section ? [[Number(key.slice('repo:'.length)), section]] : [];
-    });
-  }
-
   /**
-   * Reads only: what a removal has to delete in other installations, by installation id, and in the
-   * page index of Notion workspaces, by workspace id.
+   * Reads only: what a removal has to delete in other installations, by installation id, and the
+   * Sentry installations whose index entry goes.
    */
   private async planRemoval(installationId: number, scope: Scope): Promise<RemovalPlan> {
-    const workspaces: Record<string, PageKey[]> = {};
-    for (const [repositoryId, { workspaceId, pageId }] of await this.notionSections(scope)) {
-      (workspaces[workspaceId] ??= []).push({ pageId, installationId, repositoryId });
-    }
     const plan: Record<number, Cleanup> = {};
     const cleanup = (id: number) => plan[id] ??= { links: [], mappings: [] };
     for (const mapping of (await this.storage.list<Mapping>({ prefix: 'mapping:' })).values()) {
@@ -720,23 +571,19 @@ export class PlusInstallation {
         expectedTarget: { installationId, repositoryId: link.targetRepositoryId },
       });
     }
-    return { installations: plan, workspaces, sentry: scope === 'all' ? await this.sentry.indexed() : [] };
+    return { installations: plan, sentry: scope === 'all' ? await this.sentry.indexed() : [] };
   }
 
   /**
    * Deletes this installation's data of the removed repositories. A mapping or link whose other
-   * side lies in an installation not in `done`, and a repository whose Notion section names a
-   * workspace not in `workspaces`, is kept, as the record of what is left to clean up; `kept` counts
-   * them. Such a repository keeps its Notion section only. Removing the whole installation deletes
-   * its Notion and Sentry connections whatever is kept; a Sentry installation not in `sentry`
-   * leaves a marker of its index entry, which counts as kept.
+   * side lies in an installation not in `done` is kept, as the record of what is left to clean up;
+   * `kept` counts them. Removing the whole installation deletes its Sentry connections whatever is
+   * kept; a Sentry installation not in `sentry` leaves a marker of its index entry, which counts as
+   * kept.
    */
-  private async finishRemoval(scope: Scope, done: number[], workspaces: string[], sentry: string[]): Promise<{ kept: number }> {
+  private async finishRemoval(scope: Scope, done: number[], sentry: string[]): Promise<{ kept: number }> {
     const keys: string[] = [];
-    const pending = new Set((await this.notionSections(scope))
-      .filter(([, section]) => !workspaces.includes(section.workspaceId))
-      .map(([repositoryId]) => repositoryKey(repositoryId)));
-    let kept = pending.size;
+    let kept = 0;
     if (scope === 'all') {
       const left = await this.sentry.leave(sentry);
       keys.push(...left.keys);
@@ -753,7 +600,7 @@ export class PlusInstallation {
       if (done.includes(link.sourceInstallationId)) keys.push(link.key);
       else kept += 1;
     }
-    // The alert records go with their repository, also one whose Notion section is kept.
+    // The alert records go with their repository.
     keys.push(...await this.alertKeys(scope));
     keys.push(...await this.languages.keys((id) => covers(scope, id)));
     keys.push(...await this.upgrades.keys((id) => covers(scope, id)));
@@ -767,16 +614,10 @@ export class PlusInstallation {
         return { kept };
       }
       keys.push(...(await this.storage.list({ prefix: 'repo:' })).keys());
-      keys.push(...(await this.storage.list({ prefix: 'notion-auth:' })).keys());
     } else {
       keys.push(...scope.map(repositoryKey));
     }
-    await this.remove(keys.filter((key) => !pending.has(key)));
-    // A kept entry records only what is left to drop: its other sections, credentials included, go now.
-    for (const [key, entry] of await this.getMany<RepositoryEntry>([...pending])) {
-      const section = notionSection(entry);
-      await this.storage.put({ [key]: { fullName: entry.fullName, sections: { notion: section } } satisfies RepositoryEntry });
-    }
+    await this.remove(keys);
     return { kept };
   }
 }
@@ -875,9 +716,8 @@ export const finishRemoval = (
   store: Store,
   scope: Scope,
   done: number[],
-  workspaces: string[] = [],
   sentry: string[] = [],
-) => send<{ kept: number }>(installationId, store, { command: 'finish-removal', scope, done, workspaces, sentry });
+) => send<{ kept: number }>(installationId, store, { command: 'finish-removal', scope, done, sentry });
 
 export const putSentryAuth = (installationId: number, store: Store, sentryInstallation: string, auth: SentryAuth) =>
   send<null>(installationId, store, { command: 'put-sentry-auth', sentryInstallation, auth });
@@ -917,57 +757,6 @@ export const removeSentryAuth = (
   sentryInstallation: string,
   userId: number | null = null,
 ) => send<boolean>(installationId, store, { command: 'remove-sentry-auth', sentryInstallation, userId });
-
-export const putNotionAuth = (installationId: number, store: Store, auth: NotionAuth) =>
-  send<null>(installationId, store, { command: 'put-notion-auth', auth });
-
-export const listNotionAuths = (installationId: number, store: Store) =>
-  send<NotionAuthSummary[]>(installationId, store, { command: 'list-notion-auths' });
-
-export const getNotionAuth = (installationId: number, store: Store, key: NotionAuthKey) =>
-  send<NotionAuth | null>(installationId, store, { command: 'get-notion-auth', key });
-
-/** Writes the section and returns the one it replaced; refused when the setter's connection is gone. */
-export const putNotionSection = (
-  installationId: number,
-  store: Store,
-  repository: { id: number; fullName: string },
-  section: NotionSection,
-) => send<{ ok: true; previous: NotionSection | null } | { ok: false }>(installationId, store, {
-  command: 'put-notion-section',
-  repositoryId: repository.id,
-  fullName: repository.fullName,
-  section,
-});
-
-/** Deletes the section and returns it. */
-export const deleteNotionSection = (installationId: number, store: Store, repositoryId: number) =>
-  send<NotionSection | null>(installationId, store, { command: 'delete-notion-section', repositoryId });
-
-/** The mapping an event of the page may be filed into, only while the repository's section says so. */
-export const notionTarget = (
-  installationId: number,
-  store: Store,
-  repositoryId: number,
-  workspaceId: string,
-  pageId: string,
-) => send<NotionTarget | null>(installationId, store, { command: 'notion-target', repositoryId, workspaceId, pageId });
-
-export const swapNotionToken = (
-  installationId: number,
-  store: Store,
-  key: NotionAuthKey,
-  usedRefreshToken: string | null,
-  next: NotionTokens,
-) => send<NotionAuth | null>(installationId, store, { command: 'swap-notion-token', key, usedRefreshToken, next });
-
-/** Reads only: the connection and the repositories that use it. */
-export const planNotionRevoke = (installationId: number, store: Store, key: NotionAuthKey) =>
-  send<{ auth: NotionAuth | null; uses: NotionUse[] }>(installationId, store, { command: 'plan-notion-revoke', key });
-
-/** Deletes the connection and every section that uses it, and returns those sections. */
-export const finishNotionRevoke = (installationId: number, store: Store, key: NotionAuthKey) =>
-  send<NotionUse[]>(installationId, store, { command: 'finish-notion-revoke', key });
 
 // The calls for the records of the alert functions, Language security updates and Dependency updates.
 export * from './record-calls.ts';

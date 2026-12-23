@@ -72,15 +72,15 @@ test('a removal deletes the queued checks and the records, and a job that cannot
   assert.equal((await world.wake()).status, 202);
 
   world.jobs.failing.add('start');
-  assert.equal((await removeData(world.objects, undefined, 1, [10], undefined, world.env.LANGUAGE_JOB)).outcome, 'failed');
+  assert.equal((await removeData(world.objects, 1, [10], undefined, world.env.LANGUAGE_JOB)).outcome, 'failed');
   world.jobs.failing.clear();
-  assert.equal((await removeData(world.objects, undefined, 1, [10], undefined, world.env.LANGUAGE_JOB)).outcome, 'deleted');
+  assert.equal((await removeData(world.objects, 1, [10], undefined, world.env.LANGUAGE_JOB)).outcome, 'deleted');
   assert.deepEqual(world.recordKeys(), []);
   assert.equal(world.storage.data.has('queue:10'), false);
 
   await world.enable();
   await world.wake();
-  assert.equal((await removeData(world.objects, undefined, 1, 'all', undefined, world.env.LANGUAGE_JOB)).outcome, 'deleted');
+  assert.equal((await removeData(world.objects, 1, 'all', undefined, world.env.LANGUAGE_JOB)).outcome, 'deleted');
   assert.equal(world.storage.data.size, 0);
   assert.equal(world.objects.storage(1).data.size, 0);
 });
@@ -90,7 +90,7 @@ test('the records of the repositories in scope go with a removal, and the others
   await world.enable(11);
   const store = world.objects.store();
   for (const id of [10, 11, 110]) await recordLanguage(1, store, id, [{ language: 'node', version: '24.5.0' }], 7);
-  await finishRemoval(1, store, [10], [], [], []);
+  await finishRemoval(1, store, [10], []);
   // Repository 110 is not on, so nothing was recorded for it.
   assert.deepEqual(world.recordKeys(), ['language-request:11', 'language:11:node:24.5.0']);
 });

@@ -125,7 +125,7 @@ test('removing the App deletes the index entries and the connections', async () 
   await connect(objects, index, { sentryInstallation: OTHER_UUID });
   await putSection(1, objects.store(), { id: 10, fullName: 'Acme/one' }, 'sentry', verification);
   assert.deepEqual((await planRemoval(1, objects.store(), [10])).sentry, []);
-  assert.deepEqual(await removeData(objects, undefined, 1, 'all', index), { outcome: 'deleted', kept: 0 });
+  assert.deepEqual(await removeData(objects, 1, 'all', index), { outcome: 'deleted', kept: 0 });
   assert.deepEqual(objects.keys(1), []);
   assert.equal(index.entry(UUID), undefined);
   assert.equal(index.entry(OTHER_UUID), undefined);
@@ -134,7 +134,7 @@ test('removing the App deletes the index entries and the connections', async () 
 test('removing one repository deletes its section only', async () => {
   await connect(objects, index);
   await putSection(1, objects.store(), { id: 10, fullName: 'Acme/one' }, 'sentry', verification);
-  assert.deepEqual(await removeData(objects, undefined, 1, [10], index), { outcome: 'deleted', kept: 0 });
+  assert.deepEqual(await removeData(objects, 1, [10], index), { outcome: 'deleted', kept: 0 });
   assert.deepEqual(objects.keys(1), [`sentry-auth:${UUID}`]);
   assert.equal(index.entry(UUID), 1);
 });
@@ -143,11 +143,11 @@ test('an index entry that cannot be dropped leaves a marker a redelivery continu
   await connect(objects, index);
   await putSection(1, objects.store(), { id: 10, fullName: 'Acme/one' }, 'sentry', verification);
   index.failing.add('drop');
-  assert.deepEqual(await removeData(objects, undefined, 1, 'all', index), { outcome: 'failed', kept: 0 });
+  assert.deepEqual(await removeData(objects, 1, 'all', index), { outcome: 'failed', kept: 0 });
   assert.deepEqual(objects.keys(1), [`sentry-left:${UUID}`]);
-  assert.deepEqual(await removeData(objects, undefined, 1, 'all'), { outcome: 'failed', kept: 0 });
+  assert.deepEqual(await removeData(objects, 1, 'all'), { outcome: 'failed', kept: 0 });
   index.failing.clear();
-  assert.deepEqual(await removeData(objects, undefined, 1, 'all', index), { outcome: 'deleted', kept: 0 });
+  assert.deepEqual(await removeData(objects, 1, 'all', index), { outcome: 'deleted', kept: 0 });
   assert.deepEqual(objects.keys(1), []);
   assert.equal(index.entry(UUID), undefined);
 });
@@ -155,7 +155,7 @@ test('an index entry that cannot be dropped leaves a marker a redelivery continu
 test('a marker stays beside what else is still kept', async () => {
   await connect(objects, index);
   await connect(objects, index, { sentryInstallation: OTHER_UUID });
-  assert.deepEqual(await finishRemoval(1, objects.store(), 'all', [], [], [UUID]), { kept: 1 });
+  assert.deepEqual(await finishRemoval(1, objects.store(), 'all', [], [UUID]), { kept: 1 });
   assert.deepEqual(objects.keys(1), [`sentry-left:${OTHER_UUID}`]);
 });
 
@@ -163,9 +163,9 @@ test('index entries beyond the cap of one delivery wait for the next', async () 
   for (let i = 0; i < 41; i += 1) {
     await connect(objects, index, { sentryInstallation: `00000000-0000-0000-0000-${String(i).padStart(12, '0')}` });
   }
-  assert.deepEqual(await removeData(objects, undefined, 1, 'all', index), { outcome: 'partial', kept: 0 });
+  assert.deepEqual(await removeData(objects, 1, 'all', index), { outcome: 'partial', kept: 0 });
   assert.equal(objects.keys(1).length, 1);
-  assert.deepEqual(await removeData(objects, undefined, 1, 'all', index), { outcome: 'deleted', kept: 0 });
+  assert.deepEqual(await removeData(objects, 1, 'all', index), { outcome: 'deleted', kept: 0 });
   assert.deepEqual(objects.keys(1), []);
 });
 

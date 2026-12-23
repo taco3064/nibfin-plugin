@@ -4,8 +4,6 @@ import type { FunctionName } from '../settings/store.ts';
 export const TITLES: Record<FunctionName, string> = {
   'retest': 'Verification notice / retest',
   'filing': 'Run filing',
-  'notion': 'Spec sync / Notion',
-  'proposal': 'Spec sync / Worker Proposal',
   'sentry': 'Error filing / Sentry',
   'codeql': 'CodeQL alerts',
   'dependabot': 'Dependency vulnerabilities',
@@ -18,8 +16,6 @@ export const TITLES: Record<FunctionName, string> = {
 export const SHORT_TITLES: Record<FunctionName, string> = {
   'retest': 'Retest',
   'filing': 'Run filing',
-  'notion': 'Notion',
-  'proposal': 'Proposal',
   'sentry': 'Sentry',
   'codeql': 'CodeQL',
   'dependabot': 'Dependencies',

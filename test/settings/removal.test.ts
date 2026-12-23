@@ -85,7 +85,7 @@ test('removing a repository deletes its settings and every mapping naming it', a
   // Local mappings from and to the removed repository, and one that crosses from it.
   await save(mapping([1, 10, 'a/one'], [1, 11, 'a/two']));
   await save(mapping([1, 11, 'a/two'], [1, 10, 'a/one'], 'sentry'));
-  await save(mapping([1, 10, 'a/one'], [2, 21, 'b/two'], 'notion'));
+  await save(mapping([1, 10, 'a/one'], [2, 21, 'b/two'], 'language'));
   // A mapping stored elsewhere whose target is the removed repository.
   await save(mapping([3, 30, 'c/one'], [1, 10, 'a/one']));
   await save(mapping([1, 11, 'a/two'], [1, 11, 'a/two'], 'filing'));

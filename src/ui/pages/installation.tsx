@@ -3,9 +3,7 @@ import { type Installation } from '../../settings/reach.ts';
 import { Card } from '../components/card.tsx';
 import { CutShort } from '../cut-short.tsx';
 import { Layout } from '../layout.tsx';
-import { type Connections } from '../sections/notion.tsx';
 import { type SentryConnections as Sentry } from '../sections/sentry.tsx';
-import { NotionConnections } from './notion-connections.tsx';
 import { Overview } from './overview.tsx';
 import { RepositoryCard } from './repository-card.tsx';
 import { SentryConnections } from './sentry-connections.tsx';
@@ -16,14 +14,13 @@ type Props = {
   origin: string;
   /** The repositories the user administers, with their settings. */
   repositories: RepositorySettings[];
-  connections: Connections;
   /** Absent while Sentry's public integration is not configured. */
   sentry?: Sentry;
   /** The repositories the user does not administer, which are listed by name only. */
   others: { fullName: string }[];
 };
 
-export function InstallationPage({ installation, truncated, origin, repositories, connections, sentry, others }: Props) {
+export function InstallationPage({ installation, truncated, origin, repositories, sentry, others }: Props) {
   const count = `${repositories.length} ${repositories.length === 1 ? 'repository' : 'repositories'} you administer`;
   return (
     <Layout>
@@ -38,7 +35,6 @@ export function InstallationPage({ installation, truncated, origin, repositories
       {repositories.length > 0 && (
         <>
           <Overview repositories={repositories} />
-          <NotionConnections installation={installation} connections={connections} />
           {sentry && <SentryConnections installation={installation} connections={sentry} />}
         </>
       )}
@@ -48,7 +44,6 @@ export function InstallationPage({ installation, truncated, origin, repositories
           repository={repository}
           installation={installation}
           origin={origin}
-          connections={connections}
           sentry={sentry}
         />
       ))}

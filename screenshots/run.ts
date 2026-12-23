@@ -10,7 +10,7 @@ import { createElement } from 'react';
 import { chromium } from 'playwright';
 
 import { page as answer } from '../src/routes/page.ts';
-import { putNotionAuth, putNotionSection, putSection, putSentryAuth, recordOwner, setPause, turnOff } from '../src/settings/store.ts';
+import { putSection, putSentryAuth, recordOwner, setPause, turnOff } from '../src/settings/store.ts';
 import { MessagePage } from '../src/ui/pages/message.tsx';
 import { environment, FakeGitHub, MemoryIndex, MemoryObjects, ORIGIN, send } from '../test/settings/fake.ts';
 import { APP, OTHER_UUID, UUID } from '../test/settings/sentry-testing.ts';
@@ -38,7 +38,6 @@ const store = objects.store();
 const website = { id: 10, fullName: 'Acme/website' };
 const workflow = `.github/workflows/${LONG}.yml`;
 await putSection(1, store, website, 'filing', { workflow, mode: 'write', format: 2, setBy, setAt });
-await putSection(1, store, website, 'proposal', { setBy, setAt });
 // The functions that are on by default, in each of their states: the website has one on by choice,
 // one off and one paused; the second repository waits for confirmation, the third is on by default.
 await turnOff(1, store, website, 'codeql', setBy);
@@ -54,16 +53,6 @@ await putSection(1, store, website, 'sentry', {
   setBy,
   setAt,
 });
-await putNotionAuth(1, store, {
-  accessToken: 'fake',
-  refreshToken: 'fake',
-  botId: 'bot',
-  workspaceId: 'workspace',
-  workspaceName: 'A Notion workspace with a long name',
-  authorizedBy: setBy,
-  authorizedAt: setAt,
-});
-await putNotionSection(1, store, website, { workspaceId: 'workspace', botId: 'bot', pageId: '40006b64-4a20-80da-b1a8-c2e562f95373', setBy, setAt });
 for (const [sentryInstallation, organization, connectedBy] of [
   [UUID, 'acme', setBy],
   [OTHER_UUID, `an-organization-${LONG}`, { id: 6, login: 'bob' }],

@@ -13,10 +13,7 @@ import {
 import { verifySignature } from '../github/webhook.ts';
 import { checkReleases } from '../releases/check.ts';
 import type { Context, Env } from '../index.ts';
-import type { WorkerSyncInput } from '../notion/workspace.ts';
-import { workerEvent } from '../proposal/payload.ts';
 import { Budget } from '../settings/budget.ts';
-import { userOf } from '../settings/defaults.ts';
 import { repositorySettings, type RepositorySettings } from '../settings/index.ts';
 import { log as settingsLog } from '../settings/log.ts';
 import { sideActive } from '../settings/mapping.ts';
@@ -49,8 +46,6 @@ type Payload = {
   branches?: unknown;
   installation?: { id?: unknown };
   repositories_removed?: unknown;
-  sender?: { login?: unknown };
-  client_payload?: unknown;
   workflow_run?: {
     id?: unknown;
     run_attempt?: unknown;
@@ -81,13 +76,8 @@ function log(
     | 'filing-event-unusable'
     | 'filing-settings-unreadable'
     | 'filing-job-unreachable'
-    | 'proposal-sender-refused'
-    | 'proposal-event-unusable'
-    | 'proposal-settings-unreadable'
-    | 'proposal-sync-off'
-    | 'proposal-job-unreachable'
     | Failure['reason'],
-  event: { delivery: string | null; repository?: string; issue?: number; sha?: string; run?: number; target?: string; sender?: string | null },
+  event: { delivery: string | null; repository?: string; issue?: number; sha?: string; run?: number; target?: string },
   failure?: Failure,
 ): void {
   console.log(JSON.stringify({
@@ -101,8 +91,6 @@ function log(
     run: event.run ?? null,
     // Only a dispatch through a saved mapping names its target.
     ...(event.target === undefined ? {} : { target: event.target }),
-    // Only a refused Proposal dispatch names its sender.
-    ...(event.sender === undefined ? {} : { sender: event.sender }),
   }));
 }
 
@@ -329,75 +317,6 @@ function workflowRun(payload: Payload | null, delivery: string | null, env: Env,
   return new Response('accepted', { status: 202 });
 }
 
-type ProposalDispatch = { delivery: string | null; repository: string };
-
-/**
- * Hands a Worker Proposal version to its filing job when the repository has the sync on, and makes
- * no GitHub call. A failure is logged and the event dropped; redelivering it hands it over again.
- */
-async function fileProposal(
-  env: Env,
-  jobs: NonNullable<Env['SPEC_SYNC_JOB']>,
-  input: WorkerSyncInput,
-  dispatched: ProposalDispatch,
-): Promise<void> {
-  const { installationId, repositoryId, event } = input;
-  let settings: RepositorySettings;
-  try {
-    const named = { id: repositoryId, fullName: dispatched.repository };
-    // One object call and no GitHub call.
-    const read = await repositorySettings(env, installationId, [named], new Budget(0, 1), input.account);
-    settings = read[0] as RepositorySettings;
-  } catch {
-    return log('proposal-settings-unreadable', dispatched);
-  }
-  if (settings.functions.proposal.state !== 'on') return log('proposal-sync-off', dispatched);
-  try {
-    const name = `worker#${installationId}#${repositoryId}#${event.project.id}#${event.version}`;
-    const stub = jobs.get(jobs.idFromName(name));
-    const answer = await stub.fetch(new Request('https://spec-sync-job/', { method: 'POST', body: JSON.stringify(input) }));
-    if (!answer.ok) log('proposal-job-unreachable', dispatched);
-  } catch {
-    log('proposal-job-unreachable', dispatched);
-  }
-}
-
-/**
- * Answers a `repository_dispatch`. Only the Proposal event of a listed Nibfin App bot is acted on:
- * anyone who can write to a repository can send a dispatch to it.
- */
-function proposalUpdated(payload: Payload | null, delivery: string | null, env: Env, ctx: Context): Response {
-  if (payload?.action !== 'nibfin-proposal-updated') return new Response('ignored');
-  const named = payload.repository?.full_name;
-  const dispatched = { delivery, repository: typeof named === 'string' ? named : '' };
-  const { PROPOSAL_SENDERS: senders, SPEC_SYNC_JOB: jobs, INSTALLATIONS } = env;
-  if (!senders || !jobs || !INSTALLATIONS) {
-    log('app-config-missing', dispatched);
-    return new Response('dropped');
-  }
-  const login = typeof payload.sender?.login === 'string' ? payload.sender.login : null;
-  const listed = senders.split(',').map((sender) => sender.trim().toLowerCase());
-  if (login === null || !listed.includes(login.toLowerCase())) {
-    log('proposal-sender-refused', { ...dispatched, sender: login });
-    return new Response('ignored');
-  }
-  const ids = origin(payload);
-  const event = workerEvent(payload.client_payload, new Date().toISOString());
-  if (!ids || !event) {
-    log('proposal-event-unusable', dispatched);
-    return new Response('dropped');
-  }
-  const input: WorkerSyncInput = {
-    source: 'worker',
-    ...ids,
-    event,
-    ...(dispatched.repository ? { fullName: dispatched.repository } : {}),
-    account: userOf(payload.repository?.owner),
-  };
-  ctx.waitUntil(fileProposal(env, jobs, input, dispatched));
-  return new Response('accepted', { status: 202 });
-}
-
 /** The data an uninstall or a repository removal covers; null for any other event. */
 function removedData(name: string | null, payload: Payload | null): { installation: number; scope: Scope } | null {
   const installation = payload?.installation?.id;
@@ -423,7 +342,7 @@ async function remove(
     settingsLog('app-config-missing', details);
     return new Response('not configured', { status: 500 });
   }
-  const { outcome, kept } = await removeData(env.INSTALLATIONS, env.NOTION_WORKSPACES, installation, scope, env.SENTRY_INSTALLATIONS, env.LANGUAGE_JOB, env.UPGRADE_JOB);
+  const { outcome, kept } = await removeData(env.INSTALLATIONS, installation, scope, env.SENTRY_INSTALLATIONS, env.LANGUAGE_JOB, env.UPGRADE_JOB);
   if (outcome === 'deleted') {
     settingsLog('installation-data-deleted', { ...details, kept });
     return new Response('deleted');
@@ -474,7 +393,6 @@ async function answer(payload: Payload | null, name: string | null, delivery: st
   if (record) return recordInstalled(record, delivery, env);
   const permissions = accepted(name, payload);
   if (permissions) return recordAccepted(permissions, delivery, env);
-  if (name === 'repository_dispatch') return proposalUpdated(payload, delivery, env, ctx);
   if (name === 'code_scanning_alert') {
     return alertEvent({ function: 'codeql', alert: codeqlDelivery(payload) }, payload, delivery, env, ctx);
   }

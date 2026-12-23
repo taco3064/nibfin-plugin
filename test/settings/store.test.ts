@@ -30,7 +30,7 @@ test('what one installation saves is not returned for another', async () => {
 
   const other = await repositorySettings(environment(objects), 2, [{ id: 10, fullName: 'a/one' }]);
   const waiting = { state: 'confirm', owner: null, choice: null, paused: false };
-  const functions = { 'proposal': waiting, 'codeql': waiting, 'dependabot': waiting, 'language': waiting, 'language-upgrade': waiting };
+  const functions = { 'codeql': waiting, 'dependabot': waiting, 'language': waiting, 'language-upgrade': waiting };
   const updates = { state: 'off', owner: null, choice: null, paused: false, gateLost: null };
   assert.deepEqual(other, [{ id: 10, fullName: 'a/one', sections: {}, mappings: [], functions, updates }]);
 });
@@ -95,7 +95,6 @@ test('a removal plan reads only, and finishing keeps what is not yet cleaned up 
         mappings: [{ key: 'mapping:sentry:30', expectedTarget: { installationId: 1, repositoryId: 11 } }],
       },
     },
-    workspaces: {},
   });
   assert.deepEqual(objects.keys(1), before);
 
@@ -108,9 +107,9 @@ test('a removal plan reads only, and finishing keeps what is not yet cleaned up 
 
 test('the pauses of a repository list each paused function, and a repository without pauses has no entry', async () => {
   const objects = new MemoryObjects();
-  await setPause(1, objects.store(), 'proposal', 10, 6);
+  await setPause(1, objects.store(), 'dependabot', 10, 6);
   await setPause(1, objects.store(), 'codeql', 10, 7);
 
   const { pauses } = await getRepositories(1, objects.store(), [10, 11]);
-  assert.deepEqual(pauses, { 10: { proposal: 6, codeql: 7 } });
+  assert.deepEqual(pauses, { 10: { dependabot: 6, codeql: 7 } });
 });
