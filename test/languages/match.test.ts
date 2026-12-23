@@ -58,7 +58,7 @@ test('a match walks installations and repositories, wakes only repositories with
   await world.drain();
 
   assert.deepEqual(world.wakes.map(({ installation, ids }) => [installation, ids]), [[1, [1000]], [1, [1100]], [4, [40]]]);
-  assert.deepEqual(world.wakes[0]?.body, { installationId: 1, repositories: [{ id: 1000, fullName: 'Acme/r1000' }] });
+  assert.deepEqual(world.wakes[0]?.body, { installationId: 1, repositories: [{ id: 1000, fullName: 'Acme/r1000', account: null }] });
   assert.deepEqual(world.keys(), ['matched']);
   assert.equal(world.get('matched'), 1);
   assert.ok(world.reasons().includes('matching-installation-skipped'));

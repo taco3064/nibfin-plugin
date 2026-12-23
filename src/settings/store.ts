@@ -204,7 +204,7 @@ type Command =
   | { command: 'plan-removal'; installationId: number; scope: Scope }
   | { command: 'finish-removal'; scope: Scope; done: number[]; workspaces: string[]; sentry: string[] }
   | { command: 'language-raised'; repositoryId: number }
-  | { command: 'record-language'; repositoryId: number; releases: RaisedRelease[]; request: number | null; kind?: 'request' | 'owner'; lines?: string[] }
+  | { command: 'record-language'; repositoryId: number; releases: RaisedRelease[]; request: number | null; kind?: 'request' | 'owner'; lines?: string[]; account?: Owner | null }
   | { command: 'updates-filed'; repositoryId: number }
   | { command: 'record-updates'; repositoryId: number; request: number }
   | { command: 'updates-gate'; repositoryId: number; setAt: string; missing: GateMissing[] | null }
@@ -500,8 +500,8 @@ export class PlusInstallation {
   }
 
   /** Records raised releases, unless the function is no longer on: nothing written after a turn-off outlives it. */
-  private async recordLanguage({ repositoryId, releases, request, kind, lines }: Extract<Command, { command: 'record-language' }>) {
-    if (!(await this.alertState({ function: LANGUAGE_FUNCTION, repositoryId })).owner) return 'off';
+  private async recordLanguage({ repositoryId, releases, request, kind, lines, account }: Extract<Command, { command: 'record-language' }>) {
+    if (!(await this.alertState({ function: LANGUAGE_FUNCTION, repositoryId, account })).owner) return 'off';
     await this.languages.record(repositoryId, releases, request, kind, lines);
     return 'recorded';
   }

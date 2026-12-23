@@ -24,6 +24,7 @@ import type { JobNamespace } from '../index.ts';
 import { SHARED } from '../releases/check.ts';
 import type { LanguageData } from '../releases/source.ts';
 import { Budget } from '../settings/budget.ts';
+import type { Owner } from '../settings/defaults.ts';
 import { repositorySettings, type RepositorySettings } from '../settings/index.ts';
 import { ownerStillAdmin } from '../settings/mapping.ts';
 import { languageRaised, recordLanguage, setPause, type ObjectNamespace, type Store } from '../settings/store.ts';
@@ -58,13 +59,16 @@ const SINCE_MARGIN_MS = 60_000;
 const NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /** A repository waiting for its check. `wakes` counts the asks, so that one made during a check is not lost. */
-type Entry = { fullName: string; wakes: number; queuedAt: string; pending?: true; unreported?: true };
+/** `account` is the repository's owner when a person, from the wake; an entry from before it reads as null. */
+type Entry = { fullName: string; wakes: number; queuedAt: string; account?: Owner | null; pending?: true; unreported?: true };
 
 type Step = 'prepare' | 'read' | 'decide' | 'file';
 
 type JobRecord = {
   repositoryId: number;
   fullName: string;
+  /** The repository's owner when a person, copied from the entry; a record from before it reads as null. */
+  account?: Owner | null;
   /** The `wakes` of the entry when the check started. */
   wakes: number;
   step: Step;
@@ -95,8 +99,14 @@ const JOURNAL = 'journal';
 const INSTALLATION = 'installation';
 const queueKey = (repositoryId: number) => `queue:${repositoryId}`;
 
-type WakeInput = { installationId: number; repositories: { id: number; fullName: string }[] };
+type WakeInput = { installationId: number; repositories: { id: number; fullName: string; account?: unknown }[] };
 type DropInput = { repositories: number[] | 'all'; installationId?: number };
+
+/** The account of a wake when it is a person with a positive id and a login, else null. */
+function validAccount(value: unknown): Owner | null {
+  const { id, login } = (value ?? {}) as { id?: unknown; login?: unknown };
+  return isPositive(id) && typeof login === 'string' && login !== '' ? { id, login } : null;
+}
 
 const isPositive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
@@ -135,12 +145,18 @@ export class LanguageJob {
     const queued = await this.queue();
     // Every pending check is tried again by any wake of this installation.
     for (const [id, entry] of queued) {
-      if (entry.pending) values[queueKey(id)] = { fullName: entry.fullName, wakes: entry.wakes, queuedAt: entry.queuedAt };
+      if (entry.pending) values[queueKey(id)] = { fullName: entry.fullName, wakes: entry.wakes, queuedAt: entry.queuedAt, account: entry.account };
     }
-    for (const { id, fullName } of repositories) {
+    for (const { id, fullName, ...rest } of repositories) {
       if (!isPositive(id) || typeof fullName !== 'string' || !NAME.test(fullName)) continue;
       const known = queued.get(id);
-      values[queueKey(id)] = { fullName, wakes: (known?.wakes ?? 0) + 1, queuedAt: known?.queuedAt ?? new Date().toISOString() } satisfies Entry;
+      const account = 'account' in rest ? validAccount(rest.account) : known?.account;
+      values[queueKey(id)] = {
+        fullName,
+        wakes: (known?.wakes ?? 0) + 1,
+        queuedAt: known?.queuedAt ?? new Date().toISOString(),
+        account,
+      } satisfies Entry;
     }
     // A wake that queues nothing, such as a retry with nothing pending, leaves no record behind.
     if (!Object.keys(values).length) return new Response('accepted', { status: 202 });
@@ -204,8 +220,8 @@ export class LanguageJob {
       throw error;
     }
     const values: Record<string, unknown> = {};
-    for (const [id, { fullName, wakes, queuedAt }] of waiting(await this.queue())) {
-      if (ids.includes(id)) values[queueKey(id)] = { fullName, wakes, queuedAt, pending: true } satisfies Entry;
+    for (const [id, { fullName, wakes, queuedAt, account }] of waiting(await this.queue())) {
+      if (ids.includes(id)) values[queueKey(id)] = { fullName, wakes, queuedAt, account, pending: true } satisfies Entry;
     }
     await commit(this.storage, values);
   }
@@ -227,10 +243,11 @@ export class LanguageJob {
     return job;
   }
 
-  private fresh(repositoryId: number, { fullName, wakes }: Entry): JobRecord {
+  private fresh(repositoryId: number, { fullName, wakes, account }: Entry): JobRecord {
     return {
       repositoryId,
       fullName,
+      account: account ?? null,
       wakes,
       step: 'prepare',
       tries: 0,
@@ -351,7 +368,7 @@ export class LanguageJob {
   private async prepare(job: JobRecord): Promise<void> {
     const { repositoryId, fullName } = job;
     const store = this.store();
-    const [settings] = await repositorySettings(this.env, this.installation, [{ id: repositoryId, fullName }], store.budget) as [RepositorySettings];
+    const [settings] = await repositorySettings(this.env, this.installation, [{ id: repositoryId, fullName }], store.budget, job.account ?? null) as [RepositorySettings];
     const state = settings.functions.language;
     if (state.state !== 'on') return this.finish(job);
 
@@ -462,7 +479,7 @@ export class LanguageJob {
     const unfixed = owned ? job.unfixed ?? [] : [];
     const store = this.store();
     // The function may have been turned off, or the repository removed, since `decide`.
-    const [settings] = await repositorySettings(this.env, this.installation, [{ id: repositoryId, fullName }], store.budget) as [RepositorySettings];
+    const [settings] = await repositorySettings(this.env, this.installation, [{ id: repositoryId, fullName }], store.budget, job.account ?? null) as [RepositorySettings];
     const state = settings.functions.language;
     if (state.state !== 'on') return this.finish(job);
     const owner = state.owner;
@@ -501,7 +518,7 @@ export class LanguageJob {
       await persist();
       const releases = groups.flatMap(({ language, releases: found }) => found.map(({ version }) => ({ language, version })));
       const lines = [...ended, ...unfixed].map(({ language, line }) => endedKey(language, line));
-      await recordLanguage(this.installation, store, repositoryId, releases, number as number, owned ? 'owner' : 'request', lines);
+      await recordLanguage(this.installation, store, repositoryId, releases, number as number, owned ? 'owner' : 'request', lines, job.account ?? null);
       this.log(owned ? 'language-owner-filed' : 'language-check-filed', job, { decision, issue: number, groups: groups.length, ended: ended.length, unfixed: unfixed.length });
       // Findings for the Owner are filed next, as a step of their own with a journal of its own; a function
       // turned off meanwhile ends that step, which reads its state first.
