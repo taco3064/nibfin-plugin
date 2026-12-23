@@ -18,6 +18,15 @@ describe('advance', () => {
     assert.equal(result?.data.readAt, T0);
   });
 
+  it('keeps treating reads as the first read while no target was ever set', () => {
+    const empty = advance(null, part([], ['24', '2028-04-30'], ['18', '2025-04-30']), dated, T0, 0) as { data: UpgradeData; sequence: number };
+    assert.deepEqual(empty.data.targets, []);
+    const result = advance(empty.data, part(['24'], ['24', '2028-04-30'], ['18', '2025-04-30']), dated, at(1), 0);
+    assert.deepEqual(result?.data.targets, [{ line: '24', since: at(1), notice: 1 }]);
+    assert.deepEqual(result?.data.ends, [{ line: '18', end: '2025-04-30', notice: null }]);
+    assert.equal(result?.sequence, 1);
+  });
+
   it('stores nothing for a first failure', () => {
     assert.equal(advance(null, null, dated, T0, 3), null);
   });
