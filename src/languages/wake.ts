@@ -4,10 +4,11 @@
  * Without the binding they do nothing, so a deployment or a test without it keeps working.
  */
 import type { Env, JobNamespace } from '../index.ts';
+import type { Owner } from '../settings/defaults.ts';
 import type { Scope } from '../settings/store.ts';
 
-/** A repository to check. */
-export type CheckRepository = { id: number; fullName: string };
+/** A repository to check; `account` is its owner when a person, who owns the function when nothing is recorded or saved. */
+export type CheckRepository = { id: number; fullName: string; account?: Owner | null };
 
 const jobFor = (jobs: JobNamespace, installationId: number) => jobs.get(jobs.idFromName(`language:${installationId}`));
 

@@ -74,7 +74,8 @@ export const recordLanguage = (
   request: number | null,
   kind?: 'request' | 'owner',
   lines?: string[],
-) => send<'off' | 'recorded'>(installationId, store, { command: 'record-language', repositoryId, releases, request, kind, lines });
+  account: Owner | null = null,
+) => send<'off' | 'recorded'>(installationId, store, { command: 'record-language', repositoryId, releases, request, kind, lines, account });
 
 /** When and as which Issue Plus last filed the Dependency updates request of a repository; null if never. */
 export const updatesFiled = (installationId: number, store: Store, repositoryId: number) =>

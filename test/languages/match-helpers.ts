@@ -12,7 +12,7 @@ import { putSection } from '../../src/settings/store.ts';
 import { JobMemory } from '../notion/fake.ts';
 import { environment, MemoryObjects } from '../settings/fake.ts';
 
-export type FakeRepo = { id: number; full_name: string; archived?: boolean };
+export type FakeRepo = { id: number; full_name: string; archived?: boolean; owner?: unknown };
 export type FakeInstallation = { id: number; suspended_at?: string | null; repos: FakeRepo[]; gone?: boolean };
 
 export const SETTER = { id: 5, login: 'alice' };

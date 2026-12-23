@@ -22,12 +22,12 @@ export type RepositorySettings = {
 
 /**
  * The settings of the repositories, read with one object call. `account` is the owner of the
- * repositories when a person. Throws when the object fails.
+ * repositories when a person; a repository that carries its own `account` uses that one. Throws when the object fails.
  */
 export async function repositorySettings(
   env: Env,
   installationId: number,
-  repositories: { id: number; fullName: string }[],
+  repositories: { id: number; fullName: string; account?: Owner | null }[],
   budget: Budget = new Budget(),
   account: Owner | null = null,
 ): Promise<RepositorySettings[]> {
@@ -37,13 +37,13 @@ export async function repositorySettings(
     { objects: env.INSTALLATIONS, budget },
     repositories.map((repository) => repository.id),
   );
-  return repositories.map(({ id, fullName }) => ({
+  return repositories.map(({ id, fullName, ...own }) => ({
     id,
     fullName,
     sections: stored.repositories[id]?.sections ?? {},
     mappings: stored.mappings.filter((mapping) => mapping.source.repositoryId === id),
     functions: Object.fromEntries(DEFAULT_FUNCTIONS.map((name) =>
-      [name, functionState(name, stored, id, account)])) as RepositorySettings['functions'],
+      [name, functionState(name, stored, id, 'account' in own ? own.account ?? null : account)])) as RepositorySettings['functions'],
     updates: updatesState(stored.repositories[id]?.sections.updates, stored.pauses[id]?.updates),
   }));
 }

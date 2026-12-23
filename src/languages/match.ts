@@ -18,9 +18,10 @@ import { commit, MAX_TRIES, type JobStorage } from '../filing/job.ts';
 import type { Env, JobNamespace } from '../index.ts';
 import { SHARED } from '../releases/check.ts';
 import { Budget } from '../settings/budget.ts';
+import { userOf } from '../settings/defaults.ts';
 import { repositorySettings } from '../settings/index.ts';
 import type { Scope } from '../settings/store.ts';
-import { wakeLanguageCheck } from './wake.ts';
+import { wakeLanguageCheck, type CheckRepository } from './wake.ts';
 
 export type LanguageMatchEnv = {
   GITHUB_APP_ID?: string;
@@ -242,7 +243,7 @@ export class LanguageMatch {
   }
 
   /** Asks the installation's check job to check the repositories; an empty list asks it to try its pending ones again. */
-  private wake(installationId: number, repositories: { id: number; fullName: string }[]): Promise<void> {
+  private wake(installationId: number, repositories: CheckRepository[]): Promise<void> {
     const promise = wakeLanguageCheck(this.env as Env, installationId, repositories);
     this.inflight = { installationId, promise };
     return promise.finally(() => {
@@ -317,13 +318,14 @@ export class LanguageMatch {
       if (!Array.isArray(repositories)) throw new Error('the repositories answer is unusable');
       pages += 1;
       end = repositories.length < PAGE_SIZE;
-      const items = (repositories as { id?: unknown; full_name?: unknown; archived?: unknown }[])
+      const items = (repositories as { id?: unknown; full_name?: unknown; archived?: unknown; owner?: unknown }[])
         .filter((item) => item && isPositive(item.id) && typeof item.full_name === 'string' && NAME.test(item.full_name) && item.archived !== true)
-        .map((item) => ({ id: item.id as number, fullName: item.full_name as string }))
+        .map((item) => ({ id: item.id as number, fullName: item.full_name as string, account: userOf(item.owner) }))
         .filter(({ id }) => !this.repositoryDropped(installationId, id));
       if (!items.length) continue;
       const settings = await repositorySettings(this.env as Env, installationId, items, new Budget(0, 1));
-      const kept = settings.filter(({ functions }) => functions.language.state === 'on').map(({ id, fullName }) => ({ id, fullName }))
+      const kept = settings.filter(({ functions }) => functions.language.state === 'on')
+        .map(({ id, fullName }) => ({ id, fullName, account: items.find((item) => item.id === id)?.account ?? null }))
         .filter(({ id }) => !this.repositoryDropped(installationId, id));
       if (!kept.length) continue;
       await this.wake(installationId, kept);

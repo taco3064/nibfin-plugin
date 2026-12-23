@@ -119,7 +119,7 @@ export class World {
   }
 
   /** Asks for a check of repository 10 the way the save route does. */
-  async wake(repositories: { id: number; fullName: string }[] = [{ id: 10, fullName: REPO }]): Promise<Response> {
+  async wake(repositories: { id: number; fullName: string; account?: unknown }[] = [{ id: 10, fullName: REPO }]): Promise<Response> {
     const stub = this.jobs.get(this.jobs.idFromName('language:1'));
     return stub.fetch(new Request('https://language-job/wake', { method: 'POST', body: JSON.stringify({ installationId: 1, repositories }) }));
   }

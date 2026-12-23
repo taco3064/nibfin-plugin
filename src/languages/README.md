@@ -10,6 +10,8 @@
 - an admin turns the function on, confirms it or takes it over, which also ends a pause (`src/routes/alerts-settings.ts`);
 - a later caller wakes it. An empty list tries the installation's pending checks again.
 
+The matching passes each repository's owner with the wake when it is a personal account (`account`). The job keeps it with the queued repository and uses it as the function's owner when nothing is saved or recorded for the repository; an organization passes null and waits for an admin's confirmation. A wake without `account` keeps the one already queued.
+
 A wake that fails answers the delivery 500, so that it is redelivered, or shows the save error page, so that the admin saves again. A repository whose function is off or waits for confirmation is not checked. The repositories of a removal are dropped (`src/settings/removal.ts`).
 
 ## The steps
