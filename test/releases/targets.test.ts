@@ -18,13 +18,14 @@ describe('advance', () => {
     assert.equal(result?.data.readAt, T0);
   });
 
-  it('keeps treating reads as the first read while no target was ever set', () => {
+  it('keeps the 7-day wait for a candidate that first appears after a read without a target', () => {
     const empty = advance(null, part([], ['24', '2028-04-30'], ['18', '2025-04-30']), dated, T0, 0) as { data: UpgradeData; sequence: number };
-    assert.deepEqual(empty.data.targets, []);
-    const result = advance(empty.data, part(['24'], ['24', '2028-04-30'], ['18', '2025-04-30']), dated, at(1), 0);
-    assert.deepEqual(result?.data.targets, [{ line: '24', since: at(1), notice: 1 }]);
-    assert.deepEqual(result?.data.ends, [{ line: '18', end: '2025-04-30', notice: null }]);
-    assert.equal(result?.sequence, 1);
+    const early = advance(empty.data, part(['24'], ['24', '2028-04-30'], ['18', '2025-04-30']), dated, at(1), 0) as { data: UpgradeData; sequence: number };
+    assert.deepEqual(early.data.targets, []);
+    assert.equal(early.sequence, 0);
+    const later = advance(early.data, part(['24'], ['24', '2028-04-30'], ['18', '2025-04-30']), dated, at(8), 0);
+    assert.deepEqual(later?.data.targets, [{ line: '24', since: at(8), notice: 1 }]);
+    assert.deepEqual(later?.data.ends, [{ line: '18', end: '2025-04-30', notice: null }]);
   });
 
   it('stores nothing for a first failure', () => {

@@ -23,7 +23,7 @@ const MONTH = /^\d{4}-\d{2}$/;
 const PATCH = /^\d+\.\d+\.\d+$/;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const isDate = (value: unknown): value is string => typeof value === 'string' && DATE.test(value) && new Date(value).toISOString().startsWith(value);
+const isDate = (value: unknown): value is string => typeof value === 'string' && DATE.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
 const isMonth = (value: unknown): value is string => typeof value === 'string' && MONTH.test(value) && Number(value.slice(5)) >= 1 && Number(value.slice(5)) <= 12;
 
 function json(text: string): unknown {
