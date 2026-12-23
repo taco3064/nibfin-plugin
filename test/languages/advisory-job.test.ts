@@ -145,6 +145,7 @@ test('the records of one request are written in puts of at most 128 keys', async
     list: async () => new Map(),
     delete: async () => 0,
     deleteAll: async () => {},
+    setAlarm: async () => {},
     put: async (entries: Record<string, unknown>) => { puts.push(Object.keys(entries).length); },
   };
   const releases = Array.from({ length: 300 }, (_, at) => ({ language: 'go', version: `GO-2026-${at}` }));

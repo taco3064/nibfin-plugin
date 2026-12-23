@@ -62,11 +62,12 @@ test('a dismissed alert is raised again only when it is reopened', async () => {
 test('an alert dismissed while it waits is not filed, and other actions do nothing', async () => {
   await file(dependabot(), dependabot({ action: 'dismissed' }));
   assert.deepEqual(world.writes(), []);
-  const sent = world.objects.sent.length;
+  const sent = () => world.objects.sent.filter(({ command }) => command !== 'due-alert-scans').length;
+  const before = sent();
   for (const action of ['fixed', 'withdrawn', 'reintroduced', 'assignees_changed']) {
     assert.deepEqual(await world.deliver(dependabot({ action })), [200, 'ignored']);
   }
-  assert.equal(world.objects.sent.length, sent);
+  assert.equal(sent(), before);
 });
 
 test('both functions keep their own request and records, and turning one off leaves the other', async () => {
@@ -76,7 +77,7 @@ test('both functions keep their own request and records, and turning one off lea
   world.function = 'dependabot';
   await file(dependabot());
   assert.equal(world.requests().length, 1);
-  const kept = () => world.objects.keys(1).filter((key) => key.startsWith('alert'));
+  const kept = () => world.objects.keys(1).filter((key) => key.startsWith('alert') && !key.startsWith('alert-scan'));
   assert.deepEqual(kept(), ['alert-request:codeql:10', 'alert-request:dependabot:10', 'alert:codeql:10:1', 'alert:dependabot:10:1']);
 
   await turnOff(1, world.objects.store(), { id: 10, fullName: REPO }, 'dependabot', SETTER);

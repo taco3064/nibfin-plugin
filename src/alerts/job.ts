@@ -28,6 +28,7 @@ import { Budget } from '../settings/budget.ts';
 import type { Owner } from '../settings/defaults.ts';
 import { ownerStillAdmin } from '../settings/mapping.ts';
 import {
+  releaseAlertScan,
   setPause,
   settleAlerts,
   waitingAlerts,
@@ -38,6 +39,7 @@ import {
   type WaitingAlert,
 } from '../settings/store.ts';
 import { alertAssignee } from './assignee.ts';
+import { readStep, type ReadHost, type ReadJob, type ReadState } from './read.ts';
 import { requestText } from './text.ts';
 
 export type AlertJobStorage = JobStorage & { deleteAll(): Promise<void> };
@@ -96,7 +98,7 @@ type JobRecord = {
   tries: number;
   /** Times the filing started over because its journal did not fit the rules. */
   restarts: number;
-} & ({ step: 'prepare'; batch?: Batch } | ({ step: 'file' } & Filing));
+} & ({ step: 'prepare'; batch?: Batch } | ({ step: 'file' } & Filing) | (ReadState & { input: ReadJob['input'] }));
 
 const JOB = 'job';
 const JOURNAL = 'journal';
@@ -106,17 +108,39 @@ const WAKES = 'wakes';
 const settled = ({ alerts }: { alerts: WaitingAlert[] }): SettledAlert[] =>
   alerts.map(({ alert, version, storedAt }) => ({ number: alert.number, version, storedAt }));
 
-/** The oldest waiting alerts that one write holds. */
+/** Whether the text of these alerts stays under the body limit. */
+const fits = (name: AlertFunction, alerts: WaitingAlert[]): boolean => {
+  const { comment, body } = requestText(name, alerts.map((entry) => entry.alert));
+  return Math.max(body.length, comment.length) <= MAX_BODY - MARKER_ROOM;
+};
+
+/**
+ * The oldest waiting alerts that one write holds, all of the kind of the oldest: the alerts of a
+ * webhook, or those the read of the open alerts found, which are never mixed in one batch.
+ */
 function batchOf(name: AlertFunction, waiting: WaitingAlert[]): Batch {
+  const read = waiting[0]?.origin === 'read';
+  const kind = waiting.filter(({ origin }) => (origin === 'read') === read);
   const alerts: WaitingAlert[] = [];
-  const commits = new Set<string>();
-  for (const next of waiting.slice(0, MAX_ALERTS)) {
-    const { commit: sha } = next.alert;
-    if (sha) commits.add(sha);
-    const { comment, body } = requestText(name, [...alerts, next].map((entry) => entry.alert));
-    const long = Math.max(body.length, comment.length) > MAX_BODY - MARKER_ROOM;
-    if (commits.size > MAX_COMMITS || (alerts.length && long)) break;
-    alerts.push(next);
+  if (read) {
+    // No Assignee is searched for them, so only the size of the text limits the batch. The text only
+    // grows with each alert, so the most that fits is found by halving.
+    let low = 1;
+    let high = kind.length;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (fits(name, kind.slice(0, middle))) low = middle;
+      else high = middle - 1;
+    }
+    alerts.push(...kind.slice(0, low));
+  } else {
+    const commits = new Set<string>();
+    for (const next of kind.slice(0, MAX_ALERTS)) {
+      const { commit: sha } = next.alert;
+      if (sha) commits.add(sha);
+      if (commits.size > MAX_COMMITS || (alerts.length && !fits(name, [...alerts, next]))) break;
+      alerts.push(next);
+    }
   }
   return { id: crypto.randomUUID(), startedAt: new Date().toISOString(), alerts };
 }
@@ -184,6 +208,7 @@ export class AlertJob {
     this.busy = true;
     try {
       if (job.step === 'file') await this.file({ ...job, tries });
+      else if (job.step === 'read') await readStep(this.readHost(), { ...job, tries });
       else await this.prepare({ ...job, tries });
     } catch (error) {
       if (tries >= MAX_TRIES) return await this.giveUp(job);
@@ -200,10 +225,23 @@ export class AlertJob {
     return { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY };
   }
 
-  /** The installation object, for the calls of one step. */
-  private store(): Store {
+  /** The installation object, for the calls of one step, which may make `objects` of them. */
+  private store(objects = 3): Store {
     if (!this.env.INSTALLATIONS) throw new Error('a Durable Object binding is missing');
-    return { objects: this.env.INSTALLATIONS, budget: new Budget(0, 3) };
+    return { objects: this.env.INSTALLATIONS, budget: new Budget(0, objects) };
+  }
+
+  private readHost(): ReadHost {
+    return {
+      store: (objects) => this.store(objects),
+      credentials: () => this.credentials(),
+      token: (input) => this.token(input),
+      save: (job) => commit(this.storage, { [JOB]: job }),
+      more: () => this.storage.setAlarm(Date.now()),
+      toPrepare: (input) => this.toPrepare(input),
+      end: (input) => this.end(input),
+      log: (reason, input, fields) => this.log(reason, input, fields),
+    };
   }
 
   private async token({ function: name, installationId, repositoryId }: AlertJobInput): Promise<string> {
@@ -236,6 +274,17 @@ export class AlertJob {
    */
   private async giveUp(job: JobRecord): Promise<void> {
     this.log('alerts-given-up', job.input, { step: job.step });
+    if (job.step === 'read') {
+      // A record that the claim made from nothing is no proof that the repository is installed.
+      if (job.created && !job.checked) {
+        try {
+          await releaseAlertScan(job.input.installationId, this.store(), job.input, job.stamp);
+        } catch {
+          // The record stays, and is tried again at the next event of the repository.
+        }
+      }
+      return this.end(job.input);
+    }
     if (!job.batch) return this.end(job.input);
     try {
       await settleAlerts(job.input.installationId, this.store(), job.input, settled(job.batch), false);
@@ -252,6 +301,13 @@ export class AlertJob {
     const waiting = await waitingAlerts(installationId, store, input);
     const { owner, paused } = waiting;
     const fullName = input.fullName ?? waiting.fullName;
+    if (owner && fullName && !job.batch && waiting.scan === 'due') {
+      // The function started to apply, or an earlier read has to be tried again: read first.
+      const next: ReadJob = { input: { ...input, fullName }, step: 'read', tries: 0, restarts: 0, stamp: crypto.randomUUID(), next: null, checked: false, created: false };
+      await commit(this.storage, { [JOB]: next });
+      await this.storage.setAlarm(Date.now());
+      return;
+    }
     if (!owner || !fullName || !waiting.alerts.length) return this.end(input);
     const batch = job.batch && stillWaiting(job.batch, waiting.alerts) ? job.batch : batchOf(input.function, waiting.alerts);
     await commit(this.storage, { [JOB]: { ...job, batch } });
@@ -267,8 +323,10 @@ export class AlertJob {
       return this.end(input);
     }
     if (paused) await setPause(installationId, store, input.function, repositoryId, null);
+    // The alerts of the read go to the function's owner: they do not name the commit of a pull request.
+    const read = batch.alerts[0]?.origin === 'read';
     const commits = [...new Set(batch.alerts.flatMap(({ alert }) => alert.commit ?? []))];
-    const assignee = await alertAssignee(token, repository, commits);
+    const assignee = read ? null : await alertAssignee(token, repository, commits);
 
     // Read again: an alert dismissed while the Assignee was found is not filed.
     const latest = await waitingAlerts(installationId, store, input);

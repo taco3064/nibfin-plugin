@@ -125,6 +125,8 @@ export class World {
     this.jobs = new Namespace(() => new JobMemory(), (storage, request) => this.job(storage).fetch(request));
     this.env = environment(this.objects, { ALERT_JOB: this.jobs });
     this.github.add(1, 'Acme', [10, 'one'], [11, 'two']);
+    // The tests of the webhook path start with the read of the open alerts done: its own tests start it.
+    this.settleReads();
     this.gate.clock = Date.now();
     this.github.install();
     const github = globalThis.fetch;
@@ -153,9 +155,18 @@ export class World {
     return new AlertJob({ storage: storage as unknown as AlertJobStorage }, this.env);
   }
 
-  async enable(repository = 10): Promise<void> {
+  /** Marks the read of the open alerts done for the function's repositories, as it is once it has run. */
+  settleReads(repositories = [10]): void {
+    for (const repository of repositories) {
+      this.objects.storage(1).data.set(`alert-scan:${this.function}:${repository}`, { state: 'done' });
+    }
+  }
+
+  /** Turns the function on; the read of the open alerts is done only when `read` is not set. */
+  async enable(repository = 10, read = false): Promise<void> {
     const section = { setBy: SETTER, setAt: '2026-12-10T00:00:00.000Z' };
     await putSection(1, this.objects.store(), { id: repository, fullName: REPO }, this.function, section);
+    if (!read) this.settleReads([repository]);
   }
 
   /** Sends a signed webhook and waits for its background work. */

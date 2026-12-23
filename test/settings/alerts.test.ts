@@ -53,7 +53,7 @@ test('an admin turns the function on, another takes it over, and turning it off 
   await raiseAlert(1, store, scope(), alert(1), false);
   const [waiting] = (await waitingAlerts(1, store, scope())).alerts;
   await settleAlerts(1, store, scope(), [{ number: 1, version: 'none', storedAt: waiting?.storedAt ?? '' }], true, 4);
-  assert.deepEqual(objects.keys(1), ['alert-request:codeql:10', 'alert:codeql:10:1', 'repo:10']);
+  assert.deepEqual(objects.keys(1), ['alert-request:codeql:10', 'alert-scan:codeql:10', 'alert:codeql:10:1', 'repo:10']);
   assert.equal((await turnOff()).status, 303);
   assert.deepEqual(objects.keys(1), ['repo:10']);
   assert.equal(stored()?.sections.codeql?.off, true);
@@ -128,7 +128,7 @@ test('a removal deletes the records, also of a repository whose Notion section i
   await putNotionAuth(1, store, { accessToken: 'a', refreshToken: 'r', botId: 'bot', workspaceId: 'ws', workspaceName: 'Team', authorizedBy: setBy, authorizedAt: setAt });
   await putNotionSection(1, store, { id: 10, fullName: 'Acme/one' }, { workspaceId: 'ws', botId: 'bot', pageId: 'p', setBy, setAt });
   await finishRemoval(1, store, [10], []);
-  assert.deepEqual(objects.keys(1).filter((key) => key.startsWith('alert')), ['alert-request:codeql:11', 'alert:codeql:11:1']);
+  assert.deepEqual(objects.keys(1).filter((key) => key.startsWith('alert')), ['alert-request:codeql:11', 'alert-scan:codeql:11', 'alert:codeql:11:1']);
   assert.deepEqual(await finishRemoval(1, store, 'all', []), { kept: 1 });
   assert.deepEqual(objects.keys(1), ['repo:10']);
 });
