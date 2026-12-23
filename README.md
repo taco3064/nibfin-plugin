@@ -332,7 +332,7 @@ The Worker relies on Wrangler's default build conditions, which include `browser
 
 ## Local development
 
-Requires Node 24 or later. Install the locked dependencies with `npm ci`.
+Requires Node 26 or later. Install the locked dependencies with `npm ci`.
 
 | Command | What it does |
 |---|---|
