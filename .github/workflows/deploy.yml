@@ -39,7 +39,7 @@ jobs:
       - if: steps.secrets.outputs.ready == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '24'
+          node-version: '26'
           package-manager-cache: false
       # wrangler comes from the lockfile.
       - if: steps.secrets.outputs.ready == 'true'
