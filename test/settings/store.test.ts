@@ -14,6 +14,7 @@ import {
   putLink,
   putMapping,
   putSection,
+  setPause,
 } from '../../src/settings/store.ts';
 import { environment, mapping, MemoryObjects } from './fake.ts';
 
@@ -103,4 +104,13 @@ test('a removal plan reads only, and finishing keeps what is not yet cleaned up 
   assert.deepEqual(await finishRemoval(1, objects.store(), [10, 11], []), { kept: 2 });
   assert.deepEqual(await finishRemoval(1, objects.store(), 'all', [2, 3]), { kept: 0 });
   assert.deepEqual(objects.keys(1), []);
+});
+
+test('the pauses of a repository list each paused function, and a repository without pauses has no entry', async () => {
+  const objects = new MemoryObjects();
+  await setPause(1, objects.store(), 'proposal', 10, 6);
+  await setPause(1, objects.store(), 'codeql', 10, 7);
+
+  const { pauses } = await getRepositories(1, objects.store(), [10, 11]);
+  assert.deepEqual(pauses, { 10: { proposal: 6, codeql: 7 } });
 });
