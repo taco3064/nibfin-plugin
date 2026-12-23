@@ -47,7 +47,7 @@ function vendorAt(lines: string[], at: number, indent: number): string | null {
   const step = lines.slice(start, end);
   if (!step.some((line) => SETUP_JAVA.test(line))) return null;
   const value = scalar(step.map((line) => DISTRIBUTION.exec(line)).find((found) => found)?.[1] ?? '');
-  return value === null ? null : DISTRIBUTIONS[value] ?? null;
+  return value !== null && Object.hasOwn(DISTRIBUTIONS, value) ? DISTRIBUTIONS[value] as string : null;
 }
 
 export function upgradeWorkflowDeclarations(path: string, text: string): Declaration[] {

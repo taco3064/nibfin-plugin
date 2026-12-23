@@ -255,3 +255,12 @@ test('a reference with a registry port and no tag, and an alias version, give no
   assert.deepEqual(upgradeImageDeclarations('Dockerfile', 'FROM host:5000/openjdk\nFROM node:lts'), []);
   assert.deepEqual(upgradeWorkflowDeclarations('w.yml', 'node-version: lts/*\nnode-version: abc'), []);
 });
+
+test('names inherited from Object.prototype are not vendors', () => {
+  const images = upgradeImageDeclarations('Dockerfile', 'FROM constructor:17\nFROM toString:21\n');
+  assert.deepEqual(images, []);
+  const workflow = ['steps:', '  - uses: actions/setup-java@v4', '    with:', '      distribution: constructor', "      java-version: '21'"].join('\n');
+  const found = upgradeWorkflowDeclarations('.github/workflows/a.yml', workflow);
+  assert.deepEqual(found.map(({ vendor }) => vendor), [null]);
+  assert.doesNotThrow(() => structuredClone(found));
+});
