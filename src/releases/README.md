@@ -6,6 +6,8 @@ Plus keeps the official release data of the languages in one Durable Object, `La
 
 Every GitHub webhook whose signature verifies pokes the object once its answer is decided (`check.ts`, called from `src/routes/github.ts`). The poke carries nothing from the webhook. The object starts a read only when an hour has passed since the last read started (R13.27). A failed read counts as a read and keeps the previous data; the next event an hour later reads again. No timer, cron or polling is used (R1.15): an alarm only runs the next step of a read already started. When the poke cannot reach the object it logs `releases-unreachable`, and the next event pokes again. Without the `LANGUAGE_RELEASES` binding nothing is poked.
 
+The App subscribes to `security_advisory` only as such a wake-up. That event belongs to no repository and is answered as ignored, and its content is not read. A read it starts is matched at the next delivery.
+
 ## Reading the data
 
 A `GET` to the object answers `{ languages: LanguageData[] }`, the stored data of every language that has any (none before the first read finished). The per-repository language check of an installation reads it this way, without credentials (`src/languages/`). A `GET` of `/sequence` answers `{ sequence }`, the highest notice number given (0 when none), which the matching object (see [`src/languages/`](../languages/README.md)) reads on every poke; it acts on numbers above the one it has handled. Any other call is the poke. The same background work that pokes this object also pokes the matching object, after it.

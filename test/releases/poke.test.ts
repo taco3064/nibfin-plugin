@@ -52,6 +52,21 @@ beforeEach(() => {
 afterEach(() => mock.restoreAll());
 
 describe('the release poke on GitHub webhooks', () => {
+  it('answers a security advisory without a GitHub call and pokes the shared data', async () => {
+    const calls: unknown[] = [];
+    mock.method(globalThis, 'fetch', (...args: unknown[]) => {
+      calls.push(args);
+      return Promise.reject(new Error('no GitHub call is expected'));
+    });
+    const body = JSON.stringify({ action: 'published', security_advisory: { ghsa_id: 'GHSA-xxxx-xxxx-xxxx' } });
+    const response = await deliver('security_advisory', body);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'ignored');
+    assert.deepEqual(calls, []);
+    assert.equal(pokes.length, 1);
+    assert.deepEqual(logs, []);
+  });
+
   it('pokes after the answer of an ignored event, without a body', async () => {
     const response = await deliver('ping', '{}');
     assert.equal(await response.text(), 'ignored');
