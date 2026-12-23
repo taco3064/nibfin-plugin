@@ -16,7 +16,7 @@ A `GET` to the object answers `{ languages: LanguageData[] }`, the stored data o
 
 A read goes through the sources in order, and through each source's steps one request per alarm (a public GET, 10-second timeout, 8 MB cap, no credentials). Each step is parsed into a compact part that is stored; after the last step the parts are combined into the language's data. A step that cannot be reached, answers other than 2xx, is too large or has a changed format ends that language's read (`releases-source-failed`): its parts are dropped and its previous data stays. Release sources get one try per read; the retries of R13.7 are for GitHub calls. An unexpected error such as a storage error makes the platform retry the alarm, at most 5 times; then the read is dropped (`releases-read-given-up`). A read left without an alarm resumes at the next poke; one older than an hour is replaced.
 
-Keys: `checked` (when the last read started), `read` (the read in progress and its cursor), `part:<language>:<step>` (and `part:<language>:plan`, the advisory entries to read), `data:<language>` and `sequence` (the highest notice number given).
+Keys: `checked` (when the last read started), `read` (the read in progress and its cursor), `part:<language>:<step>` (and `part:<language>:plan`, the advisory entries to read), `data:<language>` and `sequence` (the highest notice number given). The upgrade targets use `upgrade:<language>` (the record) and `upgrade-sequence` (the highest upgrade number given); neither is a part, so a cleanup of parts never touches them.
 
 ## Node.js
 
@@ -63,6 +63,23 @@ Go and Python data also hold `advisories`: id, `revision` (what marks a change a
 ## Notice numbers
 
 Each security release carries a `notice` number. On a language's first read every security release is a baseline (0). Later, each security release not seen before gets the next number of `sequence`, and the ones seen before keep theirs. Advisories follow the same rule, and an advisory that gains a fix version its previous record lacked also gets the next number. The data and `sequence` are written in one commit, so a redo never numbers a release twice. A consumer keeps the highest number it has handled and acts on higher ones.
+
+## Upgrade targets
+
+Besides the security data the object keeps, for Node.js, PHP, .NET, Go, Python and Java, the version line a project should be on (Proposal R13.30), so that a repository that is a major version behind can be told. After the last security source the same read goes through the target sources (`target-sources.ts`), one public GET per alarm, apart from the security parsers. They are read again on purpose: a failure here must never drop the security data of the language.
+
+- Node.js `schedule.json`: a line is a candidate when its `start` and `lts` dates are on or before the day the read started and its end has not passed. A line without `lts` never is.
+- .NET `releases-index.json`: `release-type` `lts`, `support-phase` `active` or `maintenance`, and a plain latest release of the line. Previews never are.
+- PHP `branches.php`: state `stable` or `security` and a plain latest release; the end is the security support end.
+- Python `release-cycle.json`: status `bugfix` or `security` and a first release on or before the day of the read; the end is a month (`YYYY-MM`).
+- Go `go.dev/dl/?mode=json`: the stable lines it lists, without dates. A line that is no longer listed ends on the day Plus first saw it missing.
+- Java `available_releases`: `available_lts_releases`, without dates, so Java has no ends.
+
+The target is the newest long-term support line for Node.js, .NET and Java, and the newest stable line for PHP, Go and Python. A line that appears after the first read of its language becomes the target only 7 days after Plus first saw it as a candidate; lines present at the first read need no wait. No timer is used: the age is checked at each read, from the start time of the read, so a retried step gives the same result. A target never moves to an older line.
+
+`upgrade:<language>` holds the `candidates` (with when each was first seen), the `support` dates the source gives (stored apart from the `lines` of the security data, which the security updates still use), every target the language had (`targets`, the last is the current one, with `since` and `notice`) and the `ends` of lines older than the target. Every target and every end gets the next number of `upgrade-sequence`, a sequence of its own that starts at 1 and never moves `sequence`. On the first read of a language its target is numbered too, and lines that had already ended get no number. A line older than the target gets an end, and a number, once its end date has passed (months for Python), or for Go once it leaves the list.
+
+Each step writes the record, the upgrade number and the read cursor in one commit, so a redo never numbers anything twice. A target source that cannot be reached, answers other than 2xx, is too large or has changed format logs `releases-target-failed`, keeps that language's record (the 7-day and end checks still run on it) and does not touch the security data. A `GET` of `/upgrades` answers `{ sequence, languages }`: the stored records in the order of the sources.
 
 ## Adding a language
 

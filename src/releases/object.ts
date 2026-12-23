@@ -7,9 +7,14 @@
  *
  * Keys: `checked` (when the last read started), `read` (the read in progress and its cursor),
  * `part:<language>:<step>` (parsed parts of the language being read, and `part:<language>:plan`, the entries to read), `data:<language>` (the current
- * data) and `sequence` (the highest notice number given).
+ * data) and `sequence` (the highest notice number given). The upgrade targets are kept apart:
+ * `upgrade:<language>` (the record) and `upgrade-sequence` (the highest upgrade number given). After
+ * the security sources the same read goes through the target sources, one request per alarm; a
+ * failure there keeps that language's record and never touches the security data.
  */
 import { commit, MAX_TRIES, type JobStorage } from '../filing/job.ts';
+import { TARGETS, type TargetSource } from './target-sources.ts';
+import { advance, type UpgradeData } from './targets.ts';
 import { SOURCES, type Entry, type Language, type LanguageData, type ReleaseSource, type SourceStep } from './source.ts';
 
 /** How long a read, successful or not, holds off the next one. */
@@ -21,6 +26,8 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const CHECKED = 'checked';
 const READ = 'read';
 const SEQUENCE = 'sequence';
+const UPGRADE_SEQUENCE = 'upgrade-sequence';
+const upgradeKey = (language: string): string => `upgrade:${language}`;
 const dataKey = (language: Language): string => `data:${language}`;
 const partKey = (language: Language, step: number): string => `part:${language}:${step}`;
 /** The entries still to read, stored with the parts so that every cleanup of parts removes it. */
@@ -63,12 +70,14 @@ const stepsOf = (source: ReleaseSource, first: unknown, read: ReadRecord): reado
 export class LanguageReleases {
   private readonly storage: JobStorage;
   private readonly sources: readonly ReleaseSource[];
+  private readonly targets: readonly TargetSource[];
   /** Whether a step is running now. */
   private busy = false;
 
-  constructor(state: { storage: JobStorage }, _env: unknown, sources: readonly ReleaseSource[] = SOURCES) {
+  constructor(state: { storage: JobStorage }, _env: unknown, sources: readonly ReleaseSource[] = SOURCES, targets: readonly TargetSource[] = TARGETS) {
     this.storage = state.storage;
     this.sources = sources;
+    this.targets = targets;
   }
 
   /**
@@ -78,7 +87,9 @@ export class LanguageReleases {
   async fetch(request?: Request): Promise<Response> {
     if (request?.method === 'GET') {
       // The highest notice number only, for the consumers that read it on every event.
-      if (new URL(request.url).pathname === '/sequence') return Response.json({ sequence: await this.storage.get<number>(SEQUENCE) ?? 0 });
+      const { pathname } = new URL(request.url);
+      if (pathname === '/sequence') return Response.json({ sequence: await this.storage.get<number>(SEQUENCE) ?? 0 });
+      if (pathname === '/upgrades') return this.upgrades();
       return this.read();
     }
     const now = Date.now();
@@ -106,6 +117,16 @@ export class LanguageReleases {
       if (data) languages.push(data);
     }
     return Response.json({ languages });
+  }
+
+  /** The stored upgrade records, in the order of the target sources, and the highest upgrade number given. */
+  private async upgrades(): Promise<Response> {
+    const languages: UpgradeData[] = [];
+    for (const { language } of this.targets) {
+      const data = await this.storage.get<UpgradeData>(upgradeKey(language));
+      if (data) languages.push(data);
+    }
+    return Response.json({ sequence: await this.storage.get<number>(UPGRADE_SEQUENCE) ?? 0, languages });
   }
 
   /** Runs the next step. An unexpected error is thrown again, so that the platform retries the alarm. */
@@ -136,7 +157,25 @@ export class LanguageReleases {
     this.log('releases-read-given-up');
   }
 
+  /** One target source: its record and the upgrade number are written with the cursor in one commit. A failed source keeps the record. */
+  private async targetStep(read: ReadRecord, source: TargetSource): Promise<void> {
+    const { language } = source;
+    const fetched = await request(source.url);
+    const fresh = 'text' in fetched ? source.parse(fetched.text, read.startedAt.slice(0, 10)) : null;
+    if (!fresh) this.log('releases-target-failed', { language, status: 'status' in fetched ? fetched.status : 200 });
+    const previous = await this.storage.get<UpgradeData>(upgradeKey(language)) ?? null;
+    const sequence = await this.storage.get<number>(UPGRADE_SEQUENCE) ?? 0;
+    const advanced = advance(previous, fresh, source, read.startedAt, sequence);
+    const values = advanced ? { [upgradeKey(language)]: advanced.data, [UPGRADE_SEQUENCE]: advanced.sequence } : {};
+    await this.next(read, values, language);
+    if (fresh) {
+      const { data, sequence: last } = advanced as NonNullable<typeof advanced>;
+      this.log('releases-target-read', { language, target: data.targets.at(-1)?.line ?? null, numbered: last - sequence });
+    }
+  }
+
   private async step(read: ReadRecord): Promise<void> {
+    if (read.source >= this.sources.length) return this.targetStep(read, this.targets[read.source - this.sources.length] as TargetSource);
     const source = this.sources[read.source] as ReleaseSource;
     const { language } = source;
     const stored = read.step === 0 || !source.followUps ? undefined : await this.storage.get(partKey(language, 0));
@@ -245,7 +284,7 @@ export class LanguageReleases {
   /** Moves to the next source in one commit with `values`, drops the language's parts, and sets the alarm when one remains. */
   private async next(read: ReadRecord, values: Record<string, unknown>, language: Language): Promise<void> {
     const parts = [...(await this.storage.list({ prefix: `part:${language}:` })).keys()];
-    const more = read.source + 1 < this.sources.length;
+    const more = read.source + 1 < this.sources.length + this.targets.length;
     if (more) await commit(this.storage, { ...values, [READ]: { ...read, source: read.source + 1, step: 0, tries: 0 } }, parts);
     else await commit(this.storage, values, [READ, ...parts]);
     if (more) await this.storage.setAlarm(Date.now());
