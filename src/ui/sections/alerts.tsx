@@ -21,11 +21,11 @@ const TEXTS: Record<AlertFunction, Texts> = {
     permissions: { security_events: 'Code scanning alerts', pull_requests: 'Pull requests' },
     help: (
       <>
-        While on, new CodeQL alerts on the default branch are filed in one
+        While on, CodeQL alerts on the default branch, including those already open when it is turned on or the repository is added, are filed in one
         {' '}
         <code>CodeQL alerts</code>
         {' '}
-        request. It is assigned to the first Assignee of the Nibfin Issue whose pull request brought in the commit, or else to the function's owner. Everyone who can read the repository's Issues can see it.
+        request. A new alert is assigned to the first Assignee of the Nibfin Issue whose pull request brought in the commit, or else to the function's owner; alerts that were already open go to the function's owner. Everyone who can read the repository's Issues can see it.
       </>
     ),
   },
@@ -34,7 +34,7 @@ const TEXTS: Record<AlertFunction, Texts> = {
     permissions: { vulnerability_alerts: 'Dependabot alerts' },
     help: (
       <>
-        While on, new Dependabot alerts are filed in one
+        While on, Dependabot alerts, including those already open when it is turned on or the repository is added, are filed in one
         {' '}
         <code>Dependency vulnerabilities</code>
         {' '}
