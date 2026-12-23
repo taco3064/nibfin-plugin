@@ -36,8 +36,11 @@ const ANY = Number.MAX_SAFE_INTEGER;
 /** The numbers of a version; a version with fewer numbers is padded with zeros when compared. */
 export type Parts = number[];
 
+/** The kinds of file a check reads besides the version files and workflows: manifests, and for upgrades the build files and the settings. */
+export type FileKind = 'go.mod' | 'container' | 'pom' | 'gradle' | 'msbuild' | 'settings';
+
 /** A version file found in the tree; a workflow file has no language of its own (`null`). */
-export type VersionFile = { language: Language | null; path: string; sha: string; kind?: 'go.mod' | 'container' };
+export type VersionFile = { language: Language | null; path: string; sha: string; kind?: FileKind };
 
 /** The most `go.mod`, Dockerfile and Containerfile files one check reads, and the largest one it reads. */
 export const MAX_MANIFESTS = 20;
@@ -64,6 +67,9 @@ export type Declaration = {
   top: Parts | null;
   /** Set for a .NET SDK version or feature band, which is compared with the SDK versions of a release. */
   sdk?: true;
+  /** Set only by the upgrade readings: a Java vendor from a fixed table (null when it cannot be seen), and a Go line read from the `go` line, which is also the lowest version the module's users need. */
+  vendor?: string | null;
+  minimum?: true;
 };
 
 type TreeEntry = { path?: unknown; type?: unknown; sha?: unknown; size?: unknown };

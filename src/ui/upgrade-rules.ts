@@ -2,6 +2,9 @@
  * The rule text an admin adds to the project's Proposal before turning Dependency updates on. The
  * settings page shows it whole, to copy in one go; Plus never reads or writes the Proposal.
  */
+/** The goal of the rules about the language version a project declares, which a Language version upgrade request quotes. */
+export const LANGUAGE_GOAL = 'The language version the project declares is the latest long-term support line, or the latest stable line for a language without long-term support; when main dependencies do not support it yet, the latest compatible one. It changes only through a `Language version upgrade` request or when a person asks for it. An upgrade keeps the runtime\'s vendor; when that vendor\'s new version needs a paid license or is not offered, a person chooses the vendor.';
+
 export const UPGRADE_RULES = `Dependency upgrade rules
 
 Goals
@@ -11,6 +14,7 @@ Goals
 4. The code adopts the style the new release recommends, even when the old style still works.
 5. After an upgrade, no compatibility package, old flag or alias is left behind, and passing does not rely on silencing warnings.
 6. Documented behavior stays the same; security and protocol fixes the new release brings are taken.
+7. ${LANGUAGE_GOAL}
 
 Practice
 1. A major upgrade goes in order: add tests, upgrade, rewrite in batches, clean up. Each step is its own Issue, each step waits until the previous one is delivered, and a step with nothing to do is skipped.

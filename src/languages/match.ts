@@ -29,7 +29,18 @@ export type LanguageMatchEnv = {
   INSTALLATIONS?: Env['INSTALLATIONS'];
   LANGUAGE_RELEASES?: JobNamespace;
   LANGUAGE_JOB?: JobNamespace;
+  UPGRADE_JOB?: JobNamespace;
 };
+
+/** What tells the matching of one function from another: the function, the release object's path that gives its sequence, how it wakes a check, and the prefix of its log reasons. */
+export type MatchKind = {
+  function: 'language' | 'language-upgrade';
+  path: string;
+  wake: (env: Env, installationId: number, repositories: CheckRepository[]) => Promise<void>;
+  prefix: string;
+};
+
+const LANGUAGE_KIND: MatchKind = { function: 'language', path: '/sequence', wake: wakeLanguageCheck, prefix: 'matching' };
 
 /** The most installations a retry step wakes, which bounds its object calls. */
 const RETRY_BATCH = 40;
@@ -91,9 +102,12 @@ export class LanguageMatch {
   /** The installation and promise of the one wake awaited now. */
   private inflight: { installationId: number; promise: Promise<void> } | null = null;
 
-  constructor(state: { storage: JobStorage }, env: LanguageMatchEnv) {
+  private readonly kind: MatchKind;
+
+  constructor(state: { storage: JobStorage }, env: LanguageMatchEnv, kind: MatchKind = LANGUAGE_KIND) {
     this.storage = state.storage;
     this.env = env;
+    this.kind = kind;
   }
 
   /** `/poke`, `/pending` and `/drop`. */
@@ -132,7 +146,7 @@ export class LanguageMatch {
     try {
       const releases = this.env.LANGUAGE_RELEASES;
       if (!releases) throw new Error('a Durable Object binding is missing');
-      const answer = await releases.get(releases.idFromName(SHARED)).fetch(new Request('https://releases.internal/sequence', { method: 'GET' }));
+      const answer = await releases.get(releases.idFromName(SHARED)).fetch(new Request(`https://releases.internal${this.kind.path}`, { method: 'GET' }));
       const { sequence } = await answer.json() as { sequence?: unknown };
       if (!answer.ok || !Number.isSafeInteger(sequence) || (sequence as number) < 0) throw new Error('the sequence is unusable');
       const matched = await this.storage.get<number>(MATCHED) ?? 0;
@@ -244,7 +258,7 @@ export class LanguageMatch {
 
   /** Asks the installation's check job to check the repositories; an empty list asks it to try its pending ones again. */
   private wake(installationId: number, repositories: CheckRepository[]): Promise<void> {
-    const promise = wakeLanguageCheck(this.env as Env, installationId, repositories);
+    const promise = this.kind.wake(this.env as Env, installationId, repositories);
     this.inflight = { installationId, promise };
     return promise.finally(() => {
       if (this.inflight?.promise === promise) this.inflight = null;
@@ -324,7 +338,7 @@ export class LanguageMatch {
         .filter(({ id }) => !this.repositoryDropped(installationId, id));
       if (!items.length) continue;
       const settings = await repositorySettings(this.env as Env, installationId, items, new Budget(0, 1));
-      const kept = settings.filter(({ functions }) => functions.language.state === 'on')
+      const kept = settings.filter(({ functions }) => functions[this.kind.function].state === 'on')
         .map(({ id, fullName }) => ({ id, fullName, account: items.find((item) => item.id === id)?.account ?? null }))
         .filter(({ id }) => !this.repositoryDropped(installationId, id));
       if (!kept.length) continue;
@@ -383,6 +397,6 @@ export class LanguageMatch {
 
   /** One JSON line of a fixed reason, ids and counts: never a token, a repository name or a body. */
   private log(reason: string, fields: Record<string, unknown> = {}): void {
-    console.log(JSON.stringify({ reason, ...fields }));
+    console.log(JSON.stringify({ reason: reason.replace(/^matching/, this.kind.prefix), ...fields }));
   }
 }

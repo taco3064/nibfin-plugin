@@ -15,13 +15,15 @@ async function send(match: JobNamespace, path: string, body: unknown): Promise<v
   if (!answer.ok) throw new Error('the matching object failed');
 }
 
-/** Pokes the matching object, which starts a match when the release data numbered new security releases. Never throws. */
+/** Pokes the matching objects of Language security updates and of Language version upgrades, which start a match when the release data numbered new security releases or upgrades. Never throws. */
 export async function pokeMatching(env: Env): Promise<void> {
-  if (!env.LANGUAGE_MATCH) return;
-  try {
-    await send(env.LANGUAGE_MATCH, 'poke', {});
-  } catch {
-    console.log(JSON.stringify({ reason: 'matching-unreachable' }));
+  for (const match of [env.LANGUAGE_MATCH, env.UPGRADE_MATCH]) {
+    if (!match) continue;
+    try {
+      await send(match, 'poke', {});
+    } catch {
+      console.log(JSON.stringify({ reason: 'matching-unreachable' }));
+    }
   }
 }
 

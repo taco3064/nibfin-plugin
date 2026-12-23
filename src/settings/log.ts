@@ -46,6 +46,7 @@ type Reason =
   | 'installation-owner-record-failed'
   | 'alert-scan-unqueued'
   | 'language-check-unqueued'
+  | 'upgrade-check-unqueued'
   | 'language-check-skipped'
   | 'installation-data-deleted'
   | 'installation-data-delete-failed'

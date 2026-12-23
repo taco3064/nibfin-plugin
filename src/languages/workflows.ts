@@ -26,7 +26,7 @@ const INPUT = new RegExp(`^\\s*(?:-\\s+)?(${Object.keys(WORKFLOW_INPUTS).join('|
 const UNDECIDABLE = /^(\[|\||>|\$\{\{|\*|&)/;
 
 /** The scalar of a value: without a trailing comment and one pair of matching quotes; null when it is empty or undecidable. */
-function scalar(raw: string): string | null {
+export function scalar(raw: string): string | null {
   const value = raw.replace(/\s+#.*$/, '').trim();
   if (value === '' || UNDECIDABLE.test(value)) return null;
   const quoted = /^(['"])(.*)\1$/.exec(value);

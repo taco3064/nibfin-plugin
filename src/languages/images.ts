@@ -27,12 +27,12 @@ export const IMAGES: Record<string, Language> = {
 
 const FROM = /^\s*FROM\s+(.*)$/i;
 const TAG = /^(\d{1,6}(?:\.\d{1,6}){0,2})(?:_\d{1,6})?(?:-([0-9A-Za-z.-]+))?$/;
-/** The tag of a Temurin (Java) image: an update such as `8u514`, or up to five numbers, then a build number. */
-const JAVA_TAG = /^(\d{1,6}u\d{1,6}|\d{1,6}(?:\.\d{1,6}){0,4})(?:_\d{1,6})?(?:-([0-9A-Za-z.-]+))?$/;
-const PRE_RELEASE = /^(rc|alpha|beta|ea|preview|tip)/;
+/** The tag of a Java image: an update such as `8u514`, or up to five numbers, then a build number. */
+export const JAVA_TAG = /^(\d{1,6}u\d{1,6}|\d{1,6}(?:\.\d{1,6}){0,4})(?:_\d{1,6})?(?:-([0-9A-Za-z.-]+))?$/;
+export const PRE_RELEASE = /^(rc|alpha|beta|ea|preview|tip)/;
 
 /** The declaration of one image reference, or null. */
-function imageDeclaration(path: string, reference: string): Declaration | null {
+export function imageDeclaration(path: string, reference: string): Declaration | null {
   if (reference.includes('$') || reference.includes('@')) return null;
   const colon = reference.lastIndexOf(':');
   if (colon < reference.lastIndexOf('/')) return null;
@@ -44,14 +44,14 @@ function imageDeclaration(path: string, reference: string): Declaration | null {
 }
 
 /** The declarations the `FROM` lines of one Dockerfile or Containerfile give. */
-export function imageDeclarations(path: string, text: string): Declaration[] {
+export function imageDeclarations(path: string, text: string, read: (path: string, reference: string) => Declaration | null = imageDeclaration): Declaration[] {
   const found: Declaration[] = [];
   for (const line of text.split(/\r?\n/)) {
     if (found.length >= MAX_PER_FILE) break;
     const from = FROM.exec(line);
     if (!from || /[\\`]\s*$/.test(line)) continue;
     const reference = (from[1] as string).trim().split(/\s+/).find((token) => !token.startsWith('--'));
-    const declared = reference === undefined ? null : imageDeclaration(path, reference);
+    const declared = reference === undefined ? null : read(path, reference);
     if (declared) found.push(declared);
   }
   return found;

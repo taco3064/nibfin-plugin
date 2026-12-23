@@ -17,7 +17,7 @@ const unreachable = (): void => console.log(JSON.stringify({ reason: 'releases-u
  */
 export function checkReleases(env: Env, ctx: Context): void {
   const releases = env.LANGUAGE_RELEASES;
-  if (!releases && !env.LANGUAGE_MATCH) return;
+  if (!releases && !env.LANGUAGE_MATCH && !env.UPGRADE_MATCH) return;
   ctx.waitUntil((async () => {
     if (releases) {
       try {

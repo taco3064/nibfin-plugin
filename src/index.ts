@@ -2,6 +2,8 @@ export { AlertJob } from './alerts/job.ts';
 export { FilingJob } from './filing/job.ts';
 export { LanguageJob } from './languages/job.ts';
 export { LanguageMatch } from './languages/match.ts';
+export { UpgradeJob } from './upgrades/job.ts';
+export { UpgradeMatch } from './upgrades/match.ts';
 export { LanguageReleases } from './releases/object.ts';
 export { PlusInstallation } from './settings/store.ts';
 export { SpecSyncJob } from './notion/job.ts';
@@ -74,6 +76,10 @@ export type Env = {
   LANGUAGE_JOB?: JobNamespace;
   /** The Durable Object binding of the shared object that matches every repository with Language security updates on against new releases, one object. */
   LANGUAGE_MATCH?: JobNamespace;
+  /** The Durable Object binding of the job that checks repositories for Language version upgrades, one object per installation. */
+  UPGRADE_JOB?: JobNamespace;
+  /** The Durable Object binding of the shared object that matches every repository with Language version upgrades on against new upgrade numbers, one object. */
+  UPGRADE_MATCH?: JobNamespace;
   /** The Durable Object binding of the job that files a repository's Dependency updates request, one object per repository. */
   UPDATES_JOB?: JobNamespace;
   /** The client id and secret of Plus's Sentry public integration, and the slug Sentry gave it. */

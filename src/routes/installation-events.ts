@@ -10,6 +10,7 @@ import { Budget } from '../settings/budget.ts';
 import { userOf, type Owner } from '../settings/defaults.ts';
 import { log } from '../settings/log.ts';
 import { wakeLanguageCheck, type CheckRepository } from '../languages/wake.ts';
+import { wakeUpgradeCheck } from '../upgrades/wake.ts';
 import { recordOwner, startAlertScans } from '../settings/store.ts';
 
 type Payload = {
@@ -88,6 +89,12 @@ export async function recordInstalled(
     await wakeLanguageCheck(env, installation, checks);
   } catch {
     log('language-check-unqueued', details);
+    return new Response('not queued', { status: 500 });
+  }
+  try {
+    await wakeUpgradeCheck(env, installation, checks);
+  } catch {
+    log('upgrade-check-unqueued', details);
     return new Response('not queued', { status: 500 });
   }
   log('installation-owner-recorded', details);
