@@ -11,7 +11,7 @@
   <a href="https://github.com/taco3064/gh-nibfin">gh nibfin</a> ·
   <a href="https://github.com/taco3064/nibfin-e2e">e2e</a> ·
   <a href="https://github.com/taco3064/nibfin-plugin"><b>Plus</b></a> ·
-  <a href="https://taco3064.github.io/gh-nibfin/">Website</a>
+  <a href="https://nibfin.com/">Website</a>
 </p>
 
 <p align="center">
