@@ -2,8 +2,7 @@ import { hmacSha256Matches } from '../signature.ts';
 
 /**
  * Tells whether `header` (`sha256=` and the hex digest, as GitHub sends it in
- * `X-Hub-Signature-256` and Notion in `X-Notion-Signature`) is the HMAC-SHA256
- * signature of `body` under `secret`. Never throws: input that cannot be checked
+ * `X-Hub-Signature-256`) is the HMAC-SHA256 signature of `body` under `secret`. Never throws: input that cannot be checked
  * counts as a mismatch.
  */
 export async function verifySignature(secret: string, body: string, header: string | null): Promise<boolean> {

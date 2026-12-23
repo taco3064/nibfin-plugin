@@ -4,7 +4,7 @@
 
 <h1 align="center">Nibfin Plus</h1>
 
-<p align="center">The optional integrations of Nibfin: verification notices, failure requests, spec sync, error repair and alert requests.</p>
+<p align="center">The optional integrations of Nibfin: verification notices, failure requests, error repair and alert requests.</p>
 
 <p align="center">
   <a href="https://github.com/taco3064/nibfin-core">Core</a> ·
@@ -24,24 +24,21 @@ Nibfin Plus is an optional GitHub App and the Cloudflare Worker (`nibfin-plus`) 
 The Worker serves:
 
 - `GET /health`: a liveness check.
-- `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. It tells a source repository's target repository to retest what the source delivered, as described below. When a workflow run completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and reads the installation's settings; a run of the workflow its repository's filing setting names is handed to a durable filing job, which files what the run uploaded, as described below. The webhook itself makes no GitHub call. A `repository_dispatch` `nibfin-proposal-updated` from a Nibfin App bot files the Worker Proposal version it reports, as described in [Filing Worker Proposal versions](#filing-worker-proposal-versions). A `code_scanning_alert` of CodeQL on the default branch is stored and filed, as described in [Filing CodeQL alerts](#filing-codeql-alerts). A `dependabot_alert` is stored and filed, as described in [Filing Dependabot alerts](#filing-dependabot-alerts). `installation` `new_permissions_accepted` makes the open-alert read due for the repositories it names; every signed event of a repository can start a pending read, as described in [Filing CodeQL alerts](#filing-codeql-alerts). `installation` `created` and `installation_repositories` `added` record their sender as the owner of the [functions that are on by default](#functions-that-are-on-by-default), and are answered after the record is written (500 when it cannot be, so that the delivery can be redelivered); `installation` `deleted` and `installation_repositories` `removed` delete data. Other signed events are ignored. A GitHub call that still fails after 3 retries (1 retry for reading `.nibfin/settings.json`) is logged with a fixed reason and the status, and the event is dropped.
-- `POST /notion/events`: the webhook of the public Notion connection, for the mapped pages of every user. While `NOTION_EVENTS_VERIFICATION_TOKEN` is unset, only Notion's verification request is accepted, and its token is logged. Afterwards a request whose `X-Notion-Signature` does not match its body gets 401, and one without the expected fields gets 400. It answers 200 only after the event is recorded, so that Notion sends it again otherwise. See [`src/notion/`](src/notion/README.md).
-- `GET /notion/connect` and `GET /notion/oauth/callback`: connecting the signed-in user's Notion to an installation.
+- `POST /github`: the GitHub App webhook. A request whose `X-Hub-Signature-256` does not match its body gets 401. It tells a source repository's target repository to retest what the source delivered, as described below. When a workflow run completes (`workflow_run`, any conclusion, cancelled included), the Worker answers 202 and reads the installation's settings; a run of the workflow its repository's filing setting names is handed to a durable filing job, which files what the run uploaded, as described below. The webhook itself makes no GitHub call. A `code_scanning_alert` of CodeQL on the default branch is stored and filed, as described in [Filing CodeQL alerts](#filing-codeql-alerts). A `dependabot_alert` is stored and filed, as described in [Filing Dependabot alerts](#filing-dependabot-alerts). `installation` `new_permissions_accepted` makes the open-alert read due for the repositories it names; every signed event of a repository can start a pending read, as described in [Filing CodeQL alerts](#filing-codeql-alerts). `installation` `created` and `installation_repositories` `added` record their sender as the owner of the [functions that are on by default](#functions-that-are-on-by-default), and are answered after the record is written (500 when it cannot be, so that the delivery can be redelivered); `installation` `deleted` and `installation_repositories` `removed` delete data. Other signed events are ignored. A GitHub call that still fails after 3 retries (1 retry for reading `.nibfin/settings.json`) is logged with a fixed reason and the status, and the event is dropped.
 - `POST /sentry`: the webhook of a Sentry internal integration. `POST /sentry?installation=<id>&repository=<id>` is that of a connection saved on the settings page (see [Filing a Sentry project's errors](#filing-a-sentry-projects-errors)). A request whose `Sentry-Hook-Signature` does not match its body gets 401, as does one for a repository with no connection or without that query. For a `created` or `unresolved` `issue` event of the integration's project, the Worker answers 200 and then files the `request` `Website error: <shortId>` in its repository, or comments on the open one with that title. A request that is not verified against a deployed build also gets `pause`, and new requests are capped at 5 per UTC day in each repository. Other signed events are ignored. A GitHub call that still fails after 3 retries is logged with a fixed reason and the status, and the event is dropped. See [`src/sentry/`](src/sentry/README.md).
 - `POST /sentry/integration`: the one webhook of Plus's Sentry public integration (see [Plus's Sentry public integration](#pluss-sentry-public-integration)). A request whose `Sentry-Hook-Signature` does not match its body under the integration's client secret gets 401. A `created` or `unresolved` `issue` event is answered 200 and then filed, as above, into the repository chosen for its project. `installation` `deleted` removes that connection and its project choices before answering, and answers 503 if it cannot. Other signed events are ignored.
 - `GET /sentry/connect` and `GET /sentry/callback`: installing that integration in the signed-in admin's Sentry organization.
 - `GET /login`, `GET /login/callback` and `POST /logout`: sign-in with GitHub through the App's user authorization, and sign-out.
-- `GET /settings`, `POST /settings/mapping`, `POST /settings/mapping/delete`, `POST /settings/filing`, `POST /settings/filing/delete`, `POST /settings/proposal`, `POST /settings/proposal/delete`, `POST /settings/alerts`, `POST /settings/alerts/delete`, `POST /settings/updates`, `POST /settings/updates/delete`, `POST /settings/upgrades/auto`, `POST /settings/sentry`, `POST /settings/sentry/delete`, `GET /settings/sentry/project`, `POST /settings/sentry/project`, `POST /settings/sentry/revoke`, `POST /settings/notion`, `POST /settings/notion/delete` and `POST /settings/notion/revoke`: the settings page and its forms, as described below.
+- `GET /settings`, `POST /settings/mapping`, `POST /settings/mapping/delete`, `POST /settings/filing`, `POST /settings/filing/delete`, `POST /settings/alerts`, `POST /settings/alerts/delete`, `POST /settings/updates`, `POST /settings/updates/delete`, `POST /settings/upgrades/auto`, `POST /settings/sentry`, `POST /settings/sentry/delete`, `GET /settings/sentry/project`, `POST /settings/sentry/project` and `POST /settings/sentry/revoke`: the settings page and its forms, as described below.
 
 ## Per-installation settings
 
 Anyone can install the App. Each installation has its own settings and data, which are read and written only under that installation. Nothing is placed in users' repositories.
 
-- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing, spec sync (from Notion and from the Worker Proposal), CodeQL alerts, Dependency vulnerabilities, Language security updates and Dependency updates have their forms. Spec sync from the Worker Proposal, CodeQL alerts, Dependency vulnerabilities and Language security updates are [on by default](#functions-that-are-on-by-default); the others do nothing until they are set up.
+- `/settings` lists the installations the signed-in user reaches, and each installation's repositories. Settings are shown and changed only for repositories where the user has admin permission, checked live with the user's token on every request; other repositories are listed by name only. The page has one section per function. Retest, run filing, error filing, CodeQL alerts, Dependency vulnerabilities, Language security updates and Dependency updates have their forms. CodeQL alerts, Dependency vulnerabilities and Language security updates are [on by default](#functions-that-are-on-by-default); the others do nothing until they are set up.
 - A mapping from a source to a target repository can be saved only by a user who is admin of both, with Plus installed on both. It records who saved it. The retest function acts on its mappings; a mapping of another function takes effect when that function moves onto stored settings. A function does not act on a mapping whose setter has since lost admin permission.
-- Spec sync: each admin connects their own Notion and maps a page to a repository they administer. Only the owner of a connection can revoke it; other admins can delete a repository's mapping.
-- Sessions last at most an hour and live in an encrypted `HttpOnly` cookie. No GitHub user token is stored. Users' Notion tokens are stored under their installation, until they revoke the connection or the App is removed.
-- Uninstalling the App deletes the installation's settings and mappings, and the mappings elsewhere that name its repositories. Removing a repository from an installation does the same for that repository. If a removal fails, or involves more than 40 other installations, Notion workspaces and Sentry connections together, the webhook answers 500 and logs it: **redeliver it from the App's settings** until it succeeds, since GitHub does not send it again on its own.
+- Sessions last at most an hour and live in an encrypted `HttpOnly` cookie. No GitHub user token is stored.
+- Uninstalling the App deletes the installation's settings and mappings, and the mappings elsewhere that name its repositories. Removing a repository from an installation does the same for that repository. If a removal fails, or involves more than 40 other installations, Sentry connections together, the webhook answers 500 and logs it: **redeliver it from the App's settings** until it succeeds, since GitHub does not send it again on its own.
 
 Two exceptions are shared by all installations: the public language release data, which holds nothing of any installation and is not deleted when an installation is uninstalled, and the matching progress of Language security updates, which holds only installation and repository ids; an uninstall or a repository removal deletes its entries.
 
@@ -57,7 +54,7 @@ The `installation` and `installation_repositories` events reach every GitHub App
 
 ## Functions that are on by default
 
-Worker Proposal sync, CodeQL alert requests, Dependency vulnerabilities requests and Language security updates work as soon as Plus is installed or a repository is added to it, with no settings step. **Alerts are filed as Issues that everyone who can read the repository sees**, so on a public repository the vulnerable packages and code scanning findings become public. Turn a function off on the settings page if that is not what you want. Plus needs no Administration permission.
+CodeQL alert requests, Dependency vulnerabilities requests and Language security updates work as soon as Plus is installed or a repository is added to it, with no settings step. **Alerts are filed as Issues that everyone who can read the repository sees**, so on a public repository the vulnerable packages and code scanning findings become public. Turn a function off on the settings page if that is not what you want. Plus needs no Administration permission.
 
 Each function of a repository has an owner, who is assigned its requests:
 
@@ -150,10 +147,6 @@ The operator creates one public integration in Sentry with:
 - Webhooks: **issue**.
 
 Then set its client id, client secret and slug (the name in its install address, `https://sentry.io/sentry-apps/<slug>/`) as the secrets `SENTRY_INTEGRATION_CLIENT_ID`, `SENTRY_INTEGRATION_CLIENT_SECRET` and `SENTRY_INTEGRATION_SLUG`. While any of them is missing, the routes of the public integration answer 503, the settings page shows no **Connect Sentry** button for it, and everything else works.
-
-## The public Notion connection
-
-Create a public Notion connection that can read content only, with the redirect URI `https://<worker>/notion/oauth/callback`. Set its client id and secret as the secrets `NOTION_CLIENT_ID` and `NOTION_CLIENT_SECRET`. A connection has one webhook subscription: create it for `https://<worker>/notion/events` and set its token as `NOTION_EVENTS_VERIFICATION_TOKEN`, in the order given under [Configuration](#configuration).
 
 ## Retesting a source repository's delivery
 
@@ -273,26 +266,6 @@ A durable job (the `FilingJob` Durable Object, one per installation's repository
 
 The token for filing reaches the installation's repositories, with only `issues: write` and `actions: read`.
 
-## Filing Worker Proposal versions
-
-Each new version of a project's Worker Proposal is filed in the repository's single "Spec updated" `request`, which Notion changes share.
-
-Setup: install the Nibfin Plus App on the repository. The sync is [on by default](#functions-that-are-on-by-default): new requests are assigned to its owner. In the repository's **Spec sync / Worker Proposal** section of the settings page an admin of the repository can turn it off, turn it on again or take it over. Removing the repository from the App or uninstalling it deletes the setting.
-
-For the operator: subscribe the Plus App to the **Repository dispatch** event. It needs read access to Contents, which the App already has.
-
-The Nibfin App reports a version with a `repository_dispatch` of type `nibfin-proposal-updated`. Anyone who can write to a repository can send one, so only those whose sender is a login in `PROPOSAL_SENDERS` are acted on; any other sender is logged (`proposal-sender-refused`) and ignored. The `client_payload` is:
-
-```json
-{"project":{"id":"<id>","name":"<name>"},"version":7,"previous":6,"added":[],"changed":[],"deleted":[],"text":false,"truncated":false}
-```
-
-The Worker answers 202, reads the installation's settings and hands the version to a durable job; the webhook makes no GitHub call. A repository where the sync is off or waits for confirmation files nothing (`proposal-sync-off`). When its owner is no longer admin of the repository, nothing is filed and the sync is paused (`proposal-sync-inactive`).
-
-The request lists the added, changed and deleted rule ids and the project, and points to the Nibfin MCP version diff from the previous version to the new one. It says when content without rule ids changed and when the lists were cut. The payload carries no time, so the event time is when Plus received it. A second delivery of the same version writes nothing new while the first one's writes are less than an hour older; a later redelivery may add one comment.
-
-A version whose handoff is cut short is dropped and not resent: redeliver it from the App's settings. See [`src/proposal/`](src/proposal/README.md).
-
 ## Filing CodeQL alerts
 
 New CodeQL alerts on a repository's default branch are collected in one open `CodeQL alerts` `request`, which lists each alert's link, rule, severity, file and line, and commit. Everyone who can read the repository's Issues can see it.
@@ -340,13 +313,9 @@ For the operator: give the Plus App read access to **Dependabot alerts**, and su
 
 | Name | Kind | Value |
 |---|---|---|
-| `NOTION_CLIENT_ID` | secret | The public Notion connection's client id. |
-| `NOTION_CLIENT_SECRET` | secret | The public Notion connection's client secret. |
-| `NOTION_EVENTS_VERIFICATION_TOKEN` | secret | The token of the public connection's webhook subscription. |
 | `SENTRY_INTEGRATION_CLIENT_ID` | secret | The client id of Plus's Sentry public integration. |
 | `SENTRY_INTEGRATION_CLIENT_SECRET` | secret | Its client secret. It also signs its webhooks. |
 | `SENTRY_INTEGRATION_SLUG` | secret | Its slug, as in its install address. |
-| `PROPOSAL_SENDERS` | variable in `wrangler.jsonc` | Comma-separated logins of the Nibfin App bots (production and staging) whose `nibfin-proposal-updated` dispatches are filed. While unset they are dropped. |
 | `GITHUB_WEBHOOK_SECRET` | secret | The App's webhook secret. |
 | `GITHUB_APP_ID` | secret | The App ID. |
 | `GITHUB_APP_PRIVATE_KEY` | secret | The App private key, in PKCS#8 form. |
@@ -358,15 +327,6 @@ Set each secret with `wrangler secret put <NAME>`. The private key GitHub lets y
 ```sh
 openssl pkcs8 -topk8 -nocrypt -in downloaded.pem -out pkcs8.pem
 ```
-
-Notion sends the verification token of the public connection's webhook only to the endpoint, so set it up in this order:
-
-1. Run `wrangler tail`.
-2. Create the Notion webhook subscription for `https://<worker host>/notion/events`.
-3. Read `verification_token` from the `notion-verification-token` log line.
-4. Run `wrangler secret put NOTION_EVENTS_VERIFICATION_TOKEN` with it, and confirm the subscription in Notion with the same token.
-
-Persisted Workers Logs are turned off in `wrangler.jsonc`, so that line is only seen live.
 
 The Worker relies on Wrangler's default build conditions, which include `browser`, to bundle the WebCrypto builds of its GitHub packages. Do not set `WRANGLER_BUILD_CONDITIONS` to a list without `browser`.
 

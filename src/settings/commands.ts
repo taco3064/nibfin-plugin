@@ -10,10 +10,6 @@ import type {
   Link,
   Mapping,
   MappingDrop,
-  NotionAuth,
-  NotionAuthKey,
-  NotionSection,
-  NotionTokens,
   ScanRepository,
   Scope,
   SettledAlert,
@@ -32,7 +28,7 @@ export type Command =
   | { command: 'put-link'; link: Link }
   | { command: 'drop'; links: string[]; mappings: MappingDrop[] }
   | { command: 'plan-removal'; installationId: number; scope: Scope }
-  | { command: 'finish-removal'; scope: Scope; done: number[]; workspaces: string[]; sentry: string[] }
+  | { command: 'finish-removal'; scope: Scope; done: number[]; sentry: string[] }
   | { command: 'language-raised'; repositoryId: number }
   | { command: 'record-language'; repositoryId: number; releases: RaisedRelease[]; request: number | null; kind?: 'request' | 'owner'; lines?: string[]; account?: Owner | null }
   | { command: 'upgrade-raised'; repositoryId: number }
@@ -46,15 +42,6 @@ export type Command =
   | { command: 'save-sentry-project'; repositoryId: number; fullName: string; userId: number; section: PublicConnection }
   | { command: 'sentry-target'; sentryInstallation: string; projectId: string }
   | { command: 'remove-sentry-auth'; sentryInstallation: string; userId: number | null }
-  | { command: 'put-notion-auth'; auth: NotionAuth }
-  | { command: 'list-notion-auths' }
-  | { command: 'get-notion-auth'; key: NotionAuthKey }
-  | { command: 'put-notion-section'; repositoryId: number; fullName: string; section: NotionSection }
-  | { command: 'delete-notion-section'; repositoryId: number }
-  | { command: 'notion-target'; repositoryId: number; workspaceId: string; pageId: string }
-  | { command: 'swap-notion-token'; key: NotionAuthKey; usedRefreshToken: string | null; next: NotionTokens }
-  | { command: 'plan-notion-revoke'; key: NotionAuthKey }
-  | { command: 'finish-notion-revoke'; key: NotionAuthKey }
   | ({ command: 'raise-alert'; alert: Alert; reopened: boolean } & AlertScope)
   | ({ command: 'dismiss-alert'; number: number } & AlertScope)
   | ({ command: 'waiting-alerts' } & AlertScope)

@@ -10,7 +10,7 @@ import { LanguageMatch } from '../../src/languages/match.ts';
 import { UpgradeMatch } from '../../src/upgrades/match.ts';
 import type { JobStorage } from '../../src/filing/job.ts';
 import { putSection } from '../../src/settings/store.ts';
-import { JobMemory } from '../notion/fake.ts';
+import { JobMemory } from '../fake-jobs.ts';
 import { environment, MemoryObjects } from '../settings/fake.ts';
 
 export type FakeRepo = { id: number; full_name: string; archived?: boolean; owner?: unknown };

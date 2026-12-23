@@ -11,7 +11,7 @@ import { UpgradeJob } from '../../src/upgrades/job.ts';
 import type { Release } from '../../src/releases/source.ts';
 import { putSection } from '../../src/settings/store.ts';
 import { FakeGate } from '../filing/fake.ts';
-import { JobMemory, Namespace } from '../notion/fake.ts';
+import { JobMemory, Namespace } from '../fake-jobs.ts';
 import { environment, FakeGitHub, MemoryObjects } from '../settings/fake.ts';
 
 export const REPO = 'Acme/one';

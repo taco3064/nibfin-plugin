@@ -3,7 +3,7 @@ import { beforeEach, mock, test } from 'node:test';
 import { createElement } from 'react';
 
 import type { Env } from '../../src/index.ts';
-import { putNotionAuth, putNotionSection, putSection } from '../../src/settings/store.ts';
+import { putSection } from '../../src/settings/store.ts';
 import { page } from '../../src/routes/page.ts';
 import { MessagePage } from '../../src/ui/pages/message.tsx';
 import { stylesheet } from '../../src/ui/stylesheet.ts';
@@ -61,23 +61,20 @@ test('each disclosure says whether its function is set, and who set it when', as
   const store = objects.store();
   const repository = { id: 10, fullName: 'Acme/one' };
   await putSection(1, store, repository, 'filing', { workflow: '.github/workflows/ci.yml', format: 2 });
-  await putSection(1, store, repository, 'proposal', { setBy, setAt });
-  await putNotionAuth(1, store, { accessToken: 'a', refreshToken: 'r', botId: 'bot', workspaceId: 'ws', workspaceName: 'Team', authorizedBy: setBy, authorizedAt: setAt });
-  await putNotionSection(1, store, repository, { workspaceId: 'ws', botId: 'bot', pageId: 'p', setBy, setAt });
   await putSection(1, store, repository, 'sentry', { organization: 'acme', region: 'us', projectSlug: 'web', clientSecret: 's', setBy, setAt });
 
   const text = await (await send(env, '/settings?installation=1')).text();
   const [, one = '', two = ''] = text.split('id="repository-');
-  assert.deepEqual(badges(one), ['outline Not set', 'success Set', 'success Set', 'success On', 'success Set', 'info Confirm', 'info Confirm', 'info Confirm', 'info Confirm', 'outline Off']);
-  assert.deepEqual(badges(two), ['outline Not set', 'outline Not set', 'outline Not set', 'info Confirm', 'outline Not set', 'info Confirm', 'info Confirm', 'info Confirm', 'info Confirm', 'outline Off']);
+  assert.deepEqual(badges(one), ['outline Not set', 'success Set', 'success Set', 'info Confirm', 'info Confirm', 'info Confirm', 'info Confirm', 'outline Off']);
+  assert.deepEqual(badges(two), ['outline Not set', 'outline Not set', 'outline Not set', 'info Confirm', 'info Confirm', 'info Confirm', 'info Confirm', 'outline Off']);
   assert.ok(one.includes('>Set by unknown on unknown</p>'));
-  assert.equal(one.split('>Set by alice on 2026-12-10 00:00 UTC</p>').length, 4);
+  assert.equal(one.split('>Set by alice on 2026-12-10 00:00 UTC</p>').length, 2);
   assert.ok(!text.includes(setAt));
 });
 
 test('saving buttons are filled, removing ones and signing out only outlined', async () => {
   const store = objects.store();
-  await putSection(1, store, { id: 10, fullName: 'Acme/one' }, 'proposal', { setBy, setAt });
+  await putSection(1, store, { id: 10, fullName: 'Acme/one' }, 'codeql', { setBy, setAt });
   const classes = (text: string, label: string) =>
     new RegExp(`<button data-slot="button" class="([^"]*)">${label}</button>`).exec(text)?.[1] ?? '';
   const installation = await (await send(env, '/settings?installation=1')).text();
@@ -95,22 +92,14 @@ test('every form posts the fields its route reads', async () => {
   github.installations = [];
   github.add(1, 'Acme', [10, 'one']);
   await putSection(1, store, repository, 'filing', { workflow: '.github/workflows/ci.yml', format: 2, setBy, setAt });
-  await putSection(1, store, repository, 'proposal', { setBy, setAt });
-  await putNotionAuth(1, store, { accessToken: 'a', refreshToken: 'r', botId: 'bot', workspaceId: 'ws', workspaceName: 'Team', authorizedBy: setBy, authorizedAt: setAt });
-  await putNotionSection(1, store, repository, { workspaceId: 'ws', botId: 'bot', pageId: 'p', setBy, setAt });
   await putSection(1, store, repository, 'sentry', { organization: 'acme', region: 'us', projectSlug: 'web', clientSecret: 's', setBy, setAt });
   await send(env, '/settings/mapping', { form: { function: 'retest', installation: '1', source: '10', target: 'Acme/one' } });
 
   assert.deepEqual(forms(await (await send(env, '/settings?installation=1')).text()), [
-    '/settings/notion/revoke: installation workspace bot',
     '/settings/mapping/delete: function installation source',
     '/settings/mapping: function installation source target',
     '/settings/filing/delete: installation repository',
     '/settings/filing: installation repository workflow mode format',
-    '/settings/notion/delete: installation repository',
-    '/settings/notion: installation repository authorization page',
-    '/settings/proposal/delete: installation repository',
-    '/settings/proposal: installation repository',
     '/settings/sentry/delete: installation repository',
     '/settings/sentry: installation repository organization region project clientSecret apiToken workflow sourceDir siteBase',
     '/settings/alerts: function installation repository',

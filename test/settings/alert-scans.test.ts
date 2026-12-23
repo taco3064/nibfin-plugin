@@ -25,7 +25,7 @@ import {
 } from '../../src/settings/store.ts';
 import { RETRY_MS } from '../../src/settings/alert-scans.ts';
 import { MemoryObjects } from './fake.ts';
-import { JobMemory, Namespace } from '../notion/fake.ts';
+import { JobMemory, Namespace } from '../fake-jobs.ts';
 
 const SETTER = { id: 5, login: 'alice' };
 const ON = { setBy: SETTER, setAt: '2026-12-10T00:00:00.000Z' };
@@ -49,7 +49,7 @@ beforeEach(() => {
 const on = (name: 'codeql' | 'dependabot' = 'codeql') => putSection(1, store, { id: 10, fullName: 'Acme/one' }, name, ON);
 
 test('turning a function on starts its read, and turning it off or saving another section does not', async () => {
-  await putSection(1, store, { id: 10, fullName: 'Acme/one' }, 'proposal', ON);
+  await putSection(1, store, { id: 10, fullName: 'Acme/one' }, 'filing', ON);
   assert.equal(scan(), undefined);
   assert.equal(objects.storage(1).alarm, null);
   await on();
@@ -197,9 +197,9 @@ test('a pause stops the read that runs, and ending it starts the read, unless th
   data().set(KEY, { state: 'done' });
   await setPause(1, store, 'codeql', 10, null);
   assert.deepEqual(scan(), { state: 'done' });
-  await setPause(1, store, 'proposal', 10, 5);
-  await setPause(1, store, 'proposal', 10, null);
-  assert.equal(data().has('alert-scan:proposal:10'), false);
+  await setPause(1, store, 'language', 10, 5);
+  await setPause(1, store, 'language', 10, null);
+  assert.equal(data().has('alert-scan:language:10'), false);
   // Without an entry the start has no name.
   data().delete('repo:10');
   await setPause(1, store, 'codeql', 10, 5);

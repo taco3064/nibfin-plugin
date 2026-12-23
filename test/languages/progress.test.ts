@@ -7,7 +7,7 @@ import { LanguageMatch } from '../../src/languages/match.ts';
 import { dropLanguageChecks } from '../../src/languages/wake.ts';
 import { pokeMatching } from '../../src/languages/progress.ts';
 import type { JobStorage } from '../../src/filing/job.ts';
-import { JobMemory } from '../notion/fake.ts';
+import { JobMemory } from '../fake-jobs.ts';
 import { REPO, World } from './helpers.ts';
 
 /** The shared matching object, with a pause and a failure before each command. */

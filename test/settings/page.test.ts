@@ -54,7 +54,7 @@ test('an installation page reads its admin repositories with one object call', a
   const answer = await send(env, '/settings?installation=1');
   const text = await answer.text();
   assert.equal(answer.status, 200);
-  assert.deepEqual(objects.sent, [{ id: 1, command: 'get-repositories' }, { id: 1, command: 'list-notion-auths' }]);
+  assert.deepEqual(objects.sent, [{ id: 1, command: 'get-repositories' }]);
   assert.match(text, /Mode: &lt;b&gt;<\/li>/);
   assert.match(text, /Target: beta\/one<\/p><p [^>]*>Set by alice on \d{4}-\d\d-\d\d \d\d:\d\d UTC</);
   assert.match(text, /Not set/);
@@ -124,7 +124,7 @@ test('lists cut short by the budget never grant access', async () => {
   assert.match(page, /cut short/);
   assert.ok(page.includes('big/r0') && !page.includes('big/r1099'));
   assert.equal(github.calls.length, 10);
-  assert.equal(objects.sent.length, 2);
+  assert.equal(objects.sent.length, 1);
 });
 
 test('a failing GitHub or object is reported, and an ended token signs out', async () => {

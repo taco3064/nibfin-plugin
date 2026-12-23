@@ -224,6 +224,22 @@ test('signed events that do not match are ignored', async () => {
   assert.equal(output.mock.callCount(), 0);
 });
 
+test('a Worker Proposal dispatch is answered like any event Plus does not use', async () => {
+  const body = JSON.stringify({
+    action: 'nibfin-proposal-updated',
+    sender: { login: 'nibfin[bot]' },
+    client_payload: { project: { id: 'p', name: 'n' }, version: 2, previous: 1, added: [], changed: [], deleted: [] },
+    repository: { id: 10, full_name: 'Acme/one', owner: { id: 5, login: 'alice', type: 'User' } },
+    installation: { id: 1 },
+  });
+  const { response, pending } = await deliver({ event: 'repository_dispatch', body });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'ignored');
+  assert.equal(pending.length, 0);
+  assert.equal(sent.length, 0);
+  assert.equal(output.mock.callCount(), 0);
+});
+
 test('a verification line in the old root file is not read', async () => {
   answers['GET /repos/taco3064/nibfin-core/contents/.nibfin.json'] = [WITH_LINE];
   await deliver();

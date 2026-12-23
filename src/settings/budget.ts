@@ -15,7 +15,7 @@ export const MAX_PAGE_GITHUB_CALLS = 10;
  */
 export const MAX_PAGE_OBJECT_CALLS = 5;
 /**
- * The most other objects (installations, Notion workspaces and Sentry installations) one removal
+ * The most other objects (installations and Sentry installations) one removal
  * delivery cleans up. With the plan and the finish call
  * that is at most 42 object calls, and a removal makes no GitHub call.
  */

@@ -5,7 +5,7 @@ import { beforeEach, mock, test, type Mock } from 'node:test';
 
 import worker, { type Env } from '../../src/index.ts';
 import { repositorySettings } from '../../src/settings/index.ts';
-import { finishRemoval, putNotionAuth, putNotionSection, setPause } from '../../src/settings/store.ts';
+import { finishRemoval, setPause } from '../../src/settings/store.ts';
 import { environment, MemoryObjects } from './fake.ts';
 
 let objects: MemoryObjects;
@@ -42,7 +42,7 @@ const added = (ids: unknown[], sender: unknown = bob) =>
 
 const owners = async (...ids: number[]) => {
   const read = await repositorySettings(env, 1, ids.map((id) => ({ id, fullName: `Acme/${id}` })));
-  return read.map(({ functions }) => functions.proposal.owner?.login ?? functions.proposal.state);
+  return read.map(({ functions }) => functions.codeql.owner?.login ?? functions.codeql.state);
 };
 
 test('the installer owns every repository, and who added one owns that one', async () => {
@@ -86,7 +86,7 @@ test('a record that cannot be written is answered with 500, to be redelivered', 
 async function records() {
   await deliver('installation', created());
   await deliver('installation_repositories', added([10, 11]));
-  await setPause(1, objects.store(), 'proposal', 10, 6);
+  await setPause(1, objects.store(), 'dependabot', 10, 6);
   await setPause(1, objects.store(), 'codeql', 11, 6);
 }
 
@@ -96,15 +96,4 @@ test('removing a repository or the installation deletes the owner and pause reco
   assert.deepEqual(objects.keys(1), ['installer', 'owner:11', 'paused:codeql:11']);
   await finishRemoval(1, objects.store(), 'all', []);
   assert.deepEqual(objects.keys(1), []);
-});
-
-test('the records go also when an entry is kept for its Notion section', async () => {
-  await records();
-  const store = objects.store();
-  const setBy = { id: 5, login: 'alice' };
-  const setAt = '2026-12-10T00:00:00.000Z';
-  await putNotionAuth(1, store, { accessToken: 'a', refreshToken: 'r', botId: 'bot', workspaceId: 'ws', workspaceName: 'Team', authorizedBy: setBy, authorizedAt: setAt });
-  await putNotionSection(1, store, { id: 10, fullName: 'Acme/one' }, { workspaceId: 'ws', botId: 'bot', pageId: 'p', setBy, setAt });
-  assert.deepEqual(await finishRemoval(1, store, 'all', []), { kept: 1 });
-  assert.deepEqual(objects.keys(1), ['repo:10']);
 });

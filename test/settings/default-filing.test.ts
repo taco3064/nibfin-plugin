@@ -9,7 +9,6 @@ import { beforeEach, test } from 'node:test';
 import worker from '../../src/index.ts';
 import type { AlertJobInput } from '../../src/alerts/job.ts';
 import { dependabotPayload, payload, REPO, SETTER, World } from '../alerts/helpers.ts';
-import { World as SyncWorld } from '../notion/fake.ts';
 import { cookie, send } from './fake.ts';
 
 const PERSON = { id: 5, login: 'alice', type: 'User' };
@@ -164,55 +163,4 @@ test('a CodeQL request without a mapped Issue goes to the owner', async () => {
   await install();
   await file(payload());
   assert.deepEqual(world.requests()[0]?.assignees, ['alice']);
-});
-
-async function proposal(sync: SyncWorld, version: number, owner: unknown = PERSON) {
-  const body = JSON.stringify({
-    action: 'nibfin-proposal-updated',
-    sender: { login: 'nibfin[bot]' },
-    client_payload: { project: { id: 'p', name: 'n' }, version, previous: version - 1, added: [], changed: [], deleted: [] },
-    repository: { id: 10, full_name: 'Acme/one', owner },
-    installation: { id: 1 },
-  });
-  const headers = {
-    'X-GitHub-Event': 'repository_dispatch',
-    'X-Hub-Signature-256': `sha256=${createHmac('sha256', 'hook-secret').update(body).digest('hex')}`,
-  };
-  const pending: Promise<unknown>[] = [];
-  const request = new Request('https://plus.example/github', { method: 'POST', headers, body });
-  await worker.fetch(request, sync.env, { waitUntil: (promise) => void pending.push(promise) });
-  await Promise.all(pending);
-}
-
-test('Worker Proposal sync files for the account owner, pauses, and ends the pause', async () => {
-  const sync = new SyncWorld();
-  sync.env.PROPOSAL_SENDERS = 'nibfin[bot]';
-  await proposal(sync, 2);
-  await sync.run();
-  assert.deepEqual(sync.gate.repo('Acme/one')[0]?.assignees, ['alice']);
-
-  sync.answers.set(permission.replace(REPO, 'Acme/one'), () => Response.json({}, { status: 404 }));
-  await proposal(sync, 3);
-  await sync.run();
-  assert.ok(sync.reasons().includes('proposal-sync-inactive'));
-  assert.ok(sync.objects.storage(1).data.has('paused:proposal:10'));
-
-  sync.answers.clear();
-  await proposal(sync, 4);
-  await sync.run();
-  assert.ok(!sync.objects.storage(1).data.has('paused:proposal:10'));
-  assert.equal(sync.gate.repo('Acme/one')[0]?.comments.length, 1);
-});
-
-test('a Proposal job stored without the name takes it from the entry, and needs one', async () => {
-  const sync = new SyncWorld();
-  sync.env.PROPOSAL_SENDERS = 'nibfin[bot]';
-  await proposal(sync, 2);
-  const [storage] = [...sync.jobs.storages.values()];
-  const job = storage?.data.get('job') as { input: { fullName?: string } };
-  delete job.input.fullName;
-  storage?.data.set('job', job);
-  await sync.run();
-  assert.ok(sync.reasons().includes('proposal-sync-off'));
-  assert.equal(sync.gate.repo('Acme/one').length, 0);
 });
