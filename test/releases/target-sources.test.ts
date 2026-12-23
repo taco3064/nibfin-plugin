@@ -47,6 +47,7 @@ describe('the target sources', () => {
       ],
     });
     assert.equal(of('node').parse(JSON.stringify({ v26: { start: '2026-02-30', lts: '2026-10-28' } }), DAY)?.candidates.length, 0);
+    for (const bad of ['2026-13-01', '2026-00-10', '2026-12-32']) assert.equal(of('node').parse(JSON.stringify({ v26: { start: bad, lts: bad, end: bad } }), DAY)?.candidates.length, 0);
   });
 
   it('dotnet: only an active long-term support line with a plain latest release', () => {

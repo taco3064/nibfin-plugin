@@ -56,7 +56,9 @@ export function advance(
 ): { data: UpgradeData; sequence: number } | null {
   if (!previous && !fresh) return null;
   const day = startedAt.slice(0, 10);
-  const first = !previous?.targets.length;
+  const first = previous === null;
+  // Lines that ended before the language had any target are baseline, like those ended at the first read.
+  const baseline = first || !previous.targets.length;
   const known = new Map((previous?.candidates ?? []).map(({ line, seen }) => [line, seen]));
   const candidates = fresh ? fresh.candidates.map((line) => ({ line, seen: known.get(line) ?? startedAt })) : (previous as UpgradeData).candidates;
   let support = fresh ? fresh.support : (previous as UpgradeData).support;
@@ -79,7 +81,7 @@ export function advance(
     const older = [...support].sort((a, b) => compare(a.line, b.line)).filter(({ line }) => compare(line, current.line) < 0 && !done.has(line));
     for (const { line, end } of older) {
       // A source without dates records the day of absence as the end, so any end it has is a passed one.
-      if (end !== null && (source.absenceEnds || passed(end, day))) ends.push({ line, end, notice: first ? null : ++next });
+      if (end !== null && (source.absenceEnds || passed(end, day))) ends.push({ line, end, notice: baseline ? null : ++next });
     }
   }
   return { data: { language: source.language, readAt: fresh ? startedAt : (previous as UpgradeData).readAt, candidates, support, targets, ends }, sequence: next };
