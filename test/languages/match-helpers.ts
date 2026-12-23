@@ -7,6 +7,7 @@ import { mock, type Mock } from 'node:test';
 
 import type { Env } from '../../src/index.ts';
 import { LanguageMatch } from '../../src/languages/match.ts';
+import { UpgradeMatch } from '../../src/upgrades/match.ts';
 import type { JobStorage } from '../../src/filing/job.ts';
 import { putSection } from '../../src/settings/store.ts';
 import { JobMemory } from '../notion/fake.ts';
@@ -23,6 +24,10 @@ export class Match {
   readonly env: Env;
   readonly output: Mock<typeof console.log>;
   object: LanguageMatch;
+  /** The function matched. */
+  readonly kind: 'language' | 'language-upgrade';
+  /** The paths the release object was asked for. */
+  paths: string[] = [];
   sequence: number | null = 1;
   installations: FakeInstallation[] = [];
   /** The wakes the check jobs received, as `<installation> <repository ids>`. */
@@ -34,7 +39,8 @@ export class Match {
   failing = new Set<string>();
   calls: string[] = [];
 
-  constructor() {
+  constructor(kind: 'language' | 'language-upgrade' = 'language') {
+    this.kind = kind;
     this.output = mock.method(console, 'log', () => {});
     const jobs = {
       idFromName: (name: string) => ({ name }),
@@ -54,12 +60,17 @@ export class Match {
     const releases = {
       idFromName: (name: string) => ({ name }),
       get: () => ({
-        fetch: async () => (this.sequence === null ? new Response('failed', { status: 500 }) : Response.json({ sequence: this.sequence })),
+        fetch: async (request: Request) => (this.paths.push(new URL(request.url).pathname), this.sequence === null ? new Response('failed', { status: 500 }) : Response.json({ sequence: this.sequence })),
       }),
     };
-    this.env = environment(this.objects, { LANGUAGE_JOB: jobs, LANGUAGE_RELEASES: releases });
-    this.object = new LanguageMatch({ storage: this.storage as unknown as JobStorage }, this.env);
+    this.env = environment(this.objects, kind === 'language' ? { LANGUAGE_JOB: jobs, LANGUAGE_RELEASES: releases } : { UPGRADE_JOB: jobs, LANGUAGE_RELEASES: releases });
+    this.object = this.build();
     mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => this.github(url, init));
+  }
+
+  private build(): LanguageMatch {
+    const state = { storage: this.storage as unknown as JobStorage };
+    return this.kind === 'language' ? new LanguageMatch(state, this.env) : new UpgradeMatch(state, this.env);
   }
 
   private async github(url: string, init: RequestInit): Promise<Response> {
@@ -88,7 +99,7 @@ export class Match {
   /** Turns the function on for the repositories. */
   async enable(installation: number, ...repos: FakeRepo[]): Promise<void> {
     for (const repo of repos) {
-      await putSection(installation, this.objects.store(), { id: repo.id, fullName: repo.full_name }, 'language', { setBy: SETTER, setAt: '2026-12-10T00:00:00.000Z' });
+      await putSection(installation, this.objects.store(), { id: repo.id, fullName: repo.full_name }, this.kind, { setBy: SETTER, setAt: '2026-12-10T00:00:00.000Z' });
     }
   }
 
@@ -117,7 +128,7 @@ export class Match {
 
   /** A fresh object over the same storage, as after the instance was evicted. */
   restart(): void {
-    this.object = new LanguageMatch({ storage: this.storage as unknown as JobStorage }, this.env);
+    this.object = this.build();
   }
 
   get<T>(key: string): T | undefined {

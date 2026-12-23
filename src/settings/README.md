@@ -20,7 +20,7 @@ Only settings, mappings (the authorizations), users' Notion and Sentry connectio
 
 | Key | In the object of | Value |
 |---|---|---|
-| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, proposal?, sentry?, codeql?, dependabot?, language?, updates? } }` |
+| `repo:<repositoryId>` | the repository's installation | `{ fullName, sections: { retest?, filing?, notion?, proposal?, sentry?, codeql?, dependabot?, language?, 'language-upgrade'?, updates? } }` |
 | `alert:<function>:<repositoryId>:<alert number>` | the repository's installation | a waiting alert with its fields, version (commit or `none`), time and, for one found by the read of the open alerts, `origin: 'read'`; a filed one with its version; or `dismissed` |
 | `alert-request:<function>:<repositoryId>` | the repository's installation | the number of the request last written |
 | `alert-scan:<function>:<repositoryId>` | the repository's installation | the read of the alerts already open: `start` (due now), `pending` (stamp and time of the last try, due again after an hour), `filing` or `done`; none means due. Deleted with the alert records on turn-off, repository removal and uninstall |
@@ -28,6 +28,7 @@ Only settings, mappings (the authorizations), users' Notion and Sentry connectio
 | `language-request:<repositoryId>` | the repository's installation | the number of the Language security updates request last written |
 | `language-owner:<repositoryId>:<language>:<release version>` | the repository's installation | `{ at }`: a security release raised in the owner action request, kept apart because the same release may need to appear in both requests |
 | `language-ended:<repositoryId>:<language>:<line>` | the repository's installation | `{ at }`: an ended version line raised in the owner action request, once per line |
+| `upgrade-raised:<repositoryId>:<language>:<target line>` | the repository's installation | `{ at, request, ends }`: a target raised for Language version upgrades, the number of its request, and the declared lines already ended then; it is raised again only for a declared line that ends later. Turning the function off and a removal delete these records |
 | `language-owner-request:<repositoryId>` | the repository's installation | the number of the `Language security updates: owner action` request last written |
 | `updates-filed:<repositoryId>` | the repository's installation | `{ at, number }`: when and as which Issue Plus last filed the Dependency updates request there |
 | `sentry-auth:<Sentry installation id>` | the installation | organization slug, token, expiry, `connectedBy { id, login }`, time |
@@ -48,7 +49,7 @@ Turning it on (`POST /settings/updates`) needs `added=yes` and checks the gate o
 
 ## The state of a default function
 
-The first row that applies decides, for `proposal`, `codeql`, `dependabot` and `language`:
+The first row that applies decides, for `proposal`, `codeql`, `dependabot`, `language` and `language-upgrade` (Language version upgrades, which has the same owner rules as Language security updates; see [`src/upgrades/`](../upgrades/README.md)):
 
 | Known | State | Owner |
 |---|---|---|
@@ -69,7 +70,7 @@ A link points back to a mapping so that removing the target can find it. It is w
 
 ## Removal
 
-A removal deletes the owner and pause records of the removed repositories, and of a whole installation also `installer`. Removing a whole installation also deletes its Sentry index entries and then its Sentry connections; a connection whose entry could not be deleted goes anyway and leaves a `sentry-left` marker, which a redelivery continues from. Removing one repository deletes its section only. It deletes the alert records and the Language security updates records of the removed repositories, and asks the installation's language check job to drop their queued checks (the job first asks the shared matching object to delete its pending entries and take them out of a running match; a job or matching object that cannot be reached fails the removal, to be redelivered), also of one whose entry is kept for its Notion section. It first reads what it has to delete in other installations and in Notion workspaces' page indexes, then deletes it there, and deletes the installation's own data last. A mapping or link whose other half could not be deleted stays, so that redelivering the event continues from there. When an object call fails, or more than 40 other installations, workspaces and Sentry installations together are involved, the webhook answers 500 and logs `installation-data-delete-failed` or `installation-data-delete-partial`.
+A removal deletes the owner and pause records of the removed repositories, and of a whole installation also `installer`. Removing a whole installation also deletes its Sentry index entries and then its Sentry connections; a connection whose entry could not be deleted goes anyway and leaves a `sentry-left` marker, which a redelivery continues from. Removing one repository deletes its section only. It deletes the alert records and the Language security updates records of the removed repositories, and asks the installation's language check job and upgrade check job to drop their queued checks (the job first asks the shared matching object to delete its pending entries and take them out of a running match; a job or matching object that cannot be reached fails the removal, to be redelivered), also of one whose entry is kept for its Notion section. It first reads what it has to delete in other installations and in Notion workspaces' page indexes, then deletes it there, and deletes the installation's own data last. A mapping or link whose other half could not be deleted stays, so that redelivering the event continues from there. When an object call fails, or more than 40 other installations, workspaces and Sentry installations together are involved, the webhook answers 500 and logs `installation-data-delete-failed` or `installation-data-delete-partial`.
 
 ## Request budget
 
