@@ -36,7 +36,8 @@ export function imageDeclaration(path: string, reference: string): Declaration |
   if (reference.includes('$') || reference.includes('@')) return null;
   const colon = reference.lastIndexOf(':');
   if (colon < reference.lastIndexOf('/')) return null;
-  const language = IMAGES[reference.slice(0, colon)];
+  const key = reference.slice(0, colon);
+  const language = Object.hasOwn(IMAGES, key) ? IMAGES[key] : undefined;
   const tag = (language === 'java' ? JAVA_TAG : TAG).exec(reference.slice(colon + 1));
   if (!language || !tag) return null;
   if (PRE_RELEASE.test(tag[2] ?? '')) return null;

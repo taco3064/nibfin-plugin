@@ -28,7 +28,7 @@ function reference(path: string, value: string): Declaration | null {
   if (colon < value.lastIndexOf('/')) return null;
   const name = value.slice(0, colon);
   const oracle = name.startsWith(ORACLE) && name.length > ORACLE.length;
-  if (!oracle && !(name in JAVA_IMAGES)) return imageDeclaration(path, value);
+  if (!oracle && !Object.hasOwn(JAVA_IMAGES, name)) return imageDeclaration(path, value);
   // IBM Semeru tags start with `open-` or `open-jdk-`.
   const tag = JAVA_TAG.exec(value.slice(colon + 1).replace(/^open-(?:jdk-)?/, ''));
   if (!tag || PRE_RELEASE.test(tag[2] ?? '')) return null;
