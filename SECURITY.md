@@ -21,3 +21,5 @@ This repository is deployed and run by the maintainer, so only the latest versio
 
 Where Nibfin runs, which secrets each part holds and what a Job can reach are described
 on the website: [Architecture and security](https://nibfin.com/how-it-works/security/).
+
+Why three OpenSSF Scorecard checks stay low is explained on the website: [OpenSSF Scorecard](https://nibfin.com/how-it-works/security/#openssf-scorecard).
