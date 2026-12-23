@@ -170,3 +170,34 @@ test('the text lists at most 10 declarations and advisories of a no-fix line, an
   const group: Group = { language: 'go', version: '1.25.0', line: '1.25', paths: ['go.mod'], releases: advisories, upgrade: '1.26.1', omitted: 0 };
   assert.ok(requestText([group]).body.includes('### Go `1.25.0`'));
 });
+
+const data = (language: string, over: object) => ({ language, readAt: '2026-12-22T00:00:00Z', releases: [], lines: [], advisories: [], ...over });
+
+test('a .python-version inside an advisory range is listed in the automatic request', async () => {
+  world.languages = [data('python', { advisories: [{ ...advisory('PSF-2026-1', '3.12.0', '3.12.6'), ranges: [{ component: 'cpython', introduced: '3.12.0', fixed: '3.12.6' }] }] })];
+  world.files.set('svc/.python-version', '3.12.4\n');
+  await check();
+  const [request] = world.requests();
+  assert.ok(request?.body?.includes('- `svc/.python-version`'));
+  assert.equal(owner().length, 0);
+});
+
+test('a global.json SDK below the fix SDK is listed in the automatic request', async () => {
+  world.languages = [data('dotnet', {
+    lines: [{ line: '8.0', end: '2028-11-10' }],
+    releases: [{ version: '8.0.34', line: '8.0', date: '2026-11-10', security: true, fixVersions: ['8.0.34'], sdks: ['8.0.134'], announcement: 'https://github.com/dotnet/core/blob/main/release-notes/8.0/8.0.34/8.0.34.md', cves: [], severity: null, notice: 1 }],
+  })];
+  world.files.set('global.json', '{ // pinned\n "sdk": { "version": "8.0.130" } }');
+  await check();
+  const [request] = world.requests();
+  assert.ok(request?.body?.includes('### .NET SDK `8.0.130`'));
+  assert.ok(request?.body?.includes('- `global.json`'));
+});
+
+test('a Go version set in a workflow inside an advisory range goes to the owner action request', async () => {
+  world.languages = [goData([advisory('GO-2026-1', '1.27.0', '1.27.5')])];
+  world.files.set(WORKFLOW, 'jobs:\n  a:\n    steps:\n      - with:\n          go-version: \'1.27.2\'\n');
+  await check();
+  assert.equal(world.requests().length, 0);
+  assert.ok(owner()[0]?.body?.includes('### Go `1.27.2`'));
+});

@@ -29,6 +29,7 @@ import { ownerStillAdmin } from '../settings/mapping.ts';
 import { languageRaised, recordLanguage, setPause, type ObjectNamespace, type Store } from '../settings/store.ts';
 import { advisoryGroups, unfixedLines, type Unfixed } from './advisories.ts';
 import { byLanguageVersion, findings, type Group } from './affected.ts';
+import { globalJsonDeclaration } from './globaljson.ts';
 import { declaration, isWorkflow, versionFiles, type Declaration, type VersionFile } from './declarations.ts';
 import { endedKey, endedLines, type Ended } from './ended.ts';
 import { ownerText } from './owner-text.ts';
@@ -393,7 +394,7 @@ export class LanguageJob {
         else if (file.kind === 'go.mod') declarations.push(...goModDeclarations(file.path, text));
         else if (file.language === null) declarations.push(...workflowDeclarations(file.path, text));
         else {
-          const declared = declaration(file.language, file.path, text);
+          const declared = file.language === 'dotnet' ? globalJsonDeclaration(file.path, text) : declaration(file.language, file.path, text);
           if (declared) declarations.push(declared);
         }
       }

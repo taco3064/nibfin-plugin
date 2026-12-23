@@ -156,3 +156,34 @@ test('the text lists each finding with its fields, never a rule id, and cuts the
   assert.match(long.body, /and \d+ earlier security releases of this line, also fixed by the version above\./);
   assert.ok(long.body.includes('Upgrade to `24.804.0`'));
 });
+
+test('the version files of every language are found in any directory, and excluded where they are not the repository\'s own', () => {
+  const names = ['.python-version', 'global.json', '.php-version', '.java-version', '.go-version'];
+  const tree = names.flatMap((name, at) => [blob(name, at + 1), blob(`a/b/${name}`, at + 20), blob(`node_modules/${name}`, at + 40), blob(`.github/workflows/${name}`, at + 60)]);
+  const { files } = versionFiles(tree);
+  assert.deepEqual(files.map(({ path, language }) => [path, language]), [
+    ['.go-version', 'go'],
+    ['.java-version', 'java'],
+    ['.php-version', 'php'],
+    ['.python-version', 'python'],
+    ['a/b/.go-version', 'go'],
+    ['a/b/.java-version', 'java'],
+    ['a/b/.php-version', 'php'],
+    ['a/b/.python-version', 'python'],
+    ['a/b/global.json', 'dotnet'],
+    ['global.json', 'dotnet'],
+  ]);
+});
+
+test('the plain version files of the other languages are read from their first line', () => {
+  const top = (language: 'python' | 'php' | 'java' | 'go', text: string) => declaration(language, 'f', text)?.top;
+  assert.deepEqual(top('python', '3.12.4\n'), [3, 12, 4]);
+  assert.equal(top('python', '3.12'), null);
+  assert.equal(declaration('python', 'f', '3.12')?.line, '3.12');
+  assert.equal(declaration('php', 'f', '8.2')?.line, '8.2');
+  assert.equal(declaration('php', 'f', '8'), null);
+  assert.deepEqual(top('java', '21.0.2'), [21, 0, 2]);
+  assert.equal(declaration('java', 'f', '21')?.top, null);
+  assert.equal(declaration('java', 'f', 'openjdk64-21.0.2'), null);
+  assert.deepEqual(top('go', '1.22.3'), [1, 22, 3]);
+});

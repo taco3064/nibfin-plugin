@@ -8,9 +8,18 @@
  */
 import type { Language } from '../releases/source.ts';
 
-/** The base names of each language's version files. */
-/** Only Node.js has version files; the other languages are read from workflow inputs, go.mod and container base images. */
-export const VERSION_FILES: Record<Language, readonly string[]> = { node: ['.nvmrc', '.node-version'], dotnet: [], php: [], java: [], go: [], python: [] };
+/**
+ * The base names of each language's version files. `global.json` is JSON (read by `globaljson.ts`);
+ * the others hold a version on their first line with content.
+ */
+export const VERSION_FILES: Record<Language, readonly string[]> = {
+  node: ['.nvmrc', '.node-version'],
+  dotnet: ['global.json'],
+  php: ['.php-version'],
+  java: ['.java-version'],
+  go: ['.go-version'],
+  python: ['.python-version'],
+};
 
 /** The most version files one check reads. */
 export const MAX_FILES = 30;
