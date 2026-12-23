@@ -2,6 +2,10 @@
   "name": "nibfin-plus",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
+  // Plus is served at its own domain. The workers.dev URL stays on for existing links; Wrangler
+  // would turn it off once routes exist, so `workers_dev` is set explicitly.
+  "routes": [{ "pattern": "plus.nibfin.com", "custom_domain": true }],
+  "workers_dev": true,
   // Compiles the stylesheet the pages inline, before every deploy, dry run and `wrangler dev`.
   "build": { "command": "node scripts/stylesheet.ts", "watch_dir": ["src/ui", "src/styles"] },
   // The fonts of the pages. A request that matches a file here is answered without the Worker, and
