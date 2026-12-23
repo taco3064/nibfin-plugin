@@ -7,6 +7,7 @@ import { mock, type Mock } from 'node:test';
 
 import worker, { type Env } from '../../src/index.ts';
 import { LanguageJob, type LanguageJobStorage } from '../../src/languages/job.ts';
+import { UpgradeJob } from '../../src/upgrades/job.ts';
 import type { Release } from '../../src/releases/source.ts';
 import { putSection } from '../../src/settings/store.ts';
 import { FakeGate } from '../filing/fake.ts';
@@ -59,11 +60,19 @@ export class World {
   answers = new Map<string, () => Response>();
   private pending: Promise<unknown>[] = [];
 
-  constructor() {
+  /** The function checked: the security check by default, or the upgrade check. */
+  readonly kind: 'language' | 'language-upgrade';
+  private readonly name: string;
+  private readonly Job: typeof LanguageJob;
+
+  constructor(kind: 'language' | 'language-upgrade' = 'language') {
+    this.kind = kind;
+    this.name = kind === 'language' ? 'language' : 'upgrade';
+    this.Job = kind === 'language' ? LanguageJob : UpgradeJob;
     mock.restoreAll();
     this.output = mock.method(console, 'log', () => {});
     this.jobs = new Namespace(() => new JobMemory(), (storage, request) =>
-      new LanguageJob({ storage: storage as unknown as LanguageJobStorage }, this.env).fetch(request));
+      new this.Job({ storage: storage as unknown as LanguageJobStorage }, this.env).fetch(request));
     const releases = {
       idFromName: (name: string) => ({ name }),
       get: () => ({
@@ -74,7 +83,7 @@ export class World {
         },
       }),
     };
-    this.env = environment(this.objects, { LANGUAGE_JOB: this.jobs, LANGUAGE_RELEASES: releases });
+    this.env = environment(this.objects, kind === 'language' ? { LANGUAGE_JOB: this.jobs, LANGUAGE_RELEASES: releases } : { UPGRADE_JOB: this.jobs, LANGUAGE_RELEASES: releases });
     this.github.add(1, 'Acme', [10, 'one'], [11, 'two']);
     this.gate.clock = Date.now();
     this.github.install();
@@ -111,16 +120,16 @@ export class World {
 
   /** Turns the function on for repository 10, with alice as its owner. */
   async enable(repository = 10): Promise<void> {
-    await putSection(1, this.objects.store(), { id: repository, fullName: REPO }, 'language', { setBy: SETTER, setAt: '2026-12-10T00:00:00.000Z' });
+    await putSection(1, this.objects.store(), { id: repository, fullName: REPO }, this.kind, { setBy: SETTER, setAt: '2026-12-10T00:00:00.000Z' });
   }
 
   get storage(): JobMemory {
-    return this.jobs.storage('language:1');
+    return this.jobs.storage(`${this.name}:1`);
   }
 
   /** Asks for a check of repository 10 the way the save route does. */
   async wake(repositories: { id: number; fullName: string; account?: unknown }[] = [{ id: 10, fullName: REPO }]): Promise<Response> {
-    const stub = this.jobs.get(this.jobs.idFromName('language:1'));
+    const stub = this.jobs.get(this.jobs.idFromName(`${this.name}:1`));
     return stub.fetch(new Request('https://language-job/wake', { method: 'POST', body: JSON.stringify({ installationId: 1, repositories }) }));
   }
 
@@ -133,7 +142,7 @@ export class World {
     const before = this.subrequests();
     this.storage.alarm = null;
     try {
-      await new LanguageJob({ storage: this.storage as unknown as LanguageJobStorage }, this.env).alarm();
+      await new this.Job({ storage: this.storage as unknown as LanguageJobStorage }, this.env).alarm();
     } catch {
       this.storage.alarm = Date.now();
     }
@@ -174,6 +183,6 @@ export class World {
 
   /** The installation object's keys that hold records of the function. */
   recordKeys(): string[] {
-    return this.objects.keys(1).filter((key) => key.startsWith('language'));
+    return this.objects.keys(1).filter((key) => key.startsWith(this.kind === 'language' ? 'language' : 'upgrade'));
   }
 }

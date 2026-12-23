@@ -78,7 +78,7 @@ export class UpgradeJob extends LanguageJob {
 
   /** Goes on with the next finding, which is filed as a step of its own with a journal of its own, or ends the check. */
   private async next(job: JobRecord): Promise<void> {
-    const filed = (job.filed ?? 0) + 1;
+    const filed = (job.filed as number) + 1;
     if (filed >= (job.upgrades as UpgradeFinding[]).length) return this.finish(job);
     const batch = { id: crypto.randomUUID(), startedAt: new Date().toISOString() };
     await commit(this.storage, { [JOB]: { ...job, filed, batch, tries: 0, restarts: 0 } }, await this.journalKeys());
@@ -87,7 +87,7 @@ export class UpgradeJob extends LanguageJob {
 
   protected override async file(job: JobRecord): Promise<void> {
     const { repositoryId, fullName, batch } = job;
-    const finding = (job.upgrades as UpgradeFinding[])[job.filed ?? 0] as UpgradeFinding;
+    const finding = (job.upgrades as UpgradeFinding[])[job.filed as number] as UpgradeFinding;
     const store = this.store();
     // The function may have been turned off, or the repository removed, since `decide`.
     const [settings] = await repositorySettings(this.env, this.installation, [{ id: repositoryId, fullName }], store.budget, job.account ?? null) as [RepositorySettings];

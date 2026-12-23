@@ -6,7 +6,7 @@ import { readNibfinConfig } from '../../src/github/app.ts';
 import { repositorySettings } from '../../src/settings/index.ts';
 import { finishRemoval, putSection } from '../../src/settings/store.ts';
 import { gateOf, updatesState } from '../../src/settings/updates.ts';
-import { UPGRADE_RULES } from '../../src/ui/upgrade-rules.ts';
+import { LANGUAGE_GOAL, UPGRADE_RULES } from '../../src/ui/upgrade-rules.ts';
 import { cookie, environment, FakeGitHub, MemoryObjects, send } from './fake.ts';
 
 let objects: MemoryObjects;
@@ -56,7 +56,8 @@ test('it is off by default, and the card shows the gate, the rules and the model
   assert.ok(text.includes('Every direct dependency, major versions included'));
   assert.ok(text.includes('Anything that did not follow the Proposal before the upgrade gets its own separate Issue.'));
   assert.ok(!/R13\./.test(text));
-  assert.equal(UPGRADE_RULES.split('\n').filter((line) => /^\d\. /.test(line)).length, 14);
+  assert.ok(UPGRADE_RULES.includes(LANGUAGE_GOAL) && text.includes('The language version the project declares is the latest long-term support line'));
+  assert.equal(UPGRADE_RULES.split('\n').filter((line) => /^\d\. /.test(line)).length, 15);
   assert.deepEqual(await read(), { state: 'off', owner: null, choice: null, paused: false, gateLost: null });
 });
 

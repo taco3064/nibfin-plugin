@@ -1,0 +1,12 @@
+# Language version upgrades
+
+Language version upgrades files one `Language version upgrade: <language> <target line>` request when a repository declares a Node.js, PHP, .NET, Go, Python or Java line older than the language's upgrade target (the newest long-term support line for Node.js, .NET and Java, the newest stable line for PHP, Go and Python; computed in [`src/releases/`](../releases/README.md)). It is on by default, with the owner rules of Language security updates. The request carries `request` and `pending` and is assigned to the owner; removing `pending` starts the upgrade, closing the Issue declines it. Its body, not a comment, says so.
+
+- `job.ts`: `UpgradeJob`, one object per installation (`upgrade:<installationId>`), on the machinery of `LanguageJob`. `decide` reads `GET /upgrades` and the records; `file` files one request per finding, in its own step with its own journal and marker `<!-- nibfin-plus:upgrade <batch> -->`. It never comments: an open request with the title, whoever wrote it, counts as raised and is recorded. A label GitHub drops fails the read-back; the step is retried, then the check is kept pending.
+- `match.ts`: `UpgradeMatch`, the matching of `languages/match.ts` over `GET /upgrades`, in its own storage. A new upgrade number (a target or an end) matches every repository with the function on; the first match covers every repository that already has Plus.
+- `decide.ts`: pure. A finding is `new` when the target was never raised, `again` when a declared older line has ended since; Java has no ends, so it is never raised again.
+- `files.ts`, `lines.ts`, `build.ts` (pom, Gradle), `dotnet.ts`, `settings.ts` (`.nibfin/settings.json` `tools`), `images.ts`, `workflows.ts`, `gomod.ts`, `declarations.ts`: the readings of this function only, plain values only. Java `1.N` is line `N`, .NET `N.x` is `N.0`, `net8.0-windows` is `8.0`. A `go.mod` counts by its `toolchain` line, else its `go` line, marked as the lowest version users need. Java vendors come only from fixed tables.
+- `text.ts`: title and body, ending with the goal of the upgrade rules and the production-version reminder.
+- `wake.ts`: wake and drop of the job.
+
+Records: `upgrade-raised:<repositoryId>:<language>:<target line>` in the installation object (see [`src/settings/`](../settings/README.md)); turning the function off, removing the repository or uninstalling deletes them. Logs carry fixed reasons, ids and counts only.

@@ -69,3 +69,7 @@ An item is a release (`Fixed in <version>`), a Java advisory (`affects <update> 
 ## Keys
 
 The job object: `installation`, `queue:<repositoryId>` (`{ fullName, wakes, queuedAt, pending?, unreported? }`), `job` (the current repository's step) and `journal:*`. The records of raised releases, of the owner action request's releases and ended lines, and of both requests' numbers are in the installation's own object (see `src/settings/README.md`), and are deleted when the function is turned off or the repository or installation is removed. Logs are one JSON line with a reason, installation, repository and step, never a token, file content or path.
+
+## Reuse by Language version upgrades
+
+`LanguageJob` has protected hooks (`functionName`, `prefix`, `matchBinding()`, `files()`, `parse()`, `decide()`, `file()`) that `UpgradeJob` in [`src/upgrades/`](../upgrades/README.md) overrides, so that the queue, drop, pending report, retries and `prepare` are one implementation. `LanguageMatch` takes an optional third argument (the function, the release object's path that gives the sequence, how it wakes a check, and the log prefix); the default is Language security updates, unchanged, and `UpgradeMatch` passes its own. `pokeMatching` pokes both matching objects.
