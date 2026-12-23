@@ -56,7 +56,7 @@ test('it is off by default, and the card shows the gate, the rules and the model
   assert.ok(text.includes('Every direct dependency, major versions included'));
   assert.ok(text.includes('Anything that did not follow the Proposal before the upgrade gets its own separate Issue.'));
   assert.ok(!/R13\./.test(text));
-  assert.equal(UPGRADE_RULES.split('\n').filter((line) => /^\d\. /.test(line)).length, 12);
+  assert.equal(UPGRADE_RULES.split('\n').filter((line) => /^\d\. /.test(line)).length, 14);
   assert.deepEqual(await read(), { state: 'off', owner: null, choice: null, paused: false, gateLost: null });
 });
 
