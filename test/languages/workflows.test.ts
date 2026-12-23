@@ -74,9 +74,16 @@ test('matrices, expressions, aliases, blocks and other inputs are skipped', () =
     'php-version: 8.x',
     'php-version: 8',
     'dotnet-version: 8.x',
-    'java-version: 21',
-    'go-version: 1.22.3',
-    'python-version: 3.12.1',
+    'go-version: go1.22.3',
+    'go-version: ^1.22',
+    'go-version: stable',
+    'python-version: 3.x',
+    'python-version: 3.13t',
+    'python-version: 3.14-dev',
+    'java-version: 17.0.7+7',
+    'java-version: 21-ea',
+    'java-version: latest',
+    'go-version-file: go.mod',
     'node-version-file: .nvmrc',
     'run: echo node-version: 20',
   ].join('\n'));
@@ -107,4 +114,14 @@ test('the line of a PHP and a .NET declaration is major and minor, and only PHP 
   assert.equal(declaration('dotnet', 'p', '8'), null);
   assert.equal(declaration('dotnet', 'p', '8.0.4yy'), null);
   assert.equal(declaration('node', 'p', '24.1.4xx'), null);
+});
+
+test('Java, Go and Python set-up versions are read', () => {
+  const found = read(['java-version: 21', 'go-version: "1.22.3"', 'python-version: 3.12.1', 'python-version: 3.12'].join('\n'));
+  assert.deepEqual(found.map(({ language, version, top }) => [language, version, top]), [
+    ['java', '21', null],
+    ['go', '1.22.3', [1, 22, 3]],
+    ['python', '3.12.1', [3, 12, 1]],
+    ['python', '3.12', null],
+  ]);
 });

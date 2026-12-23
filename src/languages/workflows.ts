@@ -1,6 +1,6 @@
 /*
  * Reads the language versions a repository's workflow files set up. Only a scalar value of a known
- * set-up input (`node-version`, `php-version`, `dotnet-version`) is read, line by line with strict
+ * set-up input (`node-version`, `php-version`, `dotnet-version`, `java-version`, `go-version`, `python-version`) is read, line by line with strict
  * patterns, since no YAML parser is installed and only a plain value can be decided at all. A
  * matrix, a list, a block, an expression (`${{ ... }}`), an alias (`lts/*`, `latest`) or a value
  * that is not a version is skipped. The files are only read through the GitHub API, never written.
@@ -9,12 +9,19 @@ import type { Language } from '../releases/source.ts';
 import { declaration, type Declaration } from './declarations.ts';
 
 /** The set-up inputs that are read, and the language each one is for. */
-export const WORKFLOW_INPUTS: Record<string, Language> = { 'node-version': 'node', 'php-version': 'php', 'dotnet-version': 'dotnet' };
+export const WORKFLOW_INPUTS: Record<string, Language> = {
+  'node-version': 'node',
+  'php-version': 'php',
+  'dotnet-version': 'dotnet',
+  'java-version': 'java',
+  'go-version': 'go',
+  'python-version': 'python',
+};
 
 /** The most declarations one workflow file gives. */
 export const MAX_PER_FILE = 20;
 
-const INPUT = /^\s*(?:-\s+)?(node-version|php-version|dotnet-version)\s*:\s*(.*)$/;
+const INPUT = new RegExp(`^\\s*(?:-\\s+)?(${Object.keys(WORKFLOW_INPUTS).join('|')})\\s*:\\s*(.*)$`);
 /** A value that starts like a list, a block scalar, an expression, an alias or an anchor. */
 const UNDECIDABLE = /^(\[|\||>|\$\{\{|\*|&)/;
 
