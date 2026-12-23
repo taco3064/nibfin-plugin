@@ -120,6 +120,7 @@ test('every form posts the fields its route reads', async () => {
     '/settings/alerts: function installation repository',
     '/settings/alerts/delete: function installation repository',
     '/settings/alerts: function installation repository',
+    '/settings/upgrades/auto: installation repository added',
     '/settings/alerts/delete: function installation repository',
     '/settings/updates: installation repository added',
   ]);

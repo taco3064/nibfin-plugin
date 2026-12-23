@@ -47,6 +47,8 @@ The `updates` section is the opt-in function's choice: `{ setBy, setAt }` is on 
 
 Turning it on (`POST /settings/updates`) needs `added=yes` and checks the gate once, at that moment: the page budget cannot read `.nibfin/settings.json` for every listed repository. It makes at most 10 GitHub calls, of which 8 are the list calls of the admin check, one is the installation token (contents read, one repository) and one reads the settings file, and 2 object calls (read the `filing` section, write the section). Turning it off writes the off choice and needs neither the tick nor the gate.
 
+The `'language-upgrade'` section is `{ setBy, setAt }` for notify and `{ off: true, setBy, setAt }` for off. Choosing automatic upgrades (`POST /settings/upgrades/auto`) writes `{ setBy, setAt, auto: true }` after the same tick and gate checks as above (the gate code is shared), and queues an upgrade check. `resolveState` ignores `auto`, so an automatic choice is on with owner `setBy`; saving notify writes a section without `auto`.
+
 ## The state of a default function
 
 The first row that applies decides, for `proposal`, `codeql`, `dependabot`, `language` and `language-upgrade` (Language version upgrades, which has the same owner rules as Language security updates; see [`src/upgrades/`](../upgrades/README.md)):

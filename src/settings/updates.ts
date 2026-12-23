@@ -23,7 +23,7 @@ export type GateMissing = 'verify-test' | 'filing';
 export type UpdatesSection = Choice & { gateLost?: { missing: GateMissing[]; at: string } };
 
 /** Which gate a repository has, or what it lacks. */
-type Gate = { gate: 'verify' | 'filing' } | { missing: GateMissing[] };
+export type Gate = { gate: 'verify' | 'filing' } | { missing: GateMissing[] };
 
 /**
  * The automated-test gate of a repository: a verification line with a `test` stage, or else a

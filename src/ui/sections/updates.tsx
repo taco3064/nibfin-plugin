@@ -1,12 +1,11 @@
 import { type RepositorySettings } from '../../settings/index.ts';
 import { Button } from '../components/button.tsx';
-import { Label } from '../components/label.tsx';
 import { PostForm } from '../post-form.tsx';
 import { type Status } from '../section-status.ts';
 import { SetBy } from '../set-by.tsx';
 import { formatTime } from '../time.ts';
-import { UPGRADE_RULES } from '../upgrade-rules.ts';
 import { Disclosure } from './disclosure.tsx';
+import { UpgradeRulesField } from './upgrade-rules-field.tsx';
 
 type Props = { installation: number; repository: RepositorySettings; status: Status };
 
@@ -78,18 +77,7 @@ export function UpdatesSection({ installation, repository: { id, sections, updat
       <p className="text-sm text-muted-foreground">
         Add these upgrade rules to your project's Proposal before turning this on. You can add them with Nibfin MCP. Plus never reads or changes your Proposal.
       </p>
-      <Label>
-        Upgrade rules: select all and copy
-        <textarea
-          readOnly
-          rows={18}
-          defaultValue={UPGRADE_RULES}
-          className="min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm font-normal"
-        />
-      </Label>
-      <p className="text-sm text-muted-foreground">
-        Use Sonnet or a stronger model for the Scope stage, which plans the upgrade Issues.
-      </p>
+      <UpgradeRulesField />
       <PostForm action="/settings/updates" hidden={hidden} className="grid grid-cols-1 gap-3">
         <label className="flex items-center gap-2 text-sm font-medium">
           <input type="checkbox" name="added" value="yes" required className="size-4" />

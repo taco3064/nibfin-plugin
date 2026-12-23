@@ -4,6 +4,7 @@
  * cannot disagree.
  */
 import type { RepositorySettings } from '../settings/index.ts';
+import { upgradeMode } from '../upgrades/mode.ts';
 import { DEFAULT_FUNCTIONS, type FunctionState } from '../settings/defaults.ts';
 import type { UpdatesState } from '../settings/updates.ts';
 import { FUNCTIONS, type FunctionName } from '../settings/store.ts';
@@ -29,7 +30,11 @@ export function functionStatuses({ sections, mappings, functions, updates }: Rep
   return FUNCTIONS.map((name) => {
     if (name === 'updates') return { name, ...updatesStatus(updates) };
     const toggle = DEFAULT_FUNCTIONS.find((known) => known === name);
-    if (toggle) return { name, ...toggleStatus(functions[toggle]) };
+    if (toggle) {
+      // Language version upgrades that run by themselves say so.
+      const automatic = name === 'language-upgrade' && !functions[toggle].paused && upgradeMode(functions[toggle]) === 'auto';
+      return { name, ...(automatic ? { text: 'Automatic', variant: 'success' as const } : toggleStatus(functions[toggle])) };
+    }
     // Retest is saved as a mapping, the other functions as a section of the repository.
     const saved = name === 'retest' ? mappings.some((mapping) => mapping.function === name) : Boolean(sections[name]);
     return saved ? { name, text: 'Set', variant: 'success' } : { name, text: 'Not set', variant: 'outline' };
