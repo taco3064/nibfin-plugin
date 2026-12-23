@@ -410,10 +410,10 @@ export class PlusInstallation {
     for (const id of ids) {
       const owner = stored.get(ownerKey(id)) ?? stored.get(INSTALLER);
       if (owner) owners[id] = owner as Owner;
-      for (const name of PAUSABLE_FUNCTIONS) {
-        const paused = stored.get(pauseKey(name, id)) as number | undefined;
-        if (paused !== undefined) (pauses[id] ??= {})[name] = paused;
-      }
+      // Pauses are collected first and assigned once, with no write through a computed-key read.
+      const found = PAUSABLE_FUNCTIONS.flatMap((name) => [[name, stored.get(pauseKey(name, id)) as number | undefined] as const])
+        .filter((entry): entry is readonly [PausableFunction, number] => entry[1] !== undefined);
+      if (found.length > 0) pauses[id] = Object.fromEntries(found);
     }
     return { owners, pauses };
   }
