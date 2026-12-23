@@ -197,3 +197,11 @@ test('an unreadable range stops the comparison of its language, and a missing ad
   assert.deepEqual(advisoryGroups([go('1.27.2')], ended, TODAY, none), []);
   assert.deepEqual(advisoryGroups([declaration('node', 'p', '24.1.0') as Declaration], data('node', []), TODAY, none), []);
 });
+
+test('two files that declare the same version share one group with sorted paths, once each', () => {
+  const a = advisory('GO-2026-1', [range('1.27.0', '1.27.5')]);
+  const at = (path: string, version: string) => declaration('go', path, version) as Declaration;
+  const result = groups([at('z/Dockerfile', '1.27.2'), at('go.mod', '1.27.2'), at('z/Dockerfile', '1.27.2')], [a]);
+  assert.equal(result.length, 1);
+  assert.deepEqual(result[0]?.paths, ['go.mod', 'z/Dockerfile']);
+});
