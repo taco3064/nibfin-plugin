@@ -4,14 +4,15 @@
 
 <h1 align="center">Nibfin Plus</h1>
 
-<p align="center">The optional integrations of Nibfin: verification notices, failure requests, error repair and alert requests.</p>
+<p align="center">Files security alerts, dependency and language upgrades, failed test runs and Sentry errors as Issues that Nibfin delivers. Optional, free, and open to anyone.</p>
 
 <p align="center">
   <a href="https://github.com/taco3064/nibfin-core">Core</a> ·
   <a href="https://github.com/taco3064/gh-nibfin">gh nibfin</a> ·
   <a href="https://github.com/taco3064/nibfin-e2e">e2e</a> ·
   <a href="https://github.com/taco3064/nibfin-plugin"><b>Plus</b></a> ·
-  <a href="https://nibfin.com/">Website</a>
+  <a href="https://nibfin.com/">Website</a> ·
+  <a href="https://claude.ai/directory/nibfin">Claude connector</a>
 </p>
 
 <p align="center">
@@ -19,7 +20,24 @@
   <a href="https://scorecard.dev/viewer/?uri=github.com/taco3064/nibfin-plugin"><img src="https://api.scorecard.dev/projects/github.com/taco3064/nibfin-plugin/badge" alt="OpenSSF Scorecard"></a>
 </p>
 
-Nibfin Plus is an optional GitHub App and the Cloudflare Worker (`nibfin-plus`) behind it, for integrations run by the operator. It is separate from the Nibfin product: it is not part of the image, the `gh-nibfin` executable or `init`, and it puts no files in users' repositories.
+[Nibfin Plus](https://github.com/apps/nibfin-plus) is an optional, free GitHub App that anyone can install. It files security alerts, dependency and language upgrades, failed test runs and Sentry errors as Issues that Nibfin delivers. It is separate from the Nibfin App.
+
+Some functions [work right after install](#functions-that-are-on-by-default); the others are set up on the settings page. Plus can also tell a second repository that a change was delivered. The [user documentation of Plus](https://nibfin.com/extended-uses/#nibfin-plus) explains how to use it.
+
+## Nibfin
+
+Nibfin delivers software from a Proposal: it opens Issues, designs and builds each change, reviews and merges it, and checks the result. Its delivery state lives in Git and GitHub. The [Nibfin connector](https://claude.ai/directory/nibfin) lets people plan work and follow delivery from Claude.
+
+| Repository | Role |
+| --- | --- |
+| [nibfin-core](https://github.com/taco3064/nibfin-core) | Delivery engine: the Scope, Shape, Deliver and Accept roles, the stages, the Nibfin Worker, Nibfin MCP, the Claude Code plugins and the Job image |
+| [gh-nibfin](https://github.com/taco3064/gh-nibfin) | `gh nibfin`, the GitHub CLI extension: stations, repository setup, status and the Dashboard; also the docs website |
+| [nibfin-e2e](https://github.com/taco3064/nibfin-e2e) | End-to-end acceptance of Core and gh nibfin against the Proposal |
+| [nibfin-plugin](https://github.com/taco3064/nibfin-plugin) | Nibfin Plus, the optional App that files alerts, upgrades and errors as Issues |
+
+## The Worker
+
+This repository holds the Cloudflare Worker (`nibfin-plus`) behind the App. Plus is not part of the image, the `gh-nibfin` executable or `init`, and it puts no files in users' repositories.
 
 The Worker serves:
 
@@ -54,7 +72,7 @@ The `installation` and `installation_repositories` events reach every GitHub App
 
 ## Functions that are on by default
 
-CodeQL alert requests, Dependency vulnerabilities requests and Language security updates work as soon as Plus is installed or a repository is added to it, with no settings step. **Alerts are filed as Issues that everyone who can read the repository sees**, so on a public repository the vulnerable packages and code scanning findings become public. Turn a function off on the settings page if that is not what you want. Plus needs no Administration permission.
+CodeQL alert requests, Dependency vulnerabilities requests, Language security updates and [Language version upgrades](src/upgrades/README.md) work as soon as Plus is installed or a repository is added to it, with no settings step. By default, a Language version upgrades request waits for a decision: removing `pending` starts the upgrade, and closing the Issue declines it. **Alerts are filed as Issues that everyone who can read the repository sees**, so on a public repository the vulnerable packages and code scanning findings become public. Turn a function off on the settings page if that is not what you want. Plus needs no Administration permission.
 
 Each function of a repository has an owner, who is assigned its requests:
 
