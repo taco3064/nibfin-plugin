@@ -13,6 +13,7 @@ import { removeUpdates, saveUpdates } from './routes/updates-settings.ts';
 import { saveUpgradeAuto } from './routes/upgrade-settings.ts';
 import { github } from './routes/github.ts';
 import { health } from './routes/health.ts';
+import { root } from './routes/root.ts';
 import { callback, login, logout } from './routes/login.ts';
 import { sentry } from './routes/sentry.ts';
 import { chooseSentryProject, revokeSentry, saveSentryChoice, sentryCallback, sentryConnect } from './routes/sentry-connect.ts';
@@ -77,6 +78,8 @@ type Handler = (request: Request, env: Env, ctx: Context) => Response | Promise<
 
 /** Handlers keyed by method and exact path; the query string plays no part in the match. */
 const routes = new Map<string, Handler>([
+  ['GET /', root],
+  ['HEAD /', root],
   ['GET /health', health],
   ['POST /github', github],
   ['POST /sentry', sentry],
